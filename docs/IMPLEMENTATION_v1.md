@@ -28,6 +28,8 @@ backend/ttl/
 ├── tools.py         Tools（ワークスペースの中だけ）
 ├── errors.py        Tusk_core 準拠のエラーコードとマーカー
 ├── settings.py      settings.json
+├── keys.py          API キーの保存と読み込み（ttl setup）
+├── setup_window.py  API キーを入れる窓（tkinter）
 ├── paths.py         ワークスペース・ユーザーデータ・配布物の置き場
 └── adapters/        gemini / anthropic / mock（テスト用）
 ```
@@ -41,6 +43,7 @@ backend/ttl/
 * **感情**：`[EMO: タグ]` で補正、`[MODE: モード名]` で `state.json` の `current_mode` をコード側で書き換える。モード別ベース値は各キャラの `character.json` の `emotion_modes`（いろはは `state_simulation_rule.md` §2 の表）。
 * **表面ログを切る**：ログは全ルームで1本なので、蒸留のたびにファイル全体を切る。
 * **24時間蒸留**：`state.json` に `last_distill_time` を足した。一度も蒸留していない時は手元メモができた時刻から数える。
+* **API キーの窓**（`ttl setup` / `setup_api_keys.bat`）：環境変数だけで渡す方針 [A8] はそのままで、設定の手間を肩代わりする。Windows はユーザー環境変数（HKCU\Environment、setx と同じ場所）に書き、開いているターミナルにも効くよう起動時に読み直す。macOS/Linux はユーザーデータの `keys.env`（権限600）。既に環境変数があればそちらが優先。settings.json には書かない。窓は tkinter の仮のもので、GUI ができたら設定画面に移す。
 * **割り込み**：生成中に同じルームへ発言が来たら止める。止めた発言は `interrupted: true` で履歴に残り、次の入力に「（途中で止まった）」付きで入る。
 
 ## 積み残し（v1.0 では入れていない）
@@ -56,8 +59,7 @@ backend/ttl/
 
 ```bash
 pip install -e ".[dev]"
-export GEMINI_API_KEY=...        # いろは
-export ANTHROPIC_API_KEY=...     # Claude
+ttl setup                         # API キーを入れる窓（ターミナルなら ttl setup --cli）
 ttl chat --char いろは
 ttl room new dev --members いろは,claude --name 開発会議
 ttl chat --room dev

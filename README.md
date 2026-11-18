@@ -30,8 +30,7 @@
 
 ```bash
 pip install -e ".[dev]"
-export GEMINI_API_KEY=...        # いろは（gemini）
-export ANTHROPIC_API_KEY=...     # Claude
+ttl setup                         # API キーを入れる窓（Windows は setup_api_keys.bat をダブルクリックでも可）
 ttl chat --char いろは            # いろはと個チャ
 ttl room new dev --members いろは,claude --name 開発会議
 ttl chat --room dev               # グループ（メンションなしで全員、@名前で指名）

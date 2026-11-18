@@ -8,6 +8,7 @@
   ttl char list | enable <id> | disable <id> | new <id> [--name 表示名] [--adapter gemini]
   ttl room list | new <id> --members a,b [--name 表示名] [--purpose chat|work|custom] [--model auto]
   ttl config get [key] | set <key> <value>
+  ttl setup [--cli]                  API キーを入れる窓（--cli ならターミナルで伏せ字入力）
 
 `ttl chat` は、`ttl serve` が動いていればそこへ接続し、無ければ自前でカーネルを起動する。
 強制停止時は [TUSK_FORCE_STOP] を1行出して非0で終わる。
@@ -52,7 +53,10 @@ def _render(event: str, data: dict[str, Any], room_id: str, names: dict[str, str
     elif event == "artifact.open":
         _out(f"[artifact] {data.get('path')} {data.get('range') or ''}".rstrip())
     elif event == "notice":
-        print(data.get("line", ""), file=sys.stderr, flush=True)
+        line = str(data.get("line", ""))
+        print(line, file=sys.stderr, flush=True)
+        if "code=F200 " in line:
+            print(KEY_HINT, file=sys.stderr, flush=True)
     elif event == "distill.end" and data.get("ok") and data.get("diary"):
         _out(f"[蒸留] {data.get('character_id')} → {data['diary']}")
 
@@ -307,6 +311,41 @@ def _config(args: argparse.Namespace) -> int:
     return 2
 
 
+def _setup_cli(user_data) -> int:
+    import getpass
+
+    from . import keys
+
+    _out("API キーを貼って Enter（画面には出ない）。空で Enter なら今の値のまま、- で消す。")
+    for name, label in keys.KEYS:
+        _out(f"{label}  [{keys.mask(keys.stored(name, user_data))}]")
+        value = getpass.getpass(f"  {name}: ").strip()
+        if value == "-":
+            keys.save(name, None, user_data)
+            _out("  消した")
+        elif value:
+            keys.save(name, value, user_data)
+            _out(f"  保存した（{keys.mask(value)}）")
+    _out(f"保存先：{keys.where(user_data)}")
+    return 0
+
+
+def _setup(args: argparse.Namespace) -> int:
+    paths = Paths.resolve()
+    paths.ensure()
+    if not args.cli:
+        try:
+            from . import setup_window
+
+            return setup_window.run(paths.user_data)
+        except Exception as exc:  # tkinter が無い・画面が無い時はターミナルで聞く
+            _out(f"（窓を開けなかったのでターミナルで聞く: {type(exc).__name__}）")
+    return _setup_cli(paths.user_data)
+
+
+KEY_HINT = "APIキーが入ってない。`ttl setup` で入れて（Windows なら setup_api_keys.bat をダブルクリックでも可）"
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="ttl", description="Tusk_ToxicLove Headless CUI")
     sub = p.add_subparsers(dest="command", required=True)
@@ -332,6 +371,8 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--members")
     r.add_argument("--purpose", default="chat", choices=["chat", "work", "custom"])
     r.add_argument("--model", default="chat", choices=["chat", "work", "auto"])
+    st = sub.add_parser("setup", help="API キーを入れる")
+    st.add_argument("--cli", action="store_true", help="窓を出さずターミナルで聞く")
     cf = sub.add_parser("config", help="設定")
     cf.add_argument("action", choices=["get", "set"])
     cf.add_argument("key", nargs="?")
@@ -367,9 +408,13 @@ def main(argv: Optional[list[str]] = None) -> int:
             return _room(args)
         if args.command == "config":
             return _config(args)
+        if args.command == "setup":
+            return _setup(args)
     except errors.TTLError as exc:
         exc.record()
         _out(exc.marker)
+        if exc.code == "F200":
+            _out(KEY_HINT)
         return EXIT_FORCE_STOP
     except (ValueError, FileExistsError) as exc:
         _out(errors.minor_line("M040", "cli", args.command, "-", str(exc)))
