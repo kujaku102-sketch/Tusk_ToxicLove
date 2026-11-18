@@ -12,6 +12,9 @@ def file_backend(monkeypatch):
     monkeypatch.setenv("TTL_KEYS_FILE_BACKEND", "1")
     for name, _ in keys.KEYS:
         monkeypatch.delenv(name, raising=False)
+    for aliases in keys.ALIASES.values():
+        for alias in aliases:
+            monkeypatch.delenv(alias, raising=False)
     yield
     for name, _ in keys.KEYS:
         os.environ.pop(name, None)
@@ -20,7 +23,8 @@ def file_backend(monkeypatch):
 def test_save_load_delete(paths):
     keys.save("GEMINI_API_KEY", "  AIza-test-1234  ", paths.user_data)
     f = keys.keys_file(paths.user_data)
-    assert stat.S_IMODE(f.stat().st_mode) == 0o600
+    if os.name != "nt":  # Windows は chmod が読み取り専用ビットしか効かない
+        assert stat.S_IMODE(f.stat().st_mode) == 0o600
     assert os.environ["GEMINI_API_KEY"] == "AIza-test-1234"
     os.environ.pop("GEMINI_API_KEY")
     assert keys.load_into_env(paths.user_data) == ["GEMINI_API_KEY"]
@@ -71,3 +75,11 @@ def test_kernel_picks_up_saved_key(paths):
 def test_missing_key_hint(paths, capsys):
     assert main(["chat", "--char", "いろは", "-m", "おはよ", "--local"]) == 1
     assert "ttl setup" in capsys.readouterr().err
+
+
+def test_alias_is_read_when_official_name_missing(paths, monkeypatch):
+    monkeypatch.setenv("FORGE_ANTHROPIC_API_KEY", " sk-ant-alias-9999 ")
+    assert "ANTHROPIC_API_KEY" in keys.load_into_env(paths.user_data)
+    assert os.environ["ANTHROPIC_API_KEY"] == "sk-ant-alias-9999"
+    # 別名は保存先に書き写さない
+    assert keys.stored("ANTHROPIC_API_KEY", paths.user_data) is None

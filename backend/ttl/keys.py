@@ -22,6 +22,13 @@ KEYS: list[tuple[str, str]] = [
 ]
 KEY_NAMES = {name for name, _ in KEYS}
 
+# 正式名が無い時だけ見る別名。他のツール用に別名で入れてあるキーをそのまま使えるように。
+# 読むだけで、正式名に書き写したりはしない（このプロセスの環境変数に入れるだけ）。
+ALIASES: dict[str, tuple[str, ...]] = {
+    "GEMINI_API_KEY": ("GOOGLE_API_KEY",),
+    "ANTHROPIC_API_KEY": ("CLAUDE_API_KEY", "FORGE_ANTHROPIC_API_KEY"),
+}
+
 
 def mask(value: Optional[str]) -> str:
     if not value:
@@ -134,11 +141,19 @@ def load_into_env(user_data: Path) -> list[str]:
     for name, _ in KEYS:
         if os.environ.get(name):
             continue
-        value = stored(name, user_data)
+        value = stored(name, user_data) or _from_alias(name)
         if value:
             os.environ[name] = value
             loaded.append(name)
     return loaded
+
+
+def _from_alias(name: str) -> Optional[str]:
+    for alias in ALIASES.get(name, ()):
+        value = os.environ.get(alias) or (_win_read(alias) if _use_windows() else None)
+        if value and value.strip():
+            return value.strip()
+    return None
 
 
 def where(user_data: Path) -> str:
