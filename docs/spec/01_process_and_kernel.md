@@ -60,8 +60,8 @@ flowchart LR
 
 ### 2.1 ローカル API
 
-* momotalk-kai の `server.py`（Starlette + uvicorn、`/ws` の WebSocket + REST）を土台に流用する `[A2]`。
-* バインドは **`127.0.0.1` のみ**。旧版の `0.0.0.0`（LAN 公開）は既定で無効。
+* WebSocket（`/ws`）＋ REST で通信する `[A2]`。
+* バインドは **`127.0.0.1` のみ**。LAN への公開は既定で無効。
 * ポートは既定 `8765`、使用中なら空きを探して `runtime/core.port` に書く。クライアントはこのファイルを読んで接続する。
 
 **クライアント → カーネル（コマンド）**

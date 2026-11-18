@@ -12,6 +12,7 @@
   "display_name": "開発会議",
   "icon": "assets/rooms/dev.png",
   "members": ["nanakiba_iroha", "tasko", "claude"],
+  "purpose": "work",
   "order": "member_order",
   "a2a": { "enabled": true, "max_hops": 4 },
   "talk_screen": "vanilla",
@@ -20,6 +21,7 @@
 ```
 
 * `kind` は `private`（個チャ）と `group`。
+* `purpose` は部屋の種類で、`chat`（雑談部屋・既定）/ `work`（作業部屋）/ `custom`（カスタム）。使うモデルの決め方は `02` §3.3。カスタムの時は `"model": "chat" | "work" | "auto"` を足す。
 * 個チャはキャラを有効化した時に `dm:<char_id>` として自動で作る。ファイルは作らず、既定値で動く。
 * `talk_screen` の既定値：個チャは **そのキャラのトーク画面**、グループは **`vanilla`（素の初期設定）** `[F6]`。あとから選び直し・編集できる。
 * `order` と `a2a` はルームごとに上書きでき、省略時は `settings.json` の値を使う `[B3][B4]`。
@@ -39,7 +41,6 @@
 
 ## 4. キャラ同士の掛け合い（A2A） `[B3]`
 
-* momotalk-kai の A2A メンションリレー（`extract_a2a_mentions`、`MAX_A2A_HOPS`）を流用する。
 * キャラの発言に別キャラへの `@` があると、そのキャラが続けて応答する。
 * **ユーザー1発言あたり最大 `max_hops` 回**（既定4）で打ち切る。設定で上限の変更・掛け合い自体の無効化ができる。
 * 打ち切った時は `M280`（掛け合い上限到達）を記録する。画面には出さない。
