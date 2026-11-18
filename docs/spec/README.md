@@ -12,11 +12,11 @@
 | [`02_providers_and_sessions.md`](02_providers_and_sessions.md) | プロバイダーアダプタ・キャラ定義・セッション寿命・Tools | ドラフト |
 | [`03_router_and_rooms.md`](03_router_and_rooms.md) | ルーム定義・応答者選択・A2A 掛け合い・割り込み・記憶の見え方 | ドラフト |
 | [`04_memory.md`](04_memory.md) | 3層記憶の配置・書き込み・蒸留・同期・状態値 | ドラフト |
-| `05_surface_log.md` | 表面ログ（整形・分割・レコード形式・ローテーション） | ステップ3で作成 |
-| `06_extensions.md` | 拡張機能の宣言と購読 | ステップ3で作成 |
-| `07_selection_mention.md` | 選択範囲メンションのペイロード | ステップ3で作成 |
-| `08_error_codes.md` | TTL 固有エラーコード表（`program_id=TTL`） | ステップ3で作成 |
-| `09_talk_screen.md` | トーク画面（見た目の差し替え単位） | ステップ3で作成 |
+| [`05_surface_log.md`](05_surface_log.md) | 表面ログ（整形・分割・レコード形式・寿命） | ドラフト |
+| [`06_extensions.md`](06_extensions.md) | 拡張機能の2つの形・入力を返す口・宣言 | ドラフト |
+| [`07_selection_mention.md`](07_selection_mention.md) | 選択範囲メンションのペイロード | ドラフト |
+| [`08_error_codes.md`](08_error_codes.md) | TTL 固有エラーコード表（`program_id=TTL`） | ドラフト |
+| [`09_talk_screen.md`](09_talk_screen.md) | トーク画面（見た目の差し替え単位） | ドラフト |
 
 ## 用語
 

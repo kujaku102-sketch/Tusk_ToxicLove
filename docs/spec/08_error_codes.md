@@ -1,0 +1,41 @@
+# 08. TTL 固有エラーコード（`program_id=TTL`）
+
+Tusk_core `ERROR_POLICY.md` / `ERROR_CODES.md` に従う `[A5]`。共通コード（`F000-F199` / `M000-M199`）は Tusk_core のものをそのまま使う。ここに書くのは TTL 固有のものだけ。番号を足す時はこの表に追記する。`F300` 以降も必要に応じて使う。
+
+## 使う共通コード（抜粋）
+
+| Code | 使う場面 |
+| :--- | :--- |
+| `F042` | Tools のパスがワークスペースの外に出た |
+| `F182` | ユーザーが CUI で止めた（外側の実行機構だけが出す） |
+| `M021` | リトライを予定した（レート制限など） |
+| `M040` | キャラ定義・拡張宣言に不足がある |
+| `M180` | ユーザーに見てほしいが止めない |
+
+## 強制停止（F）
+
+| Code | Name | 条件 |
+| :--- | :--- | :--- |
+| `F200` | adapter_auth_failed | API キーがない・無効（環境変数を確認） |
+| `F201` | adapter_unavailable | アダプタが読み込めない・未有効化 |
+| `F202` | model_not_found | 指定したモデルIDが使えない |
+| `F203` | provider_fatal | リトライしても LLM 呼び出しが失敗した |
+| `F220` | memory_layout_invalid | キャラの記憶フォルダ構成が壊れている |
+| `F221` | distill_failed | 蒸留が途中で失敗した（手元メモは消さない） |
+| `F222` | memory_sync_failed | GitHub への push が失敗した |
+| `F240` | surface_log_write_failed | 表面ログに書けない |
+| `F260` | api_bind_failed | ローカル API のポートを開けない |
+| `F280` | room_invalid | ルーム定義が壊れている |
+
+## 軽度問題（M）
+
+| Code | Name | 条件 |
+| :--- | :--- | :--- |
+| `M200` | rate_limited | レート制限。リトライする |
+| `M201` | context_rotated | 文脈が上限の7割を超えたので蒸留してセッションを作り直した |
+| `M220` | distill_scheduled | 24時間経過で蒸留を予約した |
+| `M240` | filtered_text | 整形でキャラっぽくない文字を捨てた |
+| `M241` | forced_split | 句読点がなく25文字で強制分割した |
+| `M260` | extension_error | 拡張機能が例外を出したので、その拡張だけ止めた |
+| `M280` | a2a_hop_limit | 掛け合いが上限に達して打ち切った |
+| `M281` | turn_cancelled | 割り込みで生成を止めた |
