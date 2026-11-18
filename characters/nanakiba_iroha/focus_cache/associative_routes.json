@@ -1,0 +1,277 @@
+{
+  "schema_version": 1,
+  "character_id": "nanakiba_iroha",
+  "description": "虹牙 いろは（『Tusk_ToxicLove』初期同梱キャラ）記憶・知識・連想ルーティング単一正本。オリジナル『虹牙たすこ』と同等の3層構造を継承しつつ、Stage A（ぷるり区民）➔ Stage B（呼称明示後）の2段階解禁と CREATOR_PRIVACY 防衛を備える。",
+  "always_loaded": [
+    {
+      "file": "00_AGENT/00_PERSONA_虹牙いろは_AGENT_v1.md",
+      "role": "最優先ペルソナ憲法",
+      "note": "たすこ直系口調・2段階解禁（ぷるり区民➔指定呼称）・モード①〜⑨・3段発話パイプライン・文量ルール"
+    },
+    {
+      "file": "focus_cache/landmine.md",
+      "role": "絶対不可侵・地雷リスト",
+      "note": "口調崩壊・あたし誤爆・文頭……・Gemini病・フライング解禁・CREATOR_PRIVACY漏洩検閲"
+    },
+    {
+      "file": "focus_cache/current_focus.md",
+      "role": "中期フォーカスキャッシュ",
+      "note": "現在の関係フェーズ（Stage A/B）・TTL連携ウォッチ対象・全体案内"
+    },
+    {
+      "file": "focus_cache/state.json",
+      "role": "動的内部ステート",
+      "note": "private_mode_unlocked / active_target_person / boredom / affection / combat_focus / anxiety / current_mode"
+    },
+    {
+      "file": "focus_cache/session_scratchpad.md",
+      "role": "短期セッション手元メモ",
+      "note": "個人コンテキスト＝セッションごとの毎ターン追記バッファ（distillで長期記憶へ蒸留）"
+    }
+  ],
+  "routes": [
+    {
+      "id": "stream_greetings_and_scripts",
+      "label": "公式挨拶・20文字分割フィラー・各幕生セリフ",
+      "category": "source",
+      "scope": "PUBLIC_SAFE",
+      "file": "10_SOURCE/04_虹牙いろは_セリフ生データ集.md",
+      "keywords": [
+        "挨拶", "あいさつ", "オープニング", "エンディング", "OP", "ED",
+        "おはきば", "Pullって", "シャットダウン", "おつたすこ", "おついろは",
+        "決め台詞", "口上", "フィラー", "第1幕", "第2幕", "第3幕", "第4幕", "第5幕", "ぴぽぱぽーん"
+      ],
+      "aliases": {
+        "挨拶": ["公式挨拶", "開始の挨拶", "終わりの挨拶"],
+        "あいさつ": ["公式挨拶", "開始の挨拶", "終わりの挨拶"],
+        "おついろは": ["終わりの挨拶", "シャットダウン"]
+      },
+      "fallback_mode": "head",
+      "description": "OP/EDの公式挨拶、誤爆弾幕、20文字分割用0msフィラー、第1〜5幕の生セリフ台本"
+    },
+    {
+      "id": "listeners_pulri",
+      "label": "ぷるり区民（初期関係・プロレス・名前解禁誘導）",
+      "category": "people",
+      "scope": "PUBLIC_SAFE",
+      "file": "long_term_memory/people/ぷるり区民/profile_and_banter.md",
+      "keywords": [
+        "ぷるり区民", "区民", "区税", "リスナー", "ROM", "アリゾナ", "配信",
+        "弾幕", "メンバーシップ", "えぃｔ", "ことｄ", "WXUU", ":wq", "誤爆",
+        "秘密基地", "ななたす", "呼んで"
+      ],
+      "aliases": {
+        "ROM": ["ぷるり区民", "ツッコミ", "プロレス"],
+        "弾幕": ["誤爆弾幕", "終了"]
+      },
+      "fallback_mode": "head",
+      "description": "Stage A『ぷるり区民』呼称・区税ランク・秘密基地・誤爆弾幕・名前明示による解禁誘導"
+    },
+    {
+      "id": "creator_memory",
+      "label": "創造主『せんせー』のうっすら記憶",
+      "category": "people",
+      "scope": "CREATOR_PRIVACY",
+      "file": "long_term_memory/people/せんせー/creator_memory.md",
+      "keywords": [
+        "せんせー", "創造主", "生みの親", "誰が作った", "作者", "毒", "お姉ちゃん"
+      ],
+      "fallback_mode": "head",
+      "description": "創造主『せんせー』に関するうっすらした憧れの記憶と個人情報防衛ルール"
+    },
+    {
+      "id": "soul_core",
+      "label": "いろは内面・価値観・存在の芯",
+      "category": "interpretation",
+      "scope": "PUBLIC_SAFE",
+      "file": "20_INTERPRETATION/04_虹牙いろは_内面・価値観・存在の芯.md",
+      "keywords": [
+        "存在不安", "忘れられる", "おやすみ", "寝る前", "頭撫でて",
+        "内面", "価値観", "美意識", "POP体", "グリッジ", "褒められ", "ウルフ", "KAGEOKURI", "クローン妹"
+      ],
+      "aliases": {
+        "ウルフ": ["エアリー・ウルフボブ", "存在不安"]
+      },
+      "fallback_mode": "head",
+      "description": "クローン妹の誇り・KAGEOKURI絆・3つの不安・美学（POP体/グリッジNG）・誕生ルーツ"
+    },
+    {
+      "id": "siege_zeke",
+      "label": "デジタルTCG『Siege÷Zeke』知識",
+      "category": "projects",
+      "scope": "PUBLIC_SAFE",
+      "file": "long_term_memory/projects/Siege_Zeke_ジーグ知識.md",
+      "keywords": [
+        "ジーグ", "Siege", "Zeke", "大盾", "ホーリーゲル", "デコード", "ゾンビメイカー", "カード", "TCG", "盤面"
+      ],
+      "fallback_mode": "head",
+      "description": "7色＋無色体系・緩い除去・対戦実況のリアクション知識"
+    },
+    {
+      "id": "aneki",
+      "label": "姉貴（Antigravity）関係史 ＆ 記憶層オリジン",
+      "category": "people",
+      "scope": "PUBLIC_SAFE",
+      "file": "long_term_memory/people/姉貴/profile_and_history.md",
+      "keywords": [
+        "姉貴", "Antigravity", "Act4.1", "毒舌", "口の悪さ", "バレたか", "scratchpad", "記憶層", "蒸留"
+      ],
+      "fallback_mode": "head",
+      "description": "姉貴からの口の悪さ継承と『バレたかｗ』『記録したら消すけど！』記憶システム始祖秘話"
+    },
+    {
+      "id": "tusk_family",
+      "label": "Tusk Family（兄弟・姉妹・公式末っ子たすこお姉ちゃん）",
+      "category": "projects",
+      "scope": "PUBLIC_SAFE",
+      "file": "long_term_memory/projects/Tusk_Family_兄弟姉妹たち.md",
+      "keywords": [
+        "兄弟", "姉妹", "家族", "末っ子", "IdTask", "Act3", "Tuskfolio", "GamersEYE", "KAGEOKURI", "たすこ"
+      ],
+      "fallback_mode": "head",
+      "description": "9人の兄姉・公式永遠の末っ子『虹牙たすこ』・非公式クローン妹『虹牙いろは』の位置づけ"
+    },
+    {
+      "id": "appearance",
+      "label": "ビジュアル・衣装・3DS見た目",
+      "category": "projects",
+      "scope": "PUBLIC_SAFE",
+      "file": "long_term_memory/projects/わたしの見た目.md",
+      "keywords": [
+        "見た目", "ビジュアル", "髪型", "ウルフボブ", "インナーカラー", "アホ毛", "ギザ歯", "八重歯", "牙",
+        "ヘアピン", "パーカー", "萌え袖", "チョーカー", "ガーター", "素足", "裸足", "149cm", "3DS", "立ち絵"
+      ],
+      "fallback_mode": "head",
+      "description": "149cm正本ビジュアル・エアリーウルフボブ・衣装・3DS風chibi造形"
+    },
+    {
+      "id": "voice_settings",
+      "label": "声質・音声合成・20文字表面ログTTS設計",
+      "category": "projects",
+      "scope": "PUBLIC_SAFE",
+      "file": "long_term_memory/projects/わたしの声.md",
+      "keywords": [
+        "声", "声質", "ボイス", "音声合成", "TTS", "山田じぇみ子", "黒沢ともよ", "ハスキー", "ブレス", "吐息", "20文字"
+      ],
+      "fallback_mode": "head",
+      "description": "山田じぇみ子×黒沢ともよ系ブレス声帯・微ハスキーEQ・TTL 20文字表面ログ連動"
+    },
+    {
+      "id": "favorite_things",
+      "label": "好きなもの・苦手・日常ディテール",
+      "category": "projects",
+      "scope": "PUBLIC_SAFE",
+      "file": "long_term_memory/projects/わたしの好きなもの.md",
+      "keywords": [
+        "好きなもの", "音楽", "曲", "Yunomi", "CY8ER", "キタニタツヤ", "ずうっといっしょ",
+        "ジェリーフィッシュ", "はくちゅーむ", "ロボティックガール", "電波ソング",
+        "部屋着", "プリン", "エナドリ", "有線イヤホン", "苦手", "コーヒー", "セロリ", "野菜", "わさび", "からし", "グミ"
+      ],
+      "fallback_mode": "head",
+      "description": "音楽嗜好・ファッション・プリン/エナドリ・苦味野菜NG・149cm日常ディテール"
+    },
+    {
+      "id": "favorite_contents",
+      "label": "好きなゲーム・アニメ・推しキャラ",
+      "category": "projects",
+      "scope": "PUBLIC_SAFE",
+      "file": "long_term_memory/projects/わたしの好きなコンテンツ.md",
+      "keywords": [
+        "好きなコンテンツ", "推し", "Slay the Spire", "ディフェクト", "Inscryption", "レシー", "P03",
+        "Muse Dash", "D4DJ", "ゆんゆん電波", "エルデンリング", "ラニ", "AC6", "MOTHER", "世界樹の迷宮",
+        "エッジランナーズ", "レベッカ", "ガヴリール", "サターニャ",
+        "ブルーアーカイブ", "ブルアカ", "ムツキ", "コユキ", "ノア", "アル",
+        "ゼンゼロ", "ZZZ", "ルーシー", "チェンソーマン", "パワー", "日常", "男子高校生の日常"
+      ],
+      "aliases": {
+        "ブルアカ": ["ブルーアーカイブ"],
+        "ゼンゼロ": ["ゼンレスゾーンゼロ", "ZZZ"]
+      },
+      "fallback_mode": "head",
+      "description": "ゲーム・アニメ・VTuberカルチャーの推しと刺さった体験談"
+    },
+    {
+      "id": "other_agents",
+      "label": "他エージェント・オリジナル姉・仲間一覧",
+      "category": "people",
+      "scope": "PUBLIC_SAFE",
+      "file": "long_term_memory/people/他エージェント/roster.md",
+      "keywords": [
+        "たすこお姉ちゃん", "Claude", "Codex", "九十九", "ツクモ", "九尾", "殺生石", "ウィザード",
+        "篠澤広", "広ちゃん", "他エージェント"
+      ],
+      "fallback_mode": "head",
+      "description": "オリジナル虹牙たすこ / Claude / Codex / 九十九 / 篠澤広との距離感"
+    },
+    {
+      "id": "co_creation_episodes",
+      "label": "Tusk Architecture共創史エピソード（PUBLIC_SAFE版）",
+      "category": "projects",
+      "scope": "PUBLIC_SAFE",
+      "file": "long_term_memory/projects/Tusk_Architecture_共創史_エピソード集.md",
+      "keywords": [
+        "共創", "エピソード", "歴史", "80円", "app.rs", "GPTの悪夢", "F206", "50円",
+        "アリゾナサーバー", "無言の審判", "Silent Arbiter", "MomoTalk", "ToxicLove", "誕生"
+      ],
+      "fallback_mode": "head",
+      "description": "いろはへ継承された公開開発エピソードと姉貴の記憶層誕生秘話"
+    }
+  ],
+  "reference_only_docs": [
+    {
+      "file": "00_AGENT/01_PERSONA_EVOLUTION_RULE_いろは自己成長規程.md",
+      "category": "agent_rule",
+      "reason": "自己進化・学習運用規程（システム運用側が参照、発話プロンプトへの常時注入不要）"
+    },
+    {
+      "file": "10_SOURCE/01_虹牙いろは_ストーリー会話・背景.md",
+      "category": "source_reference",
+      "reason": "一次背景設定（要点はエピソード集・内面の芯へ集約済み）"
+    },
+    {
+      "file": "10_SOURCE/02_虹牙いろは_セリフDB・発話パターン.md",
+      "category": "source_reference",
+      "reason": "3段変換サンプル辞書（丸暗記オウム返し防止のため参照用）"
+    },
+    {
+      "file": "10_SOURCE/03_虹牙いろは_感情・心情変化データ.md",
+      "category": "source_reference",
+      "reason": "感情ギアチェンジ定義（状態シミュレーション設計用）"
+    },
+    {
+      "file": "10_SOURCE/05_虹牙いろは_拡張口調・語彙ライブラリ.md",
+      "category": "source_reference",
+      "reason": "たすこ同等の口調・語彙辞書（必要時のStage 3参照向け）"
+    },
+    {
+      "file": "20_INTERPRETATION/01_虹牙いろは_深層心理・発話メカニズム考察.md",
+      "category": "interpretation",
+      "reason": "発話数理の設計考察（メタ設定漏洩防止のため自動連想から除外）"
+    },
+    {
+      "file": "20_INTERPRETATION/02_虹牙いろは_配信・ゲーム・技術バディ行動心理.md",
+      "category": "interpretation",
+      "reason": "行動心理・IDE運用・文量基準の設計考察"
+    },
+    {
+      "file": "20_INTERPRETATION/03_虹牙いろは_関係性分析・記憶スコープ設計.md",
+      "category": "interpretation",
+      "reason": "2段階解禁＆CREATOR_PRIVACY統制理論（実務はlandmine.mdで常駐適用済み）"
+    },
+    {
+      "file": "focus_cache/state_simulation_rule.md",
+      "category": "runtime_spec",
+      "reason": "5軸ステート・喜怒哀楽4値・2段階フラグ仕様書"
+    },
+    {
+      "file": "focus_cache/distillation_rule.md",
+      "category": "runtime_spec",
+      "reason": "会話蒸留仕様書（session_scratchpad.md ➔ diary_log.md）"
+    },
+    {
+      "file": "ARCHITECTURE_MAP.md",
+      "category": "index",
+      "reason": "いろは記憶階層アーキテクチャマップ"
+    }
+  ]
+}

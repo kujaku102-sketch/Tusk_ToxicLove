@@ -82,11 +82,14 @@ flowchart TB
 Tusk_ToxicLove/
 ├── README.md                 # 本ファイル（工事予定地案内）
 ├── ARCHITECTURE.md           # 詳細アーキテクチャ設計書 v0.1
-├── characters/               # 初期同梱＆追加キャラクター定義（標準3層育成フォーマット）
+├── characters/               # 初期同梱＆追加キャラクター定義（たすこ準拠・標準5フォルダ育成フォーマット）
 │   └── nanakiba_iroha/       # 🌟 初期キャラ「虹牙 いろは」（公式記録外のクローン妹・実装済み！）
-│       ├── 00_AGENT/         # ペルソナ定義（ぷるり区民モード ➔ 名前明示で個チャ解禁）
-│       ├── focus_cache/      # 初期 state.json / landmine.md / session_scratchpad.md
-│       └── long_term_memory/ # 自分＆兄弟たちの記憶＋うっすら『せんせー』創造主記憶
+│       ├── ARCHITECTURE_MAP.md      # キャラクター記憶階層アーキテクトマップ
+│       ├── 00_AGENT/                # ペルソナ定義＆自己成長規程（ぷるり区民➔名前明示で個チャ解禁）
+│       ├── 10_SOURCE/               # 一次背景・3段発話DB・感情トリガー・生セリフ・たすこ同期語彙辞書
+│       ├── 20_INTERPRETATION/       # 発話メカニズム・行動心理・スコープ設計・存在の芯
+│       ├── focus_cache/             # landmine / current_focus / state.json / session_scratchpad / SSOT
+│       └── long_term_memory/        # people/ (せんせーうっすら記憶, 姉貴, 区民, 仲間) & projects/
 ├── src-tauri/                # Tauri v2 (Rust) 軽量ウィンドウシェル
 ├── src/                      # フロントエンド (3ペイン: ルーム左バー / 対話メイン / Monaco右サブ)
 ├── backend/                  # Python コアエンジン (google-genai SDK / セッション管理 / 20文字スライサー)

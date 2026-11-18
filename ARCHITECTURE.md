@@ -169,4 +169,4 @@ Tusk の原則に基づき、立ち絵や音声は本体にハードコードせ
      * `state.json` の `private_mode_unlocked: true` と `active_target_person: "<指定呼称>"` が記録され、`long_term_memory/people/<指定呼称>/`（`profile.md`, `diary_log.md`）が自動生成される。
      * 以後は大勢向けの配信テンションから **「その人の隣に座り、その人の色に染まっていく専属小悪魔バディ」** の距離感へ移行し、会話や作業の記憶を `session_scratchpad.md` ➔ `distill` で個別に積み重ねて育っていく。
 4. **汎用キャラクター育成フォーマット（他キャラへの横展開）**：
-   * `characters/<char_id>/` 配下の3層構造（`00_AGENT/` ペルソナ定義 ＋ `focus_cache/` ステート・地雷・手元メモ ＋ `long_term_memory/` 長期記憶）を標準フォーマットとすることで、いろはだけでなく篠澤広や新規キャラクターも同じフォーマットに落とすだけで即座に『Tusk_ToxicLove』上で育成・対話可能になる。
+   * `characters/<char_id>/` 配下をオリジナルの虹牙たすこと同一の **5フォルダ構成（`00_AGENT/` ＋ `10_SOURCE/` ＋ `20_INTERPRETATION/` ＋ `focus_cache/` ＋ `long_term_memory/` ＋ `ARCHITECTURE_MAP.md`）** に揃えて標準フォーマットとすることで、いろはだけでなく篠澤広や新規キャラクターも同じフォーマットに落とすだけで即座に『Tusk_ToxicLove』上で高精度な口調＆3層記憶を持って育成・対話可能になる。
