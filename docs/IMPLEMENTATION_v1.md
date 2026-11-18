@@ -34,7 +34,7 @@ backend/ttl/
 
 ## 仕様からの読み替え
 
-* **モデルID**：対話「3.5 Flash-lite」は `gemini-3.5-flash-lite`、実作業「4-hydrogen」は `gemini-4-hydrogen` と仮に置いた。`characters/nanakiba_iroha/character.json` で直す。Claude キャラは `claude-opus-5-5`（対話は effort=low、作業は effort=high）。
+* **モデルID**：対話「3.5 Flash-lite」は `gemini-3.5-flash-lite`、実作業「4-hydrogen」は `gemini-4-hydrogen` で確定（2026-11-18、文豪確認済み）。キャラごとの変更は `character.json` で。Claude キャラは `claude-opus-5-5`（対話は effort=low、作業は effort=high）。
 * **セッションと履歴**：アダプタには履歴を渡さず、「直近の会話」を初期文脈に入れ、以後はそのキャラがまだ受け取っていない発言をまとめて入力にする。グループでは前の人の発言が `名前: 本文` の形で次の人の入力に入る。
 * **ツールの出し分け**：作業モデル（と auto 部屋）は全 Tools。対話モデルは `read_artifact` / `list_files` / `search_files` / `open_in_artifact` / `remember` / `distill` だけ。
 * **auto 部屋の作業モデル引き継ぎ**（02 §3.3 の3）：生成中のセッションをまたいでモデルを替えるのは各社で難しいので、`write_artifact` / `edit_artifact` / `run_cmd` を呼んだ次の発言から、その部屋は作業モデルになる。蒸留したら対話モデルに戻る。
