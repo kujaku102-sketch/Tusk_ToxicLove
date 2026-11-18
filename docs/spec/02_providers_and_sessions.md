@@ -140,12 +140,14 @@ sequenceDiagram
 | `run_cmd` | 確定 | `command`, `cwd?`, `timeout_sec?` | コマンド実行（cwd はワークスペース内） |
 | `distill` | 確定 | — | 自分の手元メモを蒸留する |
 | `git_commit` | 確定 | `message`, `paths?` | ワークスペースが git 管理下の時だけ |
-| `list_files` / `search_files` | 候補 | `glob` / `query` | 一覧と全文検索 |
-| `web_search` / `web_fetch` | 候補 | `query` / `url` | 調べ物 |
-| `view_image` | 候補 | `path` | 画像を見る |
-| `open_in_artifact` | 候補 | `path`, `range?` | ユーザーにファイルを見せる |
-| `remember` | 候補 | `text` | 「これ覚えて」を `current_focus.md` に即時記録 |
-| `set_reminder` | 候補 | `at`, `text` | 時間でキャラから話しかける |
+| `list_files` / `search_files` | 確定 | `glob` / `query` | 一覧と全文検索 |
+| `web_search` / `web_fetch` | 後回し | `query` / `url` | 調べ物 |
+| `view_image` | 後回し | `path` | 画像を見る |
+| `open_in_artifact` | 確定 | `path`, `range?` | ユーザーにファイルを見せる |
+| `remember` | 確定 | `text` | 「これ覚えて」を `current_focus.md` に即時記録 |
+| `set_reminder` | 後回し | `at`, `text` | 時間でキャラから話しかける |
+
+* 「後回し」の Tools は v1.0 には入れない。足すときは本表の状態を「確定」に変える `[C5]`。
 
 ### 5.2 権限
 
