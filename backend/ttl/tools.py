@@ -123,7 +123,24 @@ SPECS: list[ToolSpec] = [
         {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]},
     ),
 ]
-SPEC_BY_NAME = {s.name: s for s in SPECS}
+
+# 個チャで、まだ呼び方が決まっていない（Stage A の）キャラにだけ出す [F5]
+NICKNAME_SPECS: list[ToolSpec] = [
+    ToolSpec(
+        "propose_nickname",
+        "ユーザーが自分の呼び方を指定した時（「〇〇って呼んで」「名前は〇〇だよ」など）にだけ呼ぶ。"
+        "呼んだら、その呼び方でいいかユーザーに1回だけ確認する。まだ呼び方は変えない。",
+        {"type": "object", "properties": {"nickname": {"type": "string", "description": "指定された呼び方"}},
+         "required": ["nickname"]},
+    ),
+    ToolSpec(
+        "confirm_nickname",
+        "propose_nickname で確認した呼び方に、ユーザーが答えた時に呼ぶ。いいと言ったら accepted=true、"
+        "違う・やめてと言ったら accepted=false。",
+        {"type": "object", "properties": {"accepted": {"type": "boolean"}}, "required": ["accepted"]},
+    ),
+]
+SPEC_BY_NAME = {s.name: s for s in SPECS + NICKNAME_SPECS}
 
 
 @dataclass
@@ -136,6 +153,9 @@ class ToolContext:
     run_cmd_timeout: int = 120
     request_distill: Optional[Callable[[], None]] = None
     open_artifact: Optional[Callable[[dict[str, Any]], Awaitable[None] | None]] = None
+    request_approval: Optional[Callable[[dict[str, Any]], Awaitable[bool]]] = None
+    nickname_tools: bool = False
+    on_unlock: Optional[Callable[[str], None]] = None
 
 
 class ToolError(Exception):
@@ -180,9 +200,10 @@ class Toolbox:
 
     def specs_for(self, kind: str, *, auto: bool = False) -> list[ToolSpec]:
         """作業モデル（と auto 部屋）は全部。対話モデルは読む・覚える・見せる・蒸留だけ。"""
-        if kind == "work" or auto:
-            return SPECS
-        return [s for s in SPECS if s.name in CHAT_TOOLS]
+        specs = SPECS if kind == "work" or auto else [s for s in SPECS if s.name in CHAT_TOOLS]
+        if self.ctx.nickname_tools:
+            specs = specs + NICKNAME_SPECS
+        return specs
 
     async def run(self, call: ToolCall) -> ToolResult:
         fn = getattr(self, f"_t_{call.name}", None)
@@ -274,22 +295,34 @@ class Toolbox:
 
     # ---- コマンド
 
-    def _cmd_allowed(self, command: str) -> bool:
+    def _in_allowlist(self, command: str) -> bool:
+        try:
+            head = shlex.split(command)[0]
+        except (ValueError, IndexError):
+            return False
+        return any(fnmatch.fnmatch(head, pat) or fnmatch.fnmatch(command, pat) for pat in self.ctx.run_cmd_allowlist)
+
+    async def _cmd_allowed(self, command: str, cwd: str) -> bool:
+        """allow_all：全部通す / allowlist：一覧だけ / ask：一覧にあれば通し、ほかはユーザーに聞く。"""
         policy = self.ctx.run_cmd_policy
         if policy == "allow_all":
             return True
-        if policy == "allowlist":
-            try:
-                head = shlex.split(command)[0]
-            except (ValueError, IndexError):
-                return False
-            return any(fnmatch.fnmatch(head, pat) or fnmatch.fnmatch(command, pat) for pat in self.ctx.run_cmd_allowlist)
-        return False  # ask は v1.0 の CUI では未対応なので止める
+        if self._in_allowlist(command):
+            return True
+        if policy == "ask" and self.ctx.request_approval is not None:
+            return await self.ctx.request_approval({
+                "tool": "run_cmd", "command": command, "cwd": cwd,
+                "character_id": self.ctx.character.character_id,
+                "speaker_name": self.ctx.character.display_name, "room_id": self.ctx.room_id,
+            })
+        return False
 
     async def _t_run_cmd(self, command: str, cwd: str | None = None, timeout_sec: int | None = None) -> str:
-        if not self._cmd_allowed(command):
-            raise ToolError(f"run_cmd は今の設定（{self.ctx.run_cmd_policy}）では実行できない: {command}")
         wd = safe_path(self.ctx.workspace, cwd or ".")
+        if not await self._cmd_allowed(command, _rel(self.ctx.workspace, wd) or "."):
+            if self.ctx.run_cmd_policy == "ask":
+                raise ToolError(f"ユーザーが実行を断った（または返事がなかった）: {command}")
+            raise ToolError(f"run_cmd は今の設定（{self.ctx.run_cmd_policy}）では実行できない: {command}")
         timeout = int(timeout_sec or self.ctx.run_cmd_timeout)
 
         def _run() -> subprocess.CompletedProcess:
@@ -330,6 +363,28 @@ class Toolbox:
             raise ToolError("今は蒸留できない")
         self.ctx.request_distill()
         return "このターンが終わったら蒸留する"
+
+    def _t_propose_nickname(self, nickname: str) -> str:
+        if not self.ctx.nickname_tools:
+            raise ToolError("今は呼び方を変えられない")
+        try:
+            name = memory.propose_nickname(self.ctx.character, nickname)
+        except ValueError as exc:
+            raise ToolError(str(exc))
+        return f"候補を覚えた。まだ呼び方は変えていない。「{name}って呼んでいい？」とユーザーに1回だけ確認して。"
+
+    def _t_confirm_nickname(self, accepted: bool) -> str:
+        if not self.ctx.nickname_tools:
+            raise ToolError("今は呼び方を変えられない")
+        try:
+            state = memory.confirm_nickname(self.ctx.character, bool(accepted))
+        except ValueError as exc:
+            raise ToolError(str(exc))
+        if not accepted:
+            return "取り消した。呼び方はそのまま。"
+        if self.ctx.on_unlock:
+            self.ctx.on_unlock(state["nickname"])
+        return f"解禁した。これからユーザーを「{state['nickname']}」と呼ぶ（個チャのプライベートモード）。"
 
     def _t_remember(self, text: str) -> str:
         memory.remember(self.ctx.character, text)

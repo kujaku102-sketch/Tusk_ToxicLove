@@ -76,6 +76,7 @@ flowchart LR
 | `distill.run` | `character_id`, `room_id?` | 手動蒸留 |
 | `settings.get` / `settings.set` | `key`, `value` | 設定 |
 | `artifact.open` | `path`, `range?` | アーティファクト画面にファイルを開かせる |
+| `approval.respond` | `request_id`, `approved` | `approval.request` への答え（run_cmd の実行前確認） |
 
 **カーネル → クライアント（イベント）**
 
@@ -85,6 +86,7 @@ flowchart LR
 | `speech.chunk` | 表面ログの1レコードと同じ中身（整形済み） `[E4]` |
 | `turn.end` | `turn_id`, `reason`（`done` / `cancel` / `error`） |
 | `artifact.open` | キャラが `open_in_artifact` を呼んだ時 |
+| `approval.request` | `request_id`, `command`, `cwd`, `character_id`, `room_id`（`tools.run_cmd.policy = ask` の時） |
 | `notice` | Tusk_core 書式の `[TUSK_MINOR_ISSUE]` / `[TUSK_FORCE_STOP]` を UI 向けに整えたもの |
 
 > 画面は **生トークンを一切受け取らない**。表示も声も立ち絵も、整形済みの `speech.chunk`（＝表面ログ）だけを見る `[E4]`。

@@ -64,6 +64,8 @@ async def dispatch(kernel: Kernel, cmd: str, args: dict[str, Any]) -> Any:
     if cmd == "settings.set":
         kernel.settings.set(args["key"], args["value"])
         return {"ok": True}
+    if cmd == "approval.respond":
+        return {"accepted": kernel.resolve_approval(args["request_id"], bool(args.get("approved")))}
     if cmd == "artifact.open":
         kernel.emit("artifact.open", {"path": args["path"], "range": args.get("range")})
         return {"ok": True}

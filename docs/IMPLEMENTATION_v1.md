@@ -46,10 +46,13 @@ backend/ttl/
 * **API キーの窓**（`ttl setup` / `setup_api_keys.bat`）：環境変数だけで渡す方針 [A8] はそのままで、設定の手間を肩代わりする。Windows はユーザー環境変数（HKCU\Environment、setx と同じ場所）に書き、開いているターミナルにも効くよう起動時に読み直す。macOS/Linux はユーザーデータの `keys.env`（権限600）。既に環境変数があればそちらが優先。settings.json には書かない。窓は tkinter の仮のもので、GUI ができたら設定画面に移す。
 * **割り込み**：生成中に同じルームへ発言が来たら止める。止めた発言は `interrupted: true` で履歴に残り、次の入力に「（途中で止まった）」付きで入る。
 
-## 積み残し（v1.0 では入れていない）
+## v1.1 で足したもの（v1.0 の積み残し）
 
-* Stage A → B の切替（04 §6、呼び方の構造化出力）。
-* `run_cmd` の `ask`（確認してから実行）。CUI では止める扱い。
+* **呼び方の切替（Stage A → B、04 §6）**：仕様の「構造化出力で呼び方を返させる」は、各社で同じ形にしやすいツールで読み替えた。個チャで、まだ解禁していないキャラにだけ `propose_nickname`（候補を出す）と `confirm_nickname`（ユーザーの答え）を見せる。キャラは候補を出して1回確認し、ユーザーが OK したらカーネルのコードが `private_mode_unlocked = true`、`active_target_person`、`affection += 0.15`（0〜1に収める）を書き換え、`people/<呼称>/profile.md` を作る。解禁したらセッションを作り直して、Stage B の状態で初期文脈を組み直す。グループでは出さない。
+* **`run_cmd` の実行前確認（`tools.run_cmd.policy = ask`）**：allowlist に当たるコマンドはそのまま実行し、ほかはカーネルが `approval.request` イベントを出して答えを待つ。CUI は「実行していい？ [y/N]」と聞き、y 以外は断る。API のクライアントは `approval.respond`（`request_id`, `approved`）で答える。`tools.run_cmd.ask_timeout_sec`（既定300秒）返事がなければ断った扱い（M180）。
+
+## 積み残し
+
 * 選択範囲メンションは API（`room.post` の `attachments`）だけ。チップを出す画面は GUI 側。
 * トーク画面（09）は GUI 側。
 * `memory.sync = github` は、`characters/` が既に git リポジトリで push 先が設定されている前提（作る導線は GUI）。

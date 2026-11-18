@@ -55,6 +55,9 @@ def build_system_context(
     parts.append(SURFACE_RULES)
     if room.kind == "group":
         parts.append(GROUP_RULES.format(room_name=room.display_name, members="、".join(member_names)))
+    if room.kind == "private" and not state.get("private_mode_unlocked", True):
+        parts.append("【呼び方】ユーザーが自分の呼び方を指定したら propose_nickname を呼んで、その呼び方でいいか1回だけ確認する。"
+                     "ユーザーが答えたら confirm_nickname を呼ぶ。呼び方や状態値を自分で書き換えたことにはしない。")
     if model_kind == "work":
         parts.append("【作業モード】ワークスペースのファイルを読む・書く・コマンドを実行するツールを使える。"
                      "作業は確実に、話し方はいつものキャラのまま。")

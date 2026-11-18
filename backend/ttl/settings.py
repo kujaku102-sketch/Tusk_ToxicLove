@@ -25,7 +25,7 @@ DEFAULTS: dict[str, Any] = {
         "route_file_max_chars": 6000,
     },
     "tools": {
-        "run_cmd": {"policy": "allow_all", "allowlist": [], "timeout_sec": 120},
+        "run_cmd": {"policy": "allow_all", "allowlist": [], "timeout_sec": 120, "ask_timeout_sec": 300},
     },
     "memory": {"sync": "local"},
     "distill": {"idle_hours": 24, "check_interval_sec": 3600},

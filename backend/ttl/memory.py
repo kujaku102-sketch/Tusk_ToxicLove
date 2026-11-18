@@ -159,6 +159,53 @@ def target_person(char: Character) -> str:
     return str(load_state(char).get("active_target_person") or "ユーザー")
 
 
+# ---------------------------------------------------------------- Stage A → B（呼び方の切替） [F5]
+
+UNLOCK_AFFECTION = 0.15
+NICKNAME_MAX = 32
+
+
+def clean_nickname(name: str) -> str:
+    name = " ".join(str(name).split()).strip("「」『』\"' 　")
+    for ch in "/\\:*?<>|":
+        name = name.replace(ch, "")
+    return name.strip(". ")[:NICKNAME_MAX]
+
+
+def propose_nickname(char: Character, name: str) -> str:
+    """呼び方の候補を覚える（まだ解禁しない）。"""
+    name = clean_nickname(name)
+    if not name:
+        raise ValueError("呼び方が空")
+    state = load_state(char)
+    state["pending_nickname"] = name
+    save_state(char, state)
+    return name
+
+
+def confirm_nickname(char: Character, accepted: bool) -> dict[str, Any]:
+    """候補にユーザーが答えた。肯定なら解禁して people/<呼称>/ を作る。状態はここでだけ書き換える。"""
+    state = load_state(char)
+    name = state.pop("pending_nickname", None)
+    if not name:
+        raise ValueError("確認待ちの呼び方がない")
+    if accepted:
+        state["private_mode_unlocked"] = True
+        state["active_target_person"] = name
+        state["affection"] = clamp01(float(state.get("affection", 0.0)) + UNLOCK_AFFECTION)
+        state["unlocked_at"] = datetime.now().astimezone().isoformat(timespec="seconds")
+        person = char.root / "long_term_memory" / "people" / name
+        person.mkdir(parents=True, exist_ok=True)
+        profile = person / "profile.md"
+        if not profile.exists():
+            stamp = datetime.now().astimezone().strftime("%Y-%m-%d")
+            profile.write_text(f"# {name}\n\n- {stamp}：「{name}」って呼んでいいって言ってくれた（個チャ解禁）。\n",
+                               encoding="utf-8")
+    save_state(char, state)
+    state["nickname"] = name
+    return state
+
+
 # ---------------------------------------------------------------- 第2層：フォーカス
 
 def current_focus_path(char: Character) -> Path:

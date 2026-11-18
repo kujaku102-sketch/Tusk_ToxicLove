@@ -48,6 +48,7 @@ class Turn:
     start_index: int
     work_sticky: bool = False
     distill_requests: set[str] = field(default_factory=set)
+    unlocked: set[str] = field(default_factory=set)
 
 
 class Kernel:
@@ -71,6 +72,7 @@ class Kernel:
         self.work_sticky: dict[str, bool] = {}
         self._timer: Optional[asyncio.Task] = None
         self._distill_lock = asyncio.Lock()
+        self.approvals: dict[str, asyncio.Future] = {}
         self.reload()
 
     # ------------------------------------------------------------------ 起動・設定
@@ -320,6 +322,9 @@ class Kernel:
             exc.record()
             self.notice(exc.marker)
             return
+        # 呼び方が決まったキャラは、Stage B の状態で初期文脈を組み直す [F5]
+        for cid in turn.unlocked:
+            await self.drop_sessions(cid)
         # 蒸留のきっかけ：sleep_words か、キャラ自身の distill Tool [D4]
         targets = set(turn.distill_requests)
         for cid in room.members:
@@ -460,8 +465,43 @@ class Kernel:
             run_cmd_timeout=int(self.settings.get("tools.run_cmd.timeout_sec", 120)),
             request_distill=lambda: turn.distill_requests.add(char.character_id),
             open_artifact=lambda payload: self.emit("artifact.open", payload),
+            request_approval=self.request_approval,
+            nickname_tools=self._nickname_tools(turn.room, char),
+            on_unlock=lambda _name: turn.unlocked.add(char.character_id),
         )
         return Toolbox(ctx)
+
+    def _nickname_tools(self, room: Room, char: Character) -> bool:
+        """呼び方の切替は個チャだけ。解禁済みなら出さない [F5]。"""
+        if room.kind != "private":
+            return False
+        return not bool(memory.load_state(char).get("private_mode_unlocked"))
+
+    # ------------------------------------------------------------------ 実行前の確認（run_cmd の ask）
+
+    async def request_approval(self, payload: dict[str, Any]) -> bool:
+        """クライアントに approval.request を出して答えを待つ。誰も答えなければ断った扱い。"""
+        rid = uuid.uuid4().hex[:10]
+        fut: asyncio.Future = asyncio.get_running_loop().create_future()
+        self.approvals[rid] = fut
+        timeout = float(self.settings.get("tools.run_cmd.ask_timeout_sec", 300))
+        self.emit("approval.request", {"request_id": rid, "timeout_sec": timeout, **payload})
+        try:
+            ok = bool(await asyncio.wait_for(fut, timeout))
+        except asyncio.TimeoutError:
+            ok = False
+            errors.minor("M180", "tools", "approval", payload.get("command", "-"), "no_answer_timeout")
+        finally:
+            self.approvals.pop(rid, None)
+        self.emit("approval.done", {"request_id": rid, "approved": ok, "room_id": payload.get("room_id")})
+        return ok
+
+    def resolve_approval(self, request_id: str, approved: bool) -> bool:
+        fut = self.approvals.get(request_id)
+        if fut is None or fut.done():
+            return False
+        fut.set_result(bool(approved))
+        return True
 
     async def _maybe_rotate(self, char: Character, room_id: str, live: LiveSession) -> None:
         """文脈が上限の7割を超えたら、蒸留してセッションを作り直す [C4]。"""

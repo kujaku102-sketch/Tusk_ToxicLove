@@ -69,6 +69,35 @@ def _uncancel() -> None:
             pass
 
 
+async def _ask_yes_no(req: dict[str, Any]) -> bool:
+    """run_cmd の実行前確認（policy=ask）。y 以外は断る。"""
+    who = req.get("speaker_name") or req.get("character_id", "")
+    _out(f"[確認] {who} がコマンドを実行しようとしてる（場所: {req.get('cwd', '.')}）")
+    _out(f"    {req.get('command', '')}")
+    try:
+        ans = await asyncio.to_thread(input, "  実行していい？ [y/N] ")
+    except EOFError:
+        return False
+    return ans.strip().lower() in ("y", "yes", "はい", "うん")
+
+
+async def _await_local(kernel: Any, room_id: str, approvals: asyncio.Queue) -> None:
+    """返事が終わるまで待つ。途中で実行前確認が来たら聞く。"""
+    run = kernel.runs.get(room_id)
+    if not run:
+        return
+    while not run.task.done():
+        getter = asyncio.ensure_future(approvals.get())
+        try:
+            done, _ = await asyncio.wait({run.task, getter}, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            if not getter.done():
+                getter.cancel()
+        if getter in done:
+            req = getter.result()
+            kernel.resolve_approval(req["request_id"], await _ask_yes_no(req))
+
+
 # ---------------------------------------------------------------------- 自前カーネル
 
 async def _chat_local(args: argparse.Namespace) -> int:
@@ -81,10 +110,13 @@ async def _chat_local(args: argparse.Namespace) -> int:
         return EXIT_FORCE_STOP
     names = {c.character_id: c.short_name for c in kernel.registry}
     stopped: list[str] = []
+    approvals: asyncio.Queue = asyncio.Queue()
 
     def listener(ev: str, data: dict[str, Any]) -> None:
         if ev == "notice" and str(data.get("line", "")).startswith("[TUSK_FORCE_STOP]"):
             stopped.append(data["line"])
+        if ev == "approval.request" and data.get("room_id") == room.room_id:
+            approvals.put_nowait(data)
         _render(ev, data, room.room_id, names)
 
     kernel.subscribe(listener)
@@ -92,7 +124,7 @@ async def _chat_local(args: argparse.Namespace) -> int:
     try:
         if args.message is not None:
             await kernel.post(room.room_id, args.message)
-            await kernel.wait(room.room_id)
+            await _await_local(kernel, room.room_id, approvals)
             return EXIT_FORCE_STOP if stopped else 0
         _out(f"── {room.display_name}（{room.room_id}）  /quit で終わる・返事中の Ctrl+C で止める・/distill で蒸留")
         while True:
@@ -119,7 +151,7 @@ async def _chat_local(args: argparse.Namespace) -> int:
             await kernel.post(room.room_id, line)
             # 返事が終わるまで次の入力を出さない。待っている間の Ctrl+C は「止める」
             try:
-                await kernel.wait(room.room_id)
+                await _await_local(kernel, room.room_id, approvals)
             except asyncio.CancelledError:
                 _uncancel()
                 await kernel.cancel(room.room_id)
@@ -151,6 +183,7 @@ async def _chat_remote(args: argparse.Namespace, port: int) -> int:
         pending: dict[int, asyncio.Future] = {}
         done_turns: asyncio.Queue = asyncio.Queue()
         state: dict[str, Any] = {"room": None, "names": {}, "stopped": False}
+        approvals: asyncio.Queue = asyncio.Queue()
 
         async def call(cmd: str, **kw: Any) -> Any:
             nonlocal seq
@@ -170,6 +203,8 @@ async def _chat_remote(args: argparse.Namespace, port: int) -> int:
                     else:
                         fut.set_exception(RuntimeError(msg.get("marker") or msg.get("detail") or msg.get("error")))
                 elif "event" in msg and state["room"]:
+                    if msg["event"] == "approval.request" and msg["data"].get("room_id") == state["room"]:
+                        approvals.put_nowait(msg["data"])
                     if msg["event"] == "notice" and str(msg["data"].get("line", "")).startswith("[TUSK_FORCE_STOP]"):
                         state["stopped"] = True
                     _render(msg["event"], msg["data"], state["room"], state["names"])
@@ -193,7 +228,7 @@ async def _chat_remote(args: argparse.Namespace, port: int) -> int:
             state["room"] = room["room_id"]
             if args.message is not None:
                 await call("room.post", room_id=room["room_id"], text=args.message)
-                await _wait_idle(call, room["room_id"])
+                await _wait_idle(call, room["room_id"], approvals)
                 return EXIT_FORCE_STOP if state["stopped"] else 0
             _out(f"── {room['display_name']}（{room['room_id']}・接続先 :{port}）  /quit で終わる・返事中の Ctrl+C で止める")
             while True:
@@ -210,7 +245,7 @@ async def _chat_remote(args: argparse.Namespace, port: int) -> int:
                     continue
                 await call("room.post", room_id=room["room_id"], text=line)
                 try:
-                    await _wait_idle(call, room["room_id"])
+                    await _wait_idle(call, room["room_id"], approvals)
                 except asyncio.CancelledError:
                     _uncancel()
                     await call("room.cancel", room_id=room["room_id"])
@@ -218,9 +253,12 @@ async def _chat_remote(args: argparse.Namespace, port: int) -> int:
             rtask.cancel()
 
 
-async def _wait_idle(call, room_id: str) -> None:
+async def _wait_idle(call, room_id: str, approvals: Optional[asyncio.Queue] = None) -> None:
     await asyncio.sleep(0.2)
     while True:
+        while approvals is not None and not approvals.empty():
+            req = approvals.get_nowait()
+            await call("approval.respond", request_id=req["request_id"], approved=await _ask_yes_no(req))
         rooms = await call("room.list")
         if not any(r["room_id"] == room_id and r.get("busy") for r in rooms):
             return
