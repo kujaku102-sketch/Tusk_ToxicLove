@@ -2,6 +2,7 @@
 
 確定：read_artifact / write_artifact / edit_artifact / run_cmd / distill / git_commit
 追加採用：list_files / search_files / open_in_artifact / remember
+v1.1：web_search / web_fetch / view_image / set_reminder
 
 ファイル操作はワークスペースの中だけ。外へ出るパスは F042 で止める。
 キャラ自身の記憶フォルダは Tools からは触らせない。Diff は出さない [C8]。
@@ -25,7 +26,12 @@ from .characters import Character
 MAX_READ_CHARS = 60_000
 MAX_OUTPUT_CHARS = 20_000
 MAX_SEARCH_HITS = 100
-CHAT_TOOLS = {"read_artifact", "list_files", "search_files", "open_in_artifact", "remember", "distill"}
+MAX_IMAGE_BYTES = 5_000_000
+IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif",
+               ".webp": "image/webp"}
+CHAT_TOOLS = {"read_artifact", "list_files", "search_files", "open_in_artifact", "remember", "distill",
+              "web_search", "web_fetch", "view_image", "set_reminder"}
+WEB_TOOLS = {"web_search", "web_fetch"}
 WRITE_TOOLS = {"write_artifact", "edit_artifact", "run_cmd"}  # auto 部屋で作業モデルへ切り替えるきっかけ
 
 SPECS: list[ToolSpec] = [
@@ -122,6 +128,30 @@ SPECS: list[ToolSpec] = [
         "ユーザーに「これ覚えて」と言われたことを、すぐ中期記憶（current_focus.md）に書く。",
         {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]},
     ),
+    ToolSpec(
+        "web_search",
+        "ウェブで調べる。最新の情報や知らないことを聞かれた時に使う。まとめと出典 URL を返す。",
+        {"type": "object", "properties": {"query": {"type": "string", "description": "調べること"}},
+         "required": ["query"]},
+    ),
+    ToolSpec(
+        "web_fetch",
+        "http(s) の URL のページを読んで本文のテキストを返す。",
+        {"type": "object", "properties": {"url": {"type": "string"}}, "required": ["url"]},
+    ),
+    ToolSpec(
+        "view_image",
+        "ワークスペース内の画像（png / jpg / gif / webp）を見る。",
+        {"type": "object", "properties": {"path": {"type": "string", "description": "ワークスペースからの相対パス"}},
+         "required": ["path"]},
+    ),
+    ToolSpec(
+        "set_reminder",
+        "決めた時間に、このルームでユーザーに話しかける。「〇時に起こして」「30分後に言って」などで使う。"
+        "at は「30分後」「+2h」「21:00」「明日 8:00」「2026-11-20 09:30」のどれかの形（ユーザーの PC の時刻）。",
+        {"type": "object", "properties": {"at": {"type": "string"}, "text": {"type": "string", "description": "その時に話すこと"}},
+         "required": ["at", "text"]},
+    ),
 ]
 
 # 個チャで、まだ呼び方が決まっていない（Stage A の）キャラにだけ出す [F5]
@@ -156,6 +186,11 @@ class ToolContext:
     request_approval: Optional[Callable[[dict[str, Any]], Awaitable[bool]]] = None
     nickname_tools: bool = False
     on_unlock: Optional[Callable[[str], None]] = None
+    web_enabled: bool = True
+    web_search_backend: str = "auto"
+    web_search_model: Optional[str] = None
+    web_fetch_max_chars: int = 20_000
+    reminders: Any = None  # reminders.ReminderStore（無ければ set_reminder は出さない）
 
 
 class ToolError(Exception):
@@ -201,6 +236,10 @@ class Toolbox:
     def specs_for(self, kind: str, *, auto: bool = False) -> list[ToolSpec]:
         """作業モデル（と auto 部屋）は全部。対話モデルは読む・覚える・見せる・蒸留だけ。"""
         specs = SPECS if kind == "work" or auto else [s for s in SPECS if s.name in CHAT_TOOLS]
+        if not self.ctx.web_enabled:
+            specs = [s for s in specs if s.name not in WEB_TOOLS]
+        if self.ctx.reminders is None:
+            specs = [s for s in specs if s.name != "set_reminder"]
         if self.ctx.nickname_tools:
             specs = specs + NICKNAME_SPECS
         return specs
@@ -215,6 +254,9 @@ class Toolbox:
             result = fn(**call.args)
             if asyncio.iscoroutine(result):
                 result = await result
+            if isinstance(result, tuple):  # (文, 画像) を返すツール
+                text, images = result
+                return ToolResult(call.call_id, call.name, str(text), images=list(images))
             return ToolResult(call.call_id, call.name, str(result))
         except ToolError as exc:
             return ToolResult(call.call_id, call.name, str(exc), True)
@@ -292,6 +334,55 @@ class Toolbox:
             if asyncio.iscoroutine(r):
                 await r
         return f"画面に開いた: {payload['path']}"
+
+    def _t_view_image(self, path: str):
+        p = safe_path(self.ctx.workspace, path)
+        if not p.is_file():
+            raise ToolError(f"ファイルがない: {path}")
+        mime = IMAGE_TYPES.get(p.suffix.lower())
+        if not mime:
+            raise ToolError(f"見られる画像は {' / '.join(sorted(IMAGE_TYPES))} だけ: {path}")
+        size = p.stat().st_size
+        if size > MAX_IMAGE_BYTES:
+            raise ToolError(f"画像が大きすぎる（{size // 1000} KB、{MAX_IMAGE_BYTES // 1_000_000} MB まで）")
+        return f"画像: {_rel(self.ctx.workspace, p)}（{size // 1000} KB）", [(mime, p.read_bytes())]
+
+    # ---- ウェブ
+
+    async def _t_web_search(self, query: str) -> str:
+        from . import web
+
+        if not self.ctx.web_enabled:
+            raise ToolError("ウェブは設定で切ってある")
+        try:
+            return _truncate(await web.search(query, backend=self.ctx.web_search_backend,
+                                              model=self.ctx.web_search_model), MAX_OUTPUT_CHARS)
+        except web.WebError as exc:
+            raise ToolError(str(exc))
+
+    async def _t_web_fetch(self, url: str) -> str:
+        from . import web
+
+        if not self.ctx.web_enabled:
+            raise ToolError("ウェブは設定で切ってある")
+        try:
+            return await asyncio.to_thread(web.fetch, url, max_chars=self.ctx.web_fetch_max_chars)
+        except web.WebError as exc:
+            raise ToolError(str(exc))
+
+    # ---- リマインダー
+
+    def _t_set_reminder(self, at: str, text: str) -> str:
+        from .reminders import parse_when
+
+        if self.ctx.reminders is None:
+            raise ToolError("リマインダーは設定で切ってある")
+        try:
+            when = parse_when(at)
+            r = self.ctx.reminders.add(self.ctx.character.character_id, self.ctx.room_id, when, text)
+        except ValueError as exc:
+            raise ToolError(str(exc))
+        return f"{r.at_text()} に話しかける（id={r.reminder_id}）。TTL が動いている間だけ届く。"
 
     # ---- コマンド
 

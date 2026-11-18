@@ -20,6 +20,13 @@ CHAR_ID_RE = re.compile(r"^[a-z0-9_][a-z0-9_-]{0,63}$")
 
 DEFAULT_SLEEP_WORDS = ["おやすみ"]
 
+# `ttl char new` でモデルを指定しなかった時の既定（対話, 作業）
+DEFAULT_MODELS: dict[str, tuple[str, str]] = {
+    "gemini": ("gemini-3.5-flash-lite", "gemini-4-hydrogen"),
+    "anthropic": ("claude-opus-5-5", "claude-opus-5-5"),
+    "mock": ("mock-chat", "mock-work"),
+}
+
 
 @dataclass
 class Character:
@@ -143,8 +150,21 @@ def install_templates(templates: Path, dest: Path, ids: Optional[list[str]] = No
     return copied
 
 
-def scaffold(dest: Path, char_id: str, display_name: str, adapter: str = "gemini") -> Path:
+def scaffold(
+    dest: Path,
+    char_id: str,
+    display_name: str,
+    adapter: str = "gemini",
+    *,
+    aliases: Optional[list[str]] = None,
+    model_chat: Optional[str] = None,
+    model_work: Optional[str] = None,
+    first_person: Optional[str] = None,
+    call_user: Optional[str] = None,
+) -> Path:
     """`ttl char new` の雛形。5フォルダと character.json を作る [F3]。"""
+    if adapter not in DEFAULT_MODELS:
+        raise ValueError(f"アダプタは {' / '.join(DEFAULT_MODELS)} のどれか: {adapter}")
     if not CHAR_ID_RE.match(char_id):
         raise ValueError(f"キャラIDは英小文字・数字・_・- だけ: {char_id}")
     root = dest / char_id
@@ -155,10 +175,14 @@ def scaffold(dest: Path, char_id: str, display_name: str, adapter: str = "gemini
     (root / "focus_cache" / "sessions").mkdir()
     (root / "long_term_memory" / "people").mkdir()
     (root / "long_term_memory" / "projects").mkdir()
-    (root / "00_AGENT" / f"00_PERSONA_{display_name}.md").write_text(
-        f"# {display_name} ペルソナ\n\n（口調・一人称・相手の呼び方・してはいけないことをここに書く）\n",
-        encoding="utf-8",
-    )
+    persona = [f"# {display_name} ペルソナ", ""]
+    if first_person:
+        persona.append(f"* 一人称：{first_person}")
+    if call_user:
+        persona.append(f"* ユーザーの呼び方：{call_user}")
+    persona += ["", "（口調・一人称・相手の呼び方・してはいけないことをここに書く）", ""]
+    (root / "00_AGENT" / f"00_PERSONA_{_safe_filename(display_name)}.md").write_text(
+        "\n".join(persona), encoding="utf-8")
     (root / "focus_cache" / "landmine.md").write_text("# 地雷リスト\n\n", encoding="utf-8")
     (root / "focus_cache" / "current_focus.md").write_text("# 現在のフォーカス\n\n", encoding="utf-8")
     (root / "focus_cache" / "state.json").write_text(
@@ -166,7 +190,7 @@ def scaffold(dest: Path, char_id: str, display_name: str, adapter: str = "gemini
             {
                 "character_id": char_id,
                 "character_name": display_name,
-                "active_target_person": "ユーザー",
+                "active_target_person": call_user or "ユーザー",
                 "private_mode_unlocked": False,
                 "current_mode": "default",
                 "boredom": 0.0,
@@ -189,14 +213,49 @@ def scaffold(dest: Path, char_id: str, display_name: str, adapter: str = "gemini
         "schema_version": 1,
         "character_id": char_id,
         "display_name": display_name,
-        "aliases": [],
-        "provider": {"adapter": adapter},
+        "aliases": [a.strip() for a in (aliases or []) if a.strip()],
+        "provider": {
+            "adapter": adapter,
+            "model_chat": model_chat or DEFAULT_MODELS[adapter][0],
+            "model_work": model_work or model_chat or DEFAULT_MODELS[adapter][1],
+        },
         "talk_screen": "vanilla",
         "sleep_words": DEFAULT_SLEEP_WORDS,
         "routes_file": "focus_cache/associative_routes.json",
     }
     (root / "character.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
     return root
+
+
+def _safe_filename(name: str) -> str:
+    return re.sub(r'[\\/:*?"<>|\s]+', "_", name).strip("._") or "character"
+
+
+def import_character(src: Path, dest: Path, char_id: Optional[str] = None) -> Path:
+    """育成キットなどで作ったキャラフォルダを取り込む（コピー）。元のフォルダは触らない。"""
+    src = src.expanduser().resolve()
+    missing = validate(src)
+    if missing:
+        raise ValueError(f"キャラフォルダとして足りない物がある: {', '.join(missing)}")
+    meta = json.loads((src / "character.json").read_text(encoding="utf-8"))
+    cid = char_id or meta.get("character_id") or src.name
+    if not CHAR_ID_RE.match(cid):
+        raise ValueError(f"キャラIDは英小文字・数字・_・- だけ: {cid}")
+    target = dest / cid
+    if target.exists():
+        raise FileExistsError(str(target))
+    if dest.resolve() in (src, *src.parents):
+        raise ValueError("取り込み元がユーザーデータの中にある")
+    shutil.copytree(src, target, ignore=shutil.ignore_patterns(".git", "__pycache__"))
+    if meta.get("character_id") != cid:
+        meta["character_id"] = cid
+        (target / "character.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+    char = load_character(target)
+    if char is None:
+        shutil.rmtree(target)
+        raise ValueError("character.json が読めない")
+    migrate_layout(char)
+    return target
 
 
 @dataclass

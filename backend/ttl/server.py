@@ -42,18 +42,48 @@ async def dispatch(kernel: Kernel, cmd: str, args: dict[str, Any]) -> Any:
     if cmd == "character.list":
         return kernel.character_list()
     if cmd == "character.enable":
-        enabled = list(kernel.settings.get("characters.enabled", []))
-        if args["character_id"] not in enabled:
-            enabled.append(args["character_id"])
-            kernel.settings.set("characters.enabled", enabled)
-            kernel.reload()
-        return {"enabled": enabled}
+        return {"enabled": _enable(kernel, args["character_id"])}
     if cmd == "character.create":
         from .characters import scaffold
 
         root = scaffold(kernel.paths.characters, args["character_id"], args.get("display_name") or args["character_id"],
-                        args.get("adapter", "gemini"))
-        return {"path": str(root)}
+                        args.get("adapter", "gemini"), aliases=list(args.get("aliases") or []),
+                        model_chat=args.get("model_chat"), model_work=args.get("model_work"),
+                        first_person=args.get("first_person"), call_user=args.get("call_user"))
+        if args.get("enable", True):
+            _enable(kernel, root.name)
+        return {"path": str(root), "character_id": root.name}
+    if cmd == "character.import":
+        from pathlib import Path
+
+        from .characters import import_character
+
+        root = import_character(Path(args["path"]), kernel.paths.characters, args.get("character_id"))
+        if args.get("enable", True):
+            _enable(kernel, root.name)
+        return {"path": str(root), "character_id": root.name}
+    if cmd == "memory.status":
+        from . import memsync
+
+        return {"sync": kernel.settings.get("memory.sync", "local"), **memsync.status(kernel.paths.characters)}
+    if cmd == "memory.init":
+        from . import memsync
+
+        st = await asyncio.to_thread(memsync.init, kernel.paths.characters, remote=args.get("remote"),
+                                     create=args.get("create"))
+        kernel.settings.set("memory.sync", "github")
+        return st
+    if cmd == "memory.sync":
+        from . import memsync
+
+        return {"result": await asyncio.to_thread(memsync.sync, kernel.paths.characters,
+                                                  "memory(manual): memory.sync")}
+    if cmd == "reminder.list":
+        from dataclasses import asdict
+
+        return [asdict(r) for r in kernel.reminders.list(args.get("character_id"))]
+    if cmd == "reminder.cancel":
+        return {"cancelled": kernel.reminders.cancel(args["reminder_id"])}
     if cmd == "distill.run":
         char = kernel.registry.resolve(args["character_id"])
         if char is None:
@@ -70,6 +100,15 @@ async def dispatch(kernel: Kernel, cmd: str, args: dict[str, Any]) -> Any:
         kernel.emit("artifact.open", {"path": args["path"], "range": args.get("range")})
         return {"ok": True}
     raise ValueError(f"unknown_command:{cmd}")
+
+
+def _enable(kernel: Kernel, char_id: str) -> list[str]:
+    enabled = list(kernel.settings.get("characters.enabled", []))
+    if char_id not in enabled:
+        enabled.append(char_id)
+        kernel.settings.set("characters.enabled", enabled)
+        kernel.reload()
+    return enabled
 
 
 def create_app(kernel: Kernel) -> Starlette:

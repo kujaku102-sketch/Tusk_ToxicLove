@@ -29,6 +29,9 @@ backend/ttl/
 ├── errors.py        Tusk_core 準拠のエラーコードとマーカー
 ├── settings.py      settings.json
 ├── keys.py          API キーの保存と読み込み（ttl setup）
+├── memsync.py       記憶の GitHub 同期（ttl memory、v1.1）
+├── web.py           web_search / web_fetch の中身（v1.1）
+├── reminders.py     set_reminder の置き場と時刻の読み取り（v1.1）
 ├── setup_window.py  API キーを入れる窓（tkinter）
 ├── paths.py         ワークスペース・ユーザーデータ・配布物の置き場
 └── adapters/        gemini / anthropic / mock（テスト用）
@@ -51,11 +54,21 @@ backend/ttl/
 * **呼び方の切替（Stage A → B、04 §6）**：仕様の「構造化出力で呼び方を返させる」は、各社で同じ形にしやすいツールで読み替えた。個チャで、まだ解禁していないキャラにだけ `propose_nickname`（候補を出す）と `confirm_nickname`（ユーザーの答え）を見せる。キャラは候補を出して1回確認し、ユーザーが OK したらカーネルのコードが `private_mode_unlocked = true`、`active_target_person`、`affection += 0.15`（0〜1に収める）を書き換え、`people/<呼称>/profile.md` を作る。解禁したらセッションを作り直して、Stage B の状態で初期文脈を組み直す。グループでは出さない。
 * **`run_cmd` の実行前確認（`tools.run_cmd.policy = ask`）**：allowlist に当たるコマンドはそのまま実行し、ほかはカーネルが `approval.request` イベントを出して答えを待つ。CUI は「実行していい？ [y/N]」と聞き、y 以外は断る。API のクライアントは `approval.respond`（`request_id`, `approved`）で答える。`tools.run_cmd.ask_timeout_sec`（既定300秒）返事がなければ断った扱い（M180）。
 
+## v1.1-2 で足したもの（CUI で先に作れる分）
+
+* **記憶の GitHub 同期の初期設定（`ttl memory init`）**：`characters/` を git にして `.gitignore`（手元メモは入れない）を置き、push 先を繋ぐ。`--remote <URL>` は先に GitHub で Private のリポを作っておく形、`--create <名前>` は `gh` コマンドがあれば非公開リポを作って push までやる。キーなしで api.github.com を引いて、公開リポなら繋がない。配布物のリポ（`Tusk_ToxicLove`）も断る。確かめられない時（オフラインなど）は注意だけ出して進む。成功したら `memory.sync = github`。`ttl memory sync`（手動）／`status`／`off` もある。蒸留の Step 7 は `pull --rebase` してから push するようにした（別の PC で育った記憶を先に取り込む）。
+* **キャラ追加**：`ttl char new <id>` は足りない所（表示名・アダプタ・対話/作業モデル・別名・一人称・ユーザーの呼び方）をターミナルで聞いて、作ったら有効化まで。`-y` で聞かずに既定値、`--no-enable` で作るだけ。前は雛形に対話/作業モデルが入っていなくて動かなかったので、アダプタごとの既定値を入れた（gemini はいろはと同じ、anthropic は claude-opus-5-5）。`ttl char add <フォルダ>` は育成キットなどで作ったキャラフォルダをコピーして取り込む（元は触らない、旧レイアウトも直す）。API は `character.create` の引数を増やし、`character.import` を足した。
+* **`web_search` / `web_fetch`**：検索は各社の検索付きモデルに頼む形。`tools.web.search = auto` なら Gemini のキーがあれば Google 検索、無ければ Claude の web_search（`web_search_20260209`）。まとめと出典 URL をキャラに返す。`web_fetch` は http(s) だけ、ローカル・社内向けのアドレス（127.0.0.1 のカーネル自身の API を含む）は読まない（M300、リダイレクト先も確かめる）。HTML は本文のテキストにして `tools.web.fetch_max_chars`（既定2万字）で切る。`tools.web.enabled = false` で両方消える。
+* **`view_image`**：ワークスペース内の png / jpg / gif / webp（5MB まで）。Claude はツール結果の中に画像を入れ、Gemini は関数の答えの後ろに画像を付けて渡す。
+* **`set_reminder`**：`at` は「30分後」「+2h」「1時間半後」「21:00」「明日 8:00」「明日 午後3時半」「2026-11-20 09:30」を読む（PC の時刻）。ユーザーデータの `reminders.json` に貯めて、カーネルが動いている間（`ttl serve` か `ttl chat`）に20秒ごとに見回り、時刻が来たらそのキャラがそのルームで話しかける。止まっていた間に過ぎた分は次の起動で「遅れた」と言って話す（M320）。`ttl reminder list | cancel <id>`、API は `reminder.list` / `reminder.cancel`、イベントは `reminder.fired`。
+* 対話モデルにも `web_search` / `web_fetch` / `view_image` / `set_reminder` を出す（読むだけ・話しかけるだけなので）。
+
 ## 積み残し
 
 * 選択範囲メンションは API（`room.post` の `attachments`）だけ。チップを出す画面は GUI 側。
 * トーク画面（09）は GUI 側。
-* `memory.sync = github` は、`characters/` が既に git リポジトリで push 先が設定されている前提（作る導線は GUI）。
+* 記憶の同期でぶつかった時（2台で同じファイルを別々に育てた時）は止めるだけ。直すのは手で。
+* リマインダーは TTL が動いている間だけ届く（OS の通知やスリープ復帰はしない）。
 * 連想ルーティングはキーワード一致だけ。
 
 ## 動かし方

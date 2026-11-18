@@ -141,11 +141,11 @@ sequenceDiagram
 | `distill` | 確定 | — | 自分の手元メモを蒸留する |
 | `git_commit` | 確定 | `message`, `paths?` | ワークスペースが git 管理下の時だけ |
 | `list_files` / `search_files` | 候補 | `glob` / `query` | 一覧と全文検索 |
-| `web_search` / `web_fetch` | 候補 | `query` / `url` | 調べ物 |
-| `view_image` | 候補 | `path` | 画像を見る |
+| `web_search` / `web_fetch` | 採用（v1.1） | `query` / `url` | 調べ物。検索は Gemini（Google 検索）か Claude（web_search）に頼む。web_fetch はローカル・社内向けのアドレスを読まない |
+| `view_image` | 採用（v1.1） | `path` | ワークスペース内の画像を見る |
 | `open_in_artifact` | 候補 | `path`, `range?` | ユーザーにファイルを見せる |
 | `remember` | 候補 | `text` | 「これ覚えて」を `current_focus.md` に即時記録 |
-| `set_reminder` | 候補 | `at`, `text` | 時間でキャラから話しかける |
+| `set_reminder` | 採用（v1.1） | `at`, `text` | 時間でキャラから話しかける（カーネルが動いている間） |
 
 ### 5.2 権限
 

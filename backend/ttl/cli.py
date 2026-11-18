@@ -5,7 +5,11 @@
   ttl chat --room dev-meeting        グループルームに参加
   ttl chat --char iroha -m "おはよ"   1発言だけ送って返事を待って終わる
   ttl distill --char iroha           手動蒸留
-  ttl char list | enable <id> | disable <id> | new <id> [--name 表示名] [--adapter gemini]
+  ttl char list | enable <id> | disable <id>
+  ttl char new <id> [--name 表示名] [--adapter gemini] [--alias 呼び名]...   聞きながら雛形を作って有効化
+  ttl char add <フォルダ> [--id 新ID]   育成キットなどで作ったキャラフォルダを取り込んで有効化
+  ttl memory status | init (--remote URL | --create 名前) | sync | off   記憶の GitHub 同期
+  ttl reminder list | cancel <id>
   ttl room list | new <id> --members a,b [--name 表示名] [--purpose chat|work|custom] [--model auto]
   ttl config get [key] | set <key> <value>
   ttl setup [--cli]                  API キーを入れる窓（--cli ならターミナルで伏せ字入力）
@@ -19,6 +23,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import re
 import sys
 from typing import Any, Optional
 
@@ -57,6 +62,8 @@ def _render(event: str, data: dict[str, Any], room_id: str, names: dict[str, str
         print(line, file=sys.stderr, flush=True)
         if "code=F200 " in line:
             print(KEY_HINT, file=sys.stderr, flush=True)
+    elif event == "reminder.fired":
+        _out(f"[リマインダー] {data.get('text', '')}" + ("（遅れて）" if data.get("late") else ""))
     elif event == "distill.end" and data.get("ok") and data.get("diary"):
         _out(f"[蒸留] {data.get('character_id')} → {data['diary']}")
 
@@ -317,9 +324,130 @@ def _char(args: argparse.Namespace) -> int:
         _out(f"無効化した: {args.id}")
         return 0
     if args.action == "new":
-        root = scaffold(kernel.paths.characters, args.id, args.name or args.id, args.adapter)
-        _out(f"作った: {root}（ttl char enable {args.id} で有効化）")
+        opts = _char_new_options(args)
+        root = scaffold(kernel.paths.characters, args.id, opts.pop("display_name"), opts.pop("adapter"), **opts)
+        _out(f"作った: {root}")
+        _out("  ペルソナは 00_AGENT/00_PERSONA_*.md に書く。地雷は focus_cache/landmine.md。")
+        return _enable_after_create(kernel, args.id, args.no_enable)
+    if args.action == "add":
+        from pathlib import Path
+
+        from .characters import import_character
+
+        root = import_character(Path(args.id), kernel.paths.characters, args.new_id)
+        _out(f"取り込んだ: {root}")
+        return _enable_after_create(kernel, root.name, args.no_enable)
+    return 2
+
+
+def _ask(prompt: str, default: str = "") -> str:
+    try:
+        ans = input(f"{prompt}{f' [{default}]' if default else ''}: ").strip()
+    except EOFError:
+        return default
+    return ans or default
+
+
+def _char_new_options(args: argparse.Namespace) -> dict[str, Any]:
+    """足りない所はターミナルで聞く（パイプやスクリプトからなら聞かずに既定値）。"""
+    from .characters import DEFAULT_MODELS
+
+    interactive = sys.stdin.isatty() and not args.yes
+    name = args.name or (_ask("表示名", args.id) if interactive else args.id)
+    adapter = args.adapter or (_ask(f"アダプタ（{' / '.join(k for k in DEFAULT_MODELS if k != 'mock')}）", "gemini")
+                               if interactive else "gemini")
+    if adapter not in DEFAULT_MODELS:
+        raise ValueError(f"アダプタは {' / '.join(DEFAULT_MODELS)} のどれか: {adapter}")
+    chat_default, work_default = DEFAULT_MODELS[adapter]
+    model_chat = args.model_chat or (_ask("対話モデル", chat_default) if interactive else None)
+    model_work = args.model_work or (_ask("作業モデル", work_default) if interactive else None)
+    aliases = list(args.alias or [])
+    if interactive and not aliases:
+        aliases = [a for a in re.split(r"[,、\s]+", _ask("@で呼ぶ別名（カンマ区切り、無ければ空）")) if a]
+    first_person = args.first_person or (_ask("一人称（空でもいい）") if interactive else None)
+    call_user = args.call_user or (_ask("ユーザーの呼び方（空でもいい）") if interactive else None)
+    return {"display_name": name, "adapter": adapter, "aliases": aliases, "model_chat": model_chat,
+            "model_work": model_work, "first_person": first_person or None, "call_user": call_user or None}
+
+
+def _enable_after_create(kernel: Any, char_id: str, no_enable: bool) -> int:
+    if no_enable:
+        _out(f"有効化はまだ（ttl char enable {char_id}）")
         return 0
+    enabled = list(kernel.settings.get("characters.enabled", []))
+    if char_id not in enabled:
+        enabled.append(char_id)
+    kernel.settings.set("characters.enabled", enabled)
+    kernel.reload()
+    char = kernel.registry.get(char_id)
+    if not char:
+        _out(errors.minor_line("M040", "cli", "char_enable", char_id, "not_loaded_see_runtime/issues.log"))
+        return 1
+    _out(f"有効化した: {char_id}（ttl chat --char {char_id} で話せる）")
+    return 0
+
+
+def _memory(args: argparse.Namespace) -> int:
+    from . import memsync
+    from .settings import Settings
+
+    paths = Paths.resolve()
+    paths.ensure()
+    s = Settings(paths.settings_file)
+    root = paths.characters
+    if args.action == "status":
+        st = memsync.status(root)
+        _out(f"同期: {s.get('memory.sync', 'local')}")
+        _out(f"場所: {st['path']}")
+        if not st["is_repo"]:
+            _out("git: まだ（ttl memory init --remote <非公開リポのURL> で始める）")
+            return 0
+        _out(f"git: {st['branch']}  push 先: {st['remote'] or '（無し）'}  未コミット: {st['dirty']} 件")
+        return 0
+    if args.action == "init":
+        if not (args.remote or args.create):
+            _out("push 先を指定して：")
+            _out("  ttl memory init --remote https://github.com/<あなた>/<リポ>.git   （先に GitHub で Private のリポを作っておく）")
+            _out("  ttl memory init --create <リポ名>                                 （gh コマンドがあれば非公開リポを作る）")
+            return 2
+        st = memsync.init(root, remote=args.remote, create=args.create)
+        for n in st.get("notes", []):
+            _out(errors.minor_line("M180", "memsync", "init", "-", n))
+        s.set("memory.sync", "github")
+        _out(f"記憶の保管庫にした: {root}")
+        _out(f"  push 先: {st['remote']}  これから蒸留のたびに commit & push する（memory.sync = github）")
+        return 0
+    if args.action == "sync":
+        result = memsync.sync(root, "memory(manual): ttl memory sync")
+        _out({"pushed": "push した", "up_to_date": "もう最新"}.get(result, result))
+        return 0
+    if args.action == "off":
+        s.set("memory.sync", "local")
+        _out("同期を止めた（memory.sync = local）。git の中身はそのまま残る。")
+        return 0
+    return 2
+
+
+def _reminder(args: argparse.Namespace) -> int:
+    from .reminders import ReminderStore
+
+    paths = Paths.resolve()
+    paths.ensure()
+    store = ReminderStore(paths.user_data / "reminders.json")
+    if args.action == "list":
+        items = store.list()
+        if not items:
+            _out("（リマインダーは無い）")
+        for r in items:
+            _out(f"{r.reminder_id}  {r.at_text()}  {r.character_id:<16} {r.room_id:<20} {r.text}")
+        return 0
+    if args.action == "cancel":
+        if not args.id:
+            _out("ttl reminder cancel <id>")
+            return 2
+        ok = store.cancel(args.id)
+        _out("消した" if ok else f"見つからない: {args.id}")
+        return 0 if ok else 1
     return 2
 
 
@@ -415,10 +543,25 @@ def build_parser() -> argparse.ArgumentParser:
     d.add_argument("--char", required=True)
     d.add_argument("--room")
     ch = sub.add_parser("char", help="キャラの一覧・有効化・新規作成")
-    ch.add_argument("action", choices=["list", "enable", "disable", "new"])
-    ch.add_argument("id", nargs="?")
-    ch.add_argument("--name")
-    ch.add_argument("--adapter", default="gemini")
+    ch.add_argument("action", choices=["list", "enable", "disable", "new", "add"])
+    ch.add_argument("id", nargs="?", help="キャラID（add の時は取り込むフォルダ）")
+    ch.add_argument("--name", help="表示名")
+    ch.add_argument("--adapter", help="gemini / anthropic")
+    ch.add_argument("--alias", action="append", help="@で呼ぶ別名（何回でも）")
+    ch.add_argument("--model-chat")
+    ch.add_argument("--model-work")
+    ch.add_argument("--first-person", help="一人称")
+    ch.add_argument("--call-user", help="ユーザーの呼び方")
+    ch.add_argument("--id", dest="new_id", help="add の時、取り込み先のキャラIDを変える")
+    ch.add_argument("--no-enable", action="store_true", help="作るだけで有効化しない")
+    ch.add_argument("-y", "--yes", action="store_true", help="聞かずに既定値で作る")
+    mem = sub.add_parser("memory", help="記憶の GitHub 同期")
+    mem.add_argument("action", choices=["status", "init", "sync", "off"])
+    mem.add_argument("--remote", help="push 先（非公開リポの URL）")
+    mem.add_argument("--create", help="gh で非公開リポを作る時の名前")
+    rem = sub.add_parser("reminder", help="リマインダーの一覧・取り消し")
+    rem.add_argument("action", choices=["list", "cancel"])
+    rem.add_argument("id", nargs="?")
     r = sub.add_parser("room", help="グループルームの一覧・作成")
     r.add_argument("action", choices=["list", "new"])
     r.add_argument("id", nargs="?")
@@ -463,6 +606,10 @@ def main(argv: Optional[list[str]] = None) -> int:
             return _room(args)
         if args.command == "config":
             return _config(args)
+        if args.command == "memory":
+            return _memory(args)
+        if args.command == "reminder":
+            return _reminder(args)
         if args.command == "setup":
             return _setup(args)
     except errors.TTLError as exc:

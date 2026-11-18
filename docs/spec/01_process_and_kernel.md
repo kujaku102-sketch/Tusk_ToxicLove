@@ -72,7 +72,10 @@ flowchart LR
 | `room.post` | `room_id`, `text`, `mentions[]`, `attachments[]` | ユーザー発言を送る。`attachments` には選択範囲メンション等が入る |
 | `room.history` | `room_id`, `before?`, `limit?` | 表示用の履歴 |
 | `room.cancel` | `room_id` | 生成中の発言を止める `[B7]` |
-| `character.list` / `character.enable` / `character.create` | … | キャラの一覧・有効化・新規作成 `[F3]` |
+| `character.list` / `character.enable` / `character.create` | … | キャラの一覧・有効化・新規作成 `[F3]`（create は `aliases[]`, `model_chat?`, `model_work?`, `first_person?`, `call_user?`, `enable?` も取る） |
+| `character.import` | `path`, `character_id?`, `enable?` | 育成キットなどで作ったキャラフォルダを取り込む |
+| `memory.status` / `memory.init` / `memory.sync` | `remote?` / `create?` | 記憶の GitHub 同期（04 §4） |
+| `reminder.list` / `reminder.cancel` | `character_id?` / `reminder_id` | `set_reminder` で入ったリマインダー |
 | `distill.run` | `character_id`, `room_id?` | 手動蒸留 |
 | `settings.get` / `settings.set` | `key`, `value` | 設定 |
 | `artifact.open` | `path`, `range?` | アーティファクト画面にファイルを開かせる |
@@ -87,6 +90,7 @@ flowchart LR
 | `turn.end` | `turn_id`, `reason`（`done` / `cancel` / `error`） |
 | `artifact.open` | キャラが `open_in_artifact` を呼んだ時 |
 | `approval.request` | `request_id`, `command`, `cwd`, `character_id`, `room_id`（`tools.run_cmd.policy = ask` の時） |
+| `reminder.fired` | `reminder_id`, `room_id`, `character_id`, `text`, `late` |
 | `notice` | Tusk_core 書式の `[TUSK_MINOR_ISSUE]` / `[TUSK_FORCE_STOP]` を UI 向けに整えたもの |
 
 > 画面は **生トークンを一切受け取らない**。表示も声も立ち絵も、整形済みの `speech.chunk`（＝表面ログ）だけを見る `[E4]`。

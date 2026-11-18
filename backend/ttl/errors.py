@@ -31,6 +31,7 @@ CODES: dict[str, str] = {
     "F220": "memory_layout_invalid",
     "F221": "distill_failed",
     "F222": "memory_sync_failed",
+    "F223": "memory_sync_setup_failed",
     "F240": "surface_log_write_failed",
     "F260": "api_bind_failed",
     "F280": "room_invalid",
@@ -43,6 +44,9 @@ CODES: dict[str, str] = {
     "M260": "extension_error",
     "M280": "a2a_hop_limit",
     "M281": "turn_cancelled",
+    "M300": "web_fetch_blocked",
+    "M301": "web_search_failed",
+    "M320": "reminder_fired_late",
 }
 
 RUN_ID = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:6]

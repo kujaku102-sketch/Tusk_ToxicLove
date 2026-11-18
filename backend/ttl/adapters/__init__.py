@@ -37,6 +37,7 @@ class ToolResult:
     name: str
     content: str
     is_error: bool = False
+    images: list[tuple[str, bytes]] = field(default_factory=list)  # view_image：(mime, 中身)
 
 
 @dataclass

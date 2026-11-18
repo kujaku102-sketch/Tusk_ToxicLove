@@ -126,6 +126,8 @@ class GeminiSession:
             )
             for r in results
         ]
+        # view_image：関数の答えの後ろに画像をそのまま付ける
+        parts += [types.Part.from_bytes(data=data, mime_type=mime) for r in results for mime, data in r.images]
         async for d in self._stream(parts, tools):
             yield d
 

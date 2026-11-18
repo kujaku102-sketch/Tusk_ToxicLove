@@ -144,10 +144,20 @@ class AnthropicSession:
 
     @staticmethod
     def _result_blocks(results: list[ToolResult]) -> list[dict[str, Any]]:
-        return [
-            {"type": "tool_result", "tool_use_id": r.call_id, "content": r.content, "is_error": r.is_error}
-            for r in results
-        ]
+        import base64
+
+        blocks = []
+        for r in results:
+            content: Any = r.content
+            if r.images:  # view_image：tool_result の中に画像ブロックを入れる
+                content = [{"type": "text", "text": r.content}] + [
+                    {"type": "image", "source": {"type": "base64", "media_type": mime,
+                                                 "data": base64.standard_b64encode(data).decode("ascii")}}
+                    for mime, data in r.images
+                ]
+            blocks.append({"type": "tool_result", "tool_use_id": r.call_id, "content": content,
+                           "is_error": r.is_error})
+        return blocks
 
     async def send(self, text: str, tools: list[ToolSpec]) -> AsyncIterator[Delta]:
         self.messages.append({"role": "user", "content": text})

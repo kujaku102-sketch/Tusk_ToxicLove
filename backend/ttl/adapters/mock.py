@@ -65,7 +65,8 @@ class MockSession:
             yield d
 
     async def send_tool_results(self, results: list[ToolResult], tools: list[ToolSpec]) -> AsyncIterator[Delta]:
-        text = "\n".join(f"[{r.name}] {r.content}" for r in results)
+        text = "\n".join(f"[{r.name}] {r.content}" + (f"（画像 {len(r.images)} 枚）" if r.images else "")
+                         for r in results)
         async for d in self._reply(text):
             yield d
 

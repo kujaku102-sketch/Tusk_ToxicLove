@@ -35,6 +35,9 @@ ttl chat --char いろは            # いろはと個チャ
 ttl room new dev --members いろは,claude --name 開発会議
 ttl chat --room dev               # グループ（メンションなしで全員、@名前で指名）
 ttl serve                         # カーネルだけ常駐（127.0.0.1:8765、/ws + REST）
+ttl char new mio                  # キャラを聞きながら作って有効化（ttl char add <フォルダ> で取り込み）
+ttl memory init --remote <URL>    # 記憶を自分の非公開リポに同期（蒸留のたびに push）
+ttl reminder list                 # キャラに頼んだリマインダー
 ```
 
 表面ログは `<ユーザーデータ>/runtime/surface_speech_stream.jsonl` に出る。立ち絵・ボイスはこれを tail すればいい。実装の範囲と仕様からの読み替えは [`docs/IMPLEMENTATION_v1.md`](docs/IMPLEMENTATION_v1.md)。

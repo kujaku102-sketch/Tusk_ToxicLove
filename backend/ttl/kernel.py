@@ -71,6 +71,10 @@ class Kernel:
         self.runs: dict[str, RoomRun] = {}
         self.work_sticky: dict[str, bool] = {}
         self._timer: Optional[asyncio.Task] = None
+        self._reminder_timer: Optional[asyncio.Task] = None
+        from .reminders import ReminderStore
+
+        self.reminders = ReminderStore(self.paths.user_data / "reminders.json")
         self._distill_lock = asyncio.Lock()
         self.approvals: dict[str, asyncio.Future] = {}
         self.reload()
@@ -87,11 +91,16 @@ class Kernel:
     async def start(self) -> None:
         if self._timer is None:
             self._timer = asyncio.create_task(self._distill_timer())
+        if self._reminder_timer is None and self.settings.get("reminders.enabled", True):
+            self._reminder_timer = asyncio.create_task(self._reminder_loop())
 
     async def stop(self) -> None:
         if self._timer:
             self._timer.cancel()
             self._timer = None
+        if self._reminder_timer:
+            self._reminder_timer.cancel()
+            self._reminder_timer = None
         for rid in list(self.runs):
             await self.cancel(rid)
         for live in list(self.sessions.values()):
@@ -215,6 +224,7 @@ class Kernel:
         attachments: Optional[list[dict[str, Any]]] = None,
         kind: str = "user",
         target: Optional[str] = None,
+        name: Optional[str] = None,
     ) -> asyncio.Task:
         """ユーザー発言を受けて処理を始める。生成中なら止めてから先頭で処理する [B7]。"""
         room = self.rooms.get(room_id)
@@ -228,7 +238,7 @@ class Kernel:
             body = body.lstrip()[5:].lstrip()
         shown = body + "".join(_format_attachment(a) for a in attachments)
         start = len(self.rooms.history(room_id))
-        self.rooms.append(room_id, speaker="user", name=self._user_name(room), text=shown, kind=kind)
+        self.rooms.append(room_id, speaker="user", name=name or self._user_name(room), text=shown, kind=kind)
         kind_model = self._model_kind(room, text, attachments)
         responders = [target] if target else self.responders(room, body, mentions)
         turn = Turn(room=room, start_index=start)
@@ -468,6 +478,11 @@ class Kernel:
             request_approval=self.request_approval,
             nickname_tools=self._nickname_tools(turn.room, char),
             on_unlock=lambda _name: turn.unlocked.add(char.character_id),
+            web_enabled=bool(self.settings.get("tools.web.enabled", True)),
+            web_search_backend=str(self.settings.get("tools.web.search", "auto")),
+            web_search_model=self.settings.get("tools.web.search_model"),
+            web_fetch_max_chars=int(self.settings.get("tools.web.fetch_max_chars", 20000)),
+            reminders=self.reminders if self.settings.get("reminders.enabled", True) else None,
         )
         return Toolbox(ctx)
 
@@ -512,6 +527,37 @@ class Kernel:
                          f"tokens={live.session.count_tokens()}/{limit}")
             if not await self.run_distill(char, room_id, reason="context_rotate"):
                 await self.drop_sessions(char.character_id, room_id)
+
+    # ------------------------------------------------------------------ リマインダー
+
+    async def _reminder_loop(self) -> None:
+        while True:
+            try:
+                await self.fire_due_reminders()
+            except Exception as exc:
+                errors.minor("M000", "kernel", "reminder_timer", "-", repr(exc))
+            await asyncio.sleep(float(self.settings.get("reminders.check_interval_sec", 20)))
+
+    async def fire_due_reminders(self, now: Optional[float] = None) -> list[str]:
+        """時刻が来たリマインダーを、そのキャラに話してもらう。話し中のルームは次の見回りで。"""
+        now = now or time.time()
+        fired = []
+        for r in self.reminders.pop_due(now, busy=set(self.runs)):
+            char = self.registry.get(r.character_id)
+            room = self.rooms.get(r.room_id)
+            if char is None or room is None or char.character_id not in room.members:
+                errors.minor("M040", "kernel", "reminder", r.reminder_id, "character_or_room_gone")
+                continue
+            late = now - r.at > max(120.0, 3 * float(self.settings.get("reminders.check_interval_sec", 20)))
+            note = f"（リマインダーの時間：{r.text}）"
+            if late:
+                errors.minor("M320", "kernel", "reminder", r.reminder_id, f"late_sec={int(now - r.at)}")
+                note = f"（リマインダー：{r.text}。{r.at_text()} の予定だったけど、TTL が止まっていて遅れた）"
+            self.emit("reminder.fired", {"reminder_id": r.reminder_id, "room_id": r.room_id,
+                                         "character_id": r.character_id, "text": r.text, "late": late})
+            await self.post(r.room_id, note, kind="reminder", target=char.character_id, name="リマインダー")
+            fired.append(r.reminder_id)
+        return fired
 
     # ------------------------------------------------------------------ 蒸留
 

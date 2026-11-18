@@ -26,7 +26,10 @@ DEFAULTS: dict[str, Any] = {
     },
     "tools": {
         "run_cmd": {"policy": "allow_all", "allowlist": [], "timeout_sec": 120, "ask_timeout_sec": 300},
+        # search: auto（Gemini のキーがあれば Google 検索、無ければ Claude の web_search）/ gemini / anthropic / off
+        "web": {"enabled": True, "search": "auto", "search_model": None, "fetch_max_chars": 20000},
     },
+    "reminders": {"enabled": True, "check_interval_sec": 20},
     "memory": {"sync": "local"},
     "distill": {"idle_hours": 24, "check_interval_sec": 3600},
     "server": {"host": "127.0.0.1", "port": 8765},
