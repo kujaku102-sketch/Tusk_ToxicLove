@@ -1,0 +1,87 @@
+"""置き場の解決（docs/spec/01_process_and_kernel.md §4）。
+
+* ユーザーデータ：育ったキャラ・ルーム・設定・runtime
+* ワークスペース：チャットで作った物。Tools のファイル操作はここだけ
+* 配布物：templates（初期キャラ）
+
+開発・テスト用に環境変数 TTL_HOME / TTL_WORKSPACE / TTL_TEMPLATES で上書きできる。
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+from dataclasses import dataclass
+from pathlib import Path
+
+APP_NAME = "Tusk_ToxicLove"
+
+
+def _default_user_data() -> Path:
+    if sys.platform == "win32":
+        base = os.environ.get("APPDATA") or str(Path.home() / "AppData" / "Roaming")
+        return Path(base) / APP_NAME
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support" / APP_NAME
+    base = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
+    return Path(base) / APP_NAME
+
+
+def _default_workspace() -> Path:
+    return Path.home() / "Documents" / APP_NAME / "workspace"
+
+
+def _default_templates() -> Path:
+    # 開発時はリポジトリの characters/。exe 化した時は同梱先（PyInstaller の _MEIPASS）。
+    bundle = getattr(sys, "_MEIPASS", None)
+    if bundle:
+        return Path(bundle) / "templates" / "characters"
+    return Path(__file__).resolve().parents[2] / "characters"
+
+
+@dataclass(frozen=True)
+class Paths:
+    user_data: Path
+    workspace: Path
+    templates: Path
+
+    @classmethod
+    def resolve(cls) -> "Paths":
+        return cls(
+            user_data=Path(os.environ.get("TTL_HOME") or _default_user_data()),
+            workspace=Path(os.environ.get("TTL_WORKSPACE") or _default_workspace()),
+            templates=Path(os.environ.get("TTL_TEMPLATES") or _default_templates()),
+        )
+
+    @property
+    def characters(self) -> Path:
+        return self.user_data / "characters"
+
+    @property
+    def rooms(self) -> Path:
+        return self.user_data / "rooms"
+
+    @property
+    def runtime(self) -> Path:
+        return self.user_data / "runtime"
+
+    @property
+    def settings_file(self) -> Path:
+        return self.user_data / "settings.json"
+
+    @property
+    def surface_log(self) -> Path:
+        return self.runtime / "surface_speech_stream.jsonl"
+
+    @property
+    def issue_log(self) -> Path:
+        return self.runtime / "issues.log"
+
+    @property
+    def port_file(self) -> Path:
+        return self.runtime / "core.port"
+
+    def ensure(self) -> None:
+        """インストール時（初回起動時）にワークスペースとユーザーデータを作る [C6]。"""
+        for p in (self.user_data, self.characters, self.rooms, self.runtime, self.workspace):
+            p.mkdir(parents=True, exist_ok=True)

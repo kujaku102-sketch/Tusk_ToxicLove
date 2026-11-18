@@ -1,0 +1,68 @@
+# v1.0 実装メモ（ttl-core ＋ Headless CUI）
+
+`docs/spec/` の v0.2 仕様のうち、v1.0（たたき台の範囲）で実装したものと、仕様からの読み替え・積み残しをまとめる。GUI（Tauri）は v1.1 以降。
+
+## 範囲
+
+| 段 | 中身 | 実装 |
+| :--- | :--- | :--- |
+| 1 | ttl-core と CUI、いろはと個チャ（gemini アダプタ） | `kernel.py` / `cli.py` / `server.py` / `adapters/gemini.py` |
+| 2 | グループ1部屋：全員応答・指名応答・A2A 上限、Claude キャラ1人 | `kernel.py`（ルーター）/ `adapters/anthropic.py` / `characters/claude/` |
+| 3 | 表面ログ：整形・20文字分割・感情 | `surface.py` |
+| 4 | 蒸留（おやすみ・24時間・文脈7割・手動）とローカル保存 | `distill.py` / `memory.py` |
+| 5 | ワークスペースと Tools（確定6個＋採用4個） | `tools.py` / `paths.py` |
+
+## ファイル
+
+```text
+backend/ttl/
+├── kernel.py        常駐カーネル（ルーター・セッション管理・表面ログ書き出し・モジュール呼び出し）
+├── server.py        127.0.0.1 の WebSocket(/ws) + REST
+├── cli.py           ttl コマンド（Headless CUI）
+├── surface.py       表面ログ（①整形 ②20文字分割 ③感情 ④JSONL書き出し）
+├── rooms.py         ルーム定義と表示用の会話履歴
+├── characters.py    キャラ定義の読み込み・検証・テンプレートからのコピー・雛形作成
+├── memory.py        3層記憶の読み書き（手元メモ・状態値・フォーカス・日記）
+├── context.py       初期文脈の組み立てと連想ルーティング
+├── distill.py       蒸留（オンデマンド）
+├── tools.py         Tools（ワークスペースの中だけ）
+├── errors.py        Tusk_core 準拠のエラーコードとマーカー
+├── settings.py      settings.json
+├── paths.py         ワークスペース・ユーザーデータ・配布物の置き場
+└── adapters/        gemini / anthropic / mock（テスト用）
+```
+
+## 仕様からの読み替え
+
+* **モデルID**：対話「3.5 Flash-lite」は `gemini-3.5-flash-lite`、実作業「4-hydrogen」は `gemini-4-hydrogen` と仮に置いた。`characters/nanakiba_iroha/character.json` で直す。Claude キャラは `claude-opus-5-5`（対話は effort=low、作業は effort=high）。
+* **セッションと履歴**：アダプタには履歴を渡さず、「直近の会話」を初期文脈に入れ、以後はそのキャラがまだ受け取っていない発言をまとめて入力にする。グループでは前の人の発言が `名前: 本文` の形で次の人の入力に入る。
+* **ツールの出し分け**：作業モデル（と auto 部屋）は全 Tools。対話モデルは `read_artifact` / `list_files` / `search_files` / `open_in_artifact` / `remember` / `distill` だけ。
+* **auto 部屋の作業モデル引き継ぎ**（02 §3.3 の3）：生成中のセッションをまたいでモデルを替えるのは各社で難しいので、`write_artifact` / `edit_artifact` / `run_cmd` を呼んだ次の発言から、その部屋は作業モデルになる。蒸留したら対話モデルに戻る。
+* **感情**：`[EMO: タグ]` で補正、`[MODE: モード名]` で `state.json` の `current_mode` をコード側で書き換える。モード別ベース値は各キャラの `character.json` の `emotion_modes`（いろはは `state_simulation_rule.md` §2 の表）。
+* **表面ログを切る**：ログは全ルームで1本なので、蒸留のたびにファイル全体を切る。
+* **24時間蒸留**：`state.json` に `last_distill_time` を足した。一度も蒸留していない時は手元メモができた時刻から数える。
+* **割り込み**：生成中に同じルームへ発言が来たら止める。止めた発言は `interrupted: true` で履歴に残り、次の入力に「（途中で止まった）」付きで入る。
+
+## 積み残し（v1.0 では入れていない）
+
+* Stage A → B の切替（04 §6、呼び方の構造化出力）。
+* `run_cmd` の `ask`（確認してから実行）。CUI では止める扱い。
+* 選択範囲メンションは API（`room.post` の `attachments`）だけ。チップを出す画面は GUI 側。
+* トーク画面（09）は GUI 側。
+* `memory.sync = github` は、`characters/` が既に git リポジトリで push 先が設定されている前提（作る導線は GUI）。
+* 連想ルーティングはキーワード一致だけ。
+
+## 動かし方
+
+```bash
+pip install -e ".[dev]"
+export GEMINI_API_KEY=...        # いろは
+export ANTHROPIC_API_KEY=...     # Claude
+ttl chat --char いろは
+ttl room new dev --members いろは,claude --name 開発会議
+ttl chat --room dev
+ttl serve                         # GUI など別クライアントから使う時
+pytest                            # API キーなしで通る（mock アダプタ）
+```
+
+開発中にユーザーデータを汚したくない時は `TTL_HOME` / `TTL_WORKSPACE` で置き場を変えられる。

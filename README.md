@@ -26,6 +26,22 @@
 
 ---
 
+## ▶️ 動かし方（v1.0 開発版・Headless CUI）
+
+```bash
+pip install -e ".[dev]"
+export GEMINI_API_KEY=...        # いろは（gemini）
+export ANTHROPIC_API_KEY=...     # Claude
+ttl chat --char いろは            # いろはと個チャ
+ttl room new dev --members いろは,claude --name 開発会議
+ttl chat --room dev               # グループ（メンションなしで全員、@名前で指名）
+ttl serve                         # カーネルだけ常駐（127.0.0.1:8765、/ws + REST）
+```
+
+表面ログは `<ユーザーデータ>/runtime/surface_speech_stream.jsonl` に出る。立ち絵・ボイスはこれを tail すればいい。実装の範囲と仕様からの読み替えは [`docs/IMPLEMENTATION_v1.md`](docs/IMPLEMENTATION_v1.md)。
+
+---
+
 ## 🗺️ 全体アーキテクチャマップ（Overview）
 
 ```mermaid
@@ -105,7 +121,8 @@ Tusk_ToxicLove/
 │       └── long_term_memory/        # people/ (せんせーうっすら記憶, 姉貴, 区民, 仲間) & projects/
 ├── src-tauri/                # Tauri v2 (Rust) 軽量ウィンドウシェル
 ├── src/                      # フロントエンド (3ペイン: ルーム左バー / 対話メイン / Monaco右サブ)
-├── backend/                  # Python コアエンジン (google-genai SDK / セッション管理 / 20文字スライサー)
+├── backend/ttl/              # Python コア ttl-core ＋ ttl コマンド（v1.0 実装済み）
+├── tests/                    # pytest（API キーなしで通る）
 ├── runtime/                  # 表面ログ層 (surface_speech_stream.jsonl 等)
 └── extensions/               # 疎結合拡張機能 (avatar-tasko, avatar-hiro, voice-tasko-tts 等)
 ```

@@ -1,0 +1,232 @@
+"""キャラ定義の読み込み・検証・テンプレートからのコピー（docs/spec/02 §3）。
+
+カーネルはキャラ名を一切ハードコードしない。settings.json の
+characters.enabled に書いたキャラだけ読み込む。
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import shutil
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Optional
+
+from . import errors
+
+REQUIRED_DIRS = ("00_AGENT", "10_SOURCE", "20_INTERPRETATION", "focus_cache", "long_term_memory")
+CHAR_ID_RE = re.compile(r"^[a-z0-9_][a-z0-9_-]{0,63}$")
+
+DEFAULT_SLEEP_WORDS = ["おやすみ"]
+
+
+@dataclass
+class Character:
+    character_id: str
+    root: Path
+    meta: dict[str, Any]
+
+    @property
+    def display_name(self) -> str:
+        return self.meta.get("display_name") or self.character_id
+
+    @property
+    def short_name(self) -> str:
+        """吹き出しやCUIに出す短い名前。"""
+        return self.meta.get("short_name") or self.display_name
+
+    @property
+    def aliases(self) -> list[str]:
+        names = [self.character_id, self.display_name, self.short_name]
+        names += list(self.meta.get("aliases", []))
+        out: list[str] = []
+        for n in names:
+            n = str(n).strip()
+            if n and n not in out:
+                out.append(n)
+        # 長い名前から先に当てる（「虹牙いろは」を「いろは」より先に）
+        return sorted(out, key=len, reverse=True)
+
+    @property
+    def provider(self) -> dict[str, Any]:
+        return self.meta.get("provider", {})
+
+    @property
+    def adapter_id(self) -> str:
+        return self.provider.get("adapter", "gemini")
+
+    def model_for(self, kind: str) -> str:
+        key = "model_work" if kind == "work" else "model_chat"
+        return self.provider.get(key) or self.provider.get("model_chat") or ""
+
+    @property
+    def sleep_words(self) -> list[str]:
+        return list(self.meta.get("sleep_words") or DEFAULT_SLEEP_WORDS)
+
+    @property
+    def focus(self) -> Path:
+        return self.root / "focus_cache"
+
+    @property
+    def sessions_dir(self) -> Path:
+        return self.focus / "sessions"
+
+    @property
+    def state_file(self) -> Path:
+        return self.focus / "state.json"
+
+    @property
+    def routes_file(self) -> Path:
+        return self.root / self.meta.get("routes_file", "focus_cache/associative_routes.json")
+
+    def persona_files(self) -> list[Path]:
+        return sorted((self.root / "00_AGENT").glob("00_PERSONA_*.md"))
+
+    @property
+    def emotion_modes(self) -> dict[str, dict[str, float]]:
+        return self.meta.get("emotion_modes", {})
+
+    @property
+    def surface_filters(self) -> list[dict[str, str]]:
+        return self.meta.get("surface_filters", [])
+
+
+def validate(root: Path) -> list[str]:
+    """足りない物の一覧を返す。空なら OK。"""
+    missing = [d for d in REQUIRED_DIRS if not (root / d).is_dir()]
+    if not (root / "character.json").is_file():
+        missing.append("character.json")
+    return missing
+
+
+def load_character(root: Path) -> Optional[Character]:
+    missing = validate(root)
+    if missing:
+        errors.minor("M040", "characters", "load", root.name, "missing=" + ",".join(missing))
+        return None
+    try:
+        meta = json.loads((root / "character.json").read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        errors.minor("M040", "characters", "load", root.name, f"character.json:{exc}")
+        return None
+    cid = meta.get("character_id") or root.name
+    return Character(character_id=cid, root=root, meta=meta)
+
+
+def migrate_layout(char: Character) -> None:
+    """旧 session_scratchpad.md を sessions/dm.md へ移す（docs/spec/04 §1）。"""
+    char.sessions_dir.mkdir(parents=True, exist_ok=True)
+    old = char.focus / "session_scratchpad.md"
+    new = char.sessions_dir / "dm.md"
+    if old.exists() and not new.exists():
+        shutil.move(str(old), str(new))
+    elif old.exists():
+        old.unlink()
+
+
+def install_templates(templates: Path, dest: Path, ids: Optional[list[str]] = None) -> list[str]:
+    """配布テンプレートをユーザーデータへコピーする。既にあるキャラは触らない [D6]。"""
+    copied: list[str] = []
+    if not templates.is_dir():
+        return copied
+    for src in sorted(templates.iterdir()):
+        if not src.is_dir() or (ids is not None and src.name not in ids):
+            continue
+        if validate(src):
+            continue
+        target = dest / src.name
+        if target.exists():
+            continue
+        shutil.copytree(src, target)
+        copied.append(src.name)
+    return copied
+
+
+def scaffold(dest: Path, char_id: str, display_name: str, adapter: str = "gemini") -> Path:
+    """`ttl char new` の雛形。5フォルダと character.json を作る [F3]。"""
+    if not CHAR_ID_RE.match(char_id):
+        raise ValueError(f"キャラIDは英小文字・数字・_・- だけ: {char_id}")
+    root = dest / char_id
+    if root.exists():
+        raise FileExistsError(str(root))
+    for d in REQUIRED_DIRS:
+        (root / d).mkdir(parents=True)
+    (root / "focus_cache" / "sessions").mkdir()
+    (root / "long_term_memory" / "people").mkdir()
+    (root / "long_term_memory" / "projects").mkdir()
+    (root / "00_AGENT" / f"00_PERSONA_{display_name}.md").write_text(
+        f"# {display_name} ペルソナ\n\n（口調・一人称・相手の呼び方・してはいけないことをここに書く）\n",
+        encoding="utf-8",
+    )
+    (root / "focus_cache" / "landmine.md").write_text("# 地雷リスト\n\n", encoding="utf-8")
+    (root / "focus_cache" / "current_focus.md").write_text("# 現在のフォーカス\n\n", encoding="utf-8")
+    (root / "focus_cache" / "state.json").write_text(
+        json.dumps(
+            {
+                "character_id": char_id,
+                "character_name": display_name,
+                "active_target_person": "ユーザー",
+                "private_mode_unlocked": False,
+                "current_mode": "default",
+                "boredom": 0.0,
+                "affection": 0.3,
+                "curiosity_wait": 0.0,
+                "anxiety": 0.0,
+                "last_chat_time": 0,
+            },
+            ensure_ascii=False,
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    (root / "focus_cache" / "associative_routes.json").write_text(
+        json.dumps({"schema_version": 1, "character_id": char_id, "routes": []}, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    (root / "ARCHITECTURE_MAP.md").write_text(f"# {display_name} 記憶マップ\n", encoding="utf-8")
+    meta = {
+        "schema_version": 1,
+        "character_id": char_id,
+        "display_name": display_name,
+        "aliases": [],
+        "provider": {"adapter": adapter},
+        "talk_screen": "vanilla",
+        "sleep_words": DEFAULT_SLEEP_WORDS,
+        "routes_file": "focus_cache/associative_routes.json",
+    }
+    (root / "character.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+    return root
+
+
+@dataclass
+class CharacterRegistry:
+    characters: dict[str, Character] = field(default_factory=dict)
+
+    @classmethod
+    def load(cls, base: Path, enabled: list[str]) -> "CharacterRegistry":
+        reg = cls()
+        for cid in enabled:
+            char = load_character(base / cid)
+            if char is None:
+                continue
+            migrate_layout(char)
+            reg.characters[char.character_id] = char
+        return reg
+
+    def get(self, cid: str) -> Optional[Character]:
+        return self.characters.get(cid)
+
+    def resolve(self, name: str) -> Optional[Character]:
+        """ID・表示名・別名のどれでも引ける。"""
+        name = name.strip().lstrip("@＠")
+        if name in self.characters:
+            return self.characters[name]
+        low = name.lower()
+        for char in self.characters.values():
+            if any(a.lower() == low for a in char.aliases):
+                return char
+        return None
+
+    def __iter__(self):
+        return iter(self.characters.values())

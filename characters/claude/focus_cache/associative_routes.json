@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "character_id": "claude",
+  "always_loaded": [
+    {"file": "00_AGENT/00_PERSONA_Claude_AGENT_v1.md", "role": "ペルソナ"},
+    {"file": "focus_cache/landmine.md", "role": "地雷リスト"},
+    {"file": "focus_cache/current_focus.md", "role": "中期フォーカス"},
+    {"file": "focus_cache/state.json", "role": "状態値"}
+  ],
+  "routes": []
+}

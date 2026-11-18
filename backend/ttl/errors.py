@@ -1,0 +1,122 @@
+"""Tusk_core 準拠のエラーコードとマーカー出力（docs/spec/08_error_codes.md）。
+
+F は強制停止、M は記録して続行。マーカーは1行で出して直後に flush する。
+"""
+
+from __future__ import annotations
+
+import sys
+import time
+import uuid
+from pathlib import Path
+from typing import Optional, TextIO
+
+PROGRAM_ID = "TTL"
+
+# 08_error_codes.md の表と同じ内容。番号を足す時は両方に書く。
+CODES: dict[str, str] = {
+    # 共通コード（Tusk_core）
+    "F000": "unclassified",
+    "F042": "path_safety_failure",
+    "F182": "user_requested_stop",
+    "M000": "unclassified",
+    "M021": "retry_scheduled",
+    "M040": "input_warning",
+    "M180": "user_attention",
+    # TTL 固有：強制停止
+    "F200": "adapter_auth_failed",
+    "F201": "adapter_unavailable",
+    "F202": "model_not_found",
+    "F203": "provider_fatal",
+    "F220": "memory_layout_invalid",
+    "F221": "distill_failed",
+    "F222": "memory_sync_failed",
+    "F240": "surface_log_write_failed",
+    "F260": "api_bind_failed",
+    "F280": "room_invalid",
+    # TTL 固有：軽度問題
+    "M200": "rate_limited",
+    "M201": "context_rotated",
+    "M220": "distill_scheduled",
+    "M240": "filtered_text",
+    "M241": "forced_split",
+    "M260": "extension_error",
+    "M280": "a2a_hop_limit",
+    "M281": "turn_cancelled",
+}
+
+RUN_ID = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:6]
+
+_issue_log: Optional[Path] = None
+_stderr: TextIO = sys.stderr
+_echo_minor = False
+
+
+def configure(issue_log: Optional[Path], echo_minor: bool = False) -> None:
+    """マーカーの書き出し先を決める。issue_log は runtime/issues.log。"""
+    global _issue_log, _echo_minor
+    _issue_log = issue_log
+    _echo_minor = echo_minor
+    if issue_log is not None:
+        issue_log.parent.mkdir(parents=True, exist_ok=True)
+
+
+def _clean(value: object) -> str:
+    text = str(value).replace("\n", " ").replace("\r", " ").strip()
+    return text.replace(" ", "_") if text else "-"
+
+
+def _write(line: str, echo: bool) -> None:
+    if _issue_log is not None:
+        try:
+            with _issue_log.open("a", encoding="utf-8") as fh:
+                fh.write(line + "\n")
+                fh.flush()
+        except OSError:
+            pass
+    if echo:
+        print(line, file=_stderr, flush=True)
+
+
+def force_stop_line(code: str, component: str, step: str, reason: str) -> str:
+    return (
+        f"[TUSK_FORCE_STOP] code={code} program_id={PROGRAM_ID} run_id={RUN_ID} "
+        f"component={_clean(component)} step={_clean(step)} reason={_clean(reason)}"
+    )
+
+
+def minor_line(code: str, component: str, step: str, target: str, detail: str) -> str:
+    return (
+        f"[TUSK_MINOR_ISSUE] code={code} program_id={PROGRAM_ID} run_id={RUN_ID} "
+        f"component={_clean(component)} step={_clean(step)} target={_clean(target)} detail={_clean(detail)}"
+    )
+
+
+def minor(code: str, component: str, step: str, target: str = "-", detail: str = "-") -> str:
+    """軽度問題を記録して続行する。"""
+    if code not in CODES or not code.startswith("M"):
+        code = "M000"
+    line = minor_line(code, component, step, target, detail)
+    _write(line, _echo_minor)
+    return line
+
+
+class TTLError(Exception):
+    """F コードを伴う停止。呼び出し側は catch して notice に変えるか、CUI なら非0で終わる。"""
+
+    def __init__(self, code: str, component: str, step: str, reason: str):
+        if code not in CODES or not code.startswith("F"):
+            code = "F000"
+        self.code = code
+        self.component = component
+        self.step = step
+        self.reason = reason
+        super().__init__(f"{code} {CODES[code]}: {reason}")
+
+    @property
+    def marker(self) -> str:
+        return force_stop_line(self.code, self.component, self.step, self.reason)
+
+    def record(self) -> str:
+        _write(self.marker, False)
+        return self.marker
