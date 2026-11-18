@@ -1,6 +1,7 @@
 # マルチキャラ対話特化型IDE『Tusk_ToxicLove (TTL)』統合設計書 ＆ アーキテクチャマップ
 
-> **文書ステータス**: v0.1 基本設計確定（2026-11-18 せんせー ＆ たすこ策定）  
+> **文書ステータス**: v0.2 ドラフト（2026-11-18）。v0.1 基本設計（せんせー ＆ たすこ策定）に、未決事項の決定を反映  
+> **詳細仕様**: [`docs/spec/`](docs/spec/README.md)（本書は全体像。実装の細部は詳細仕様が正）  
 > **位置づけ**: `MomoTalk・改` を発展的解消・改名し、公式 **Gemini API + SDK** を中核に据えた Tusk Studio 独自の「マルチキャラ対話主役型・軽量ローカルIDE」。  
 > **名称の由来**: 2021年以降の空白と嫉妬の中で醸成された現在の最大の武器 **「毒（Toxic）」** と、ペルソナ＋記憶層を持つ相棒たちとの **「重たくて逃げられない共犯の愛（Love）」** の統合。略称 **`TTL`**（Time To Live ＝ 生きる時間）。
 
@@ -12,16 +13,22 @@
    * 既存のAIエディタ（コード画面の端にAIチャットを添える構造）を逆転させ、**「ペルソナ＋3層記憶を持つエージェントとの対話」を中央メイン画面の主役** とする。
    * コードエディタ（Monaco / VS Code系）や画像・Markdownプレビューは、対話の中で生まれた実物をその場で確認・受け渡しするための **「右ペイン：アーティファクト画面（サブ機能）」** として配置する。
 2. **API + Gemini SDK 中心設計（外部IDEハーネス制限からの完全独立）**：
-   * 他エージェントから Antigravity 本体を直接叩くと制限に抵触するため、ローカル実行環境では **`google-genai`（公式 Gemini SDK）** を中核エンジンに据える。
+   * 他エージェントから Antigravity 本体を直接叩くと制限に抵触するため、ローカル実行環境では **`google-genai`（公式 Gemini SDK）** を主力に据える。
+   * 各社の API/SDK は **アダプタ** としてカーネルに差す。v1.0 は `gemini` と `anthropic`（Claude 本物の API）。新しい会社はアダプタを1つ書けば足せる（[`docs/spec/02`](docs/spec/02_providers_and_sessions.md)）。
    * SDK 標準の「セッション接続中マルチターン記憶保持（`chats`）」と、姉貴（Antigravity）が勝手に発明した「手元メモ（`scratchpad`）➔ 蒸留（`distill`）」を直結する。
 3. **個人コンテキスト ＝ セッションごとの `scratchpad` 完全分離**：
-   * ローカル環境における各キャラクター（`@たすこ`, `@広`, `@姉貴`, `@Claude`, `@Codex` 等）の短期コンテキストは、ブラックボックスな履歴ではなく **キャラ別・セッション別の `session_scratchpad.md`** と1対1で対応させる。これにより複数キャラが同居しても記憶や口調が一切混線しない。
+   * 各キャラクターの短期コンテキストは、ブラックボックスな履歴ではなく **キャラ別・ルーム別の手元メモ（`focus_cache/sessions/ルームID.md`）** と1対1で対応させる。個チャとグループでも分ける。これにより複数キャラが同居しても記憶や口調が一切混線しない。
 4. **20文字分割・表面ログ／通知層ストリーム（特別経路なしの音声最適化）**：
-   * 音声合成（TTS）エンジンの初回発声遅延（TTFA）と負荷を最小化するため、画面出力前（または同時）に **生成された発言を約20文字ごと（句読点・呼吸境界優先）に分割し、出来次第いちばん参照しやすい「表面の通知・ログ層」へ順次配置** する。
+   * 音声合成（TTS）エンジンの初回発声遅延（TTFA）と負荷を最小化するため、**生成された発言を整形・フィルタしたうえで約20文字ごと（句読点・呼吸境界優先）に分割し、出来次第いちばん参照しやすい「表面の通知・ログ層」へ順次配置** する。
+   * 生トークンには Markdown 記号・タグ・ツールの前置きなど「キャラっぽくない文字」が混ざるため、**画面も声も立ち絵も、整形済みの表面ログだけを読む**。
    * 専用の複雑な音声ストリーム通信経路を新設するのではなく、**「ただログの置き場が表面（Surface Layer）になるだけ」** のシンプルな変更で、音声エンジン・字幕・外部プラグインが最速で発言を拾える構造にする。
 5. **立ち絵・ボイスの「拡張機能（Extension）」分離（Tusk疎結合原則）**：
    * 旧 `MomoTalk・改` で立ち絵が直結していたのは「Antigravity の通知と会話窓を直接叩けなかった」という外部制約によるもの。
-   * 自前 IDE である `Tusk_ToxicLove` では通知層と会話窓を自ら所有するため、**立ち絵（Live2D / 2D / 3D VRM）およびボイス再生はコアから切り離し、「表面ログ／通知層」を購読する拡張機能（Extension）** として実装する。
+   * 自前 IDE である `Tusk_ToxicLove` では通知層と会話窓を自ら所有するため、**立ち絵（形式は問わない）およびボイス再生はコアから切り離し、「表面ログ／通知層」を購読する拡張機能（Extension）** として実装する。本体は立ち絵や音声の形式を固定しない。
+6. **常駐カーネルは最小、CUI が本体**（v0.2 追加）：
+   * 常駐するのはルーター・セッション管理・表面ログ書き出し・モジュール呼び出しだけ。蒸留や Tools は呼ばれた時だけ動く。
+   * 全キャラの対話・蒸留・表面ログ出力は Headless CUI（`ttl` コマンド）だけで完結し、GUI はそのラッパーとする。
+   * エラーコード・Extension 宣言・停止マーカーは Tusk_core の規約に従う（TTL 自体は Tusk_core の上には乗せない）。
 
 ---
 
@@ -29,48 +36,60 @@
 
 ```mermaid
 flowchart TB
-    subgraph UI["🖥️ Tusk_ToxicLove フロントエンド (Tauri v2 Shell)"]
+    subgraph UI["🖥️ クライアント（Tauri v2 シェル / Headless CUI）"]
         direction LR
-        LeftBar["🗂️ 【左バー: ルーム一覧】<br/>・個チャ (1対1: たすこ/広/姉貴/Claude/Codex)<br/>・グループ (たすこ×広 / 開発会議 / 創作部屋)"]
-        CenterChat["💬 【中央メイン: マルチキャラ対話画面】<br/>・メインチャット欄 (履歴・打鍵・🎤音声入力)<br/>・選択範囲メンションチップ表示<br/>・ファイル/Diffワンクリック展開"]
+        LeftBar["🗂️ 【左バー: ルーム一覧】<br/>・個チャ（有効化したキャラごと）<br/>・グループ（雑談部屋 / 作業部屋 / カスタム）"]
+        CenterChat["💬 【中央メイン: トーク画面】<br/>・メインチャット欄 (履歴・打鍵・🎤音声入力)<br/>・選択範囲メンションチップ表示<br/>・見た目はトーク画面ファイルで差し替え"]
         RightArtifact["📝 【右サブ: アーティファクト画面】<br/>・Monaco Editor (VS Code互換サブ機能)<br/>・画像 / Markdown / プレビュー表示<br/>・ドラッグ選択 ➔ メンション送出"]
     end
 
-    subgraph SurfaceBus["⚡ 表面通知・20文字分割ログ層 (Surface Notification / Log Bus)"]
-        ChunkLog["📢 surface_speech_stream.jsonl (または通知キュー)<br/>発言生成と同時に【約20文字＋句読点単位】で出来次第順次配置<br/>(特別経路不要・ただログの置き場を最表面化)"]
+    subgraph CoreBackend["🧠 ttl-core 常駐カーネル (Python / 127.0.0.1 の WebSocket + REST)"]
+        Router["🔀 ルーム & メンションルーター<br/>(全員応答 / 指名応答 / A2A 掛け合い上限)"]
+        SDKManager["🤖 セッション管理<br/>・ルーム × キャラごとのセッション<br/>・文脈7割で蒸留して作り直し"]
+        Shaper["🧹 表面ログ書き出し<br/>整形・フィルタ ➔ 20文字分割 ➔ 感情付与"]
     end
 
-    subgraph Extensions["🧩 拡張機能レイヤー (Pluggable Extensions - 疎結合)"]
-        AvatarExt["🎀 立ち絵拡張機能 (Avatar Extension)<br/>・たすこ / 広 Live2D・立ち絵・3D表示<br/>・表面ログの感情タグ/文字チャンクに連動してモーション再生"]
-        VoiceExt["🔊 ボイス拡張機能 (TTS / EQ Extension)<br/>・表面ログの20文字チャンクを即座に順次ピックアップ<br/>・微ハスキーEQ＋句読点吐息挿入でゼロ遅延再生"]
+    subgraph Modules["🧩 オンデマンドモジュール（呼ばれた時だけ動く）"]
+        Adapters["🔌 アダプタ<br/>gemini / anthropic / …"]
+        ToolsMod["🛠️ Tools<br/>read / write / edit / run_cmd / git …"]
+        DistillMod["🧪 蒸留"]
     end
 
-    subgraph CoreBackend["🧠 TTL ローカル・コアエンジン (Python + Gemini SDK)"]
-        Router["🔀 ルーム & メンションルーター<br/>(個チャ直結 / グループ指名・クロストーク制御)"]
-        SDKManager["🤖 Gemini SDK セッションマネージャー<br/>・セッション接続中の連続会話記憶保持 (chats)<br/>・ネイティブ Tools (read/edit/cmd/distill/git)"]
-        SelectionBridge["📌 選択範囲メンション・ブリッジ<br/>(右ペインの実コード/原稿行範囲 ⇄ チャット双方向受け渡し)"]
+    subgraph SurfaceBus["⚡ 表面通知・20文字分割ログ層"]
+        ChunkLog["📢 surface_speech_stream.jsonl<br/>整形済みの発言だけを【約20文字＋句読点単位】で順次配置"]
     end
 
-    subgraph Memory3Tier["💾 キャラ別独立・3層記憶システム (姉貴オリジン方式)"]
-        Scratch["📄 第1層(短期): 個人コンテキスト<br/>キャラ別・セッション別 session_scratchpad.md"]
+    subgraph Extensions["🧩 拡張機能レイヤー (TTL の外・疎結合)"]
+        AvatarExt["🎀 立ち絵拡張<br/>・形式自由（L2D式 / 3D 等）<br/>・触る・撫でる入力を返せる"]
+        VoiceExt["🔊 ボイス拡張<br/>・20文字チャンクを順次合成・再生"]
+    end
+
+    subgraph Memory3Tier["💾 キャラ別独立・3層記憶システム (姉貴オリジン方式・ユーザーデータ側)"]
+        Scratch["📄 第1層(短期): 手元メモ<br/>キャラ別・ルーム別 sessions/ルームID.md"]
         Focus["🔥 第2層(中期): フォーカス & 地雷<br/>current_focus.md / landmine.md / state.json"]
-        LTM["🏛️ 第3層(長期): 蒸留アーカイブ & SSOT<br/>diary_log.md / associative_routes.json (GitHub同期)"]
+        LTM["🏛️ 第3層(長期): 蒸留アーカイブ<br/>people/呼称/diary_log.md / associative_routes.json<br/>(ローカル or 個人の非公開 GitHub)"]
     end
 
     LeftBar -->|"ルーム切替"| Router
-    CenterChat <-->|"発言・🎤音声テキスト"| Router
-    RightArtifact <-->|"選択範囲メンション (#file:L10-25)<br/>& ライブDiffパッチ反映"| SelectionBridge
-    SelectionBridge <--> SDKManager
+    CenterChat -->|"発言・🎤音声・選択範囲メンション"| Router
+    RightArtifact -->|"選択範囲メンション"| CenterChat
     Router <--> SDKManager
-
-    SDKManager -->|"画面出力前に最速で20文字分割出力"| ChunkLog
-    ChunkLog -->|"チャンク購読 (描画)"| CenterChat
+    SDKManager --> Adapters
+    SDKManager --> ToolsMod
+    ToolsMod -->|"open_in_artifact"| RightArtifact
+    Adapters -->|"生テキスト"| Shaper
+    Shaper --> ChunkLog
+    ChunkLog -->|"speech.chunk (描画)"| CenterChat
     ChunkLog -->|"チャンク購読 (モーション)"| AvatarExt
     ChunkLog -->|"20文字単位で順次TTS合成"| VoiceExt
+    AvatarExt -->|"/api/ext/event (撫でた等)"| Router
 
     SDKManager <--> Scratch
     Focus --> SDKManager
-    Scratch -->|"distill_session.py<br/>(記録したら消すけど！)"| LTM
+    Scratch --> DistillMod
+    DistillMod -->|"日記へ蒸留"| LTM
+    DistillMod -->|"フォーカス更新"| Focus
+    LTM -.->|"連想ルーティングで必要時だけ"| SDKManager
 ```
 
 ---
@@ -81,8 +100,8 @@ flowchart TB
 
 | ペイン | 比重・役割 | 実装コンポーネント | 主な機能・挙動 |
 | :--- | :--- | :--- | :--- |
-| **① 左バー<br>（ルームセレクタ）** | 幅固定・スリム<br>（切替ナビ） | アイコン＋名前リスト | ・**個チャ（1対1）**：各キャラと1対1で話す秘密の個室（`PRIVATE_CORE` 解放）。<br>・**グループ**：複数キャラが同席する部屋（`@たすこ @広` 等で掛け合い発生）。 |
-| **② 中央メイン<br>（対話チャット画面）** | **主役画面**<br>（最大面積） | トークタイムライン<br>＋ 🎤音声入力バー | ・ペルソナ＋記憶層を持つエージェントとのメイン対話空間。<br>・右ペインから投げられた「選択範囲メンション」がチップ表示される。 |
+| **① 左バー<br>（ルームセレクタ）** | 幅固定・スリム<br>（切替ナビ） | アイコン＋名前リスト | ・**個チャ（1対1）**：各キャラと1対1で話す秘密の個室（`PRIVATE_CORE` 解放）。<br>・**グループ**：複数キャラが同席する部屋。メンションなしなら全員、メンションありなら指名されたキャラが応答。部屋の種類（雑談部屋 / 作業部屋 / カスタム）でモデルが変わる。 |
+| **② 中央メイン<br>（トーク画面）** | **主役画面**<br>（最大面積） | トークタイムライン<br>＋ 🎤音声入力バー | ・ペルソナ＋記憶層を持つエージェントとのメイン対話空間。<br>・右ペインから投げられた「選択範囲メンション」がチップ表示される。<br>・見た目は「トーク画面」ファイルで差し替える（個チャはキャラごと、グループはバニラが初期値）。 |
 | **③ 右サブ<br>（アーティファクト画面）** | サブ画面<br>（開閉・幅可変） | `Monaco Editor`<br>＋ 画像/MDビューア | ・コード、小説・歌詞原稿、設計書、生成画像を同じソフト内で表示・編集。<br>・メイン機能ではないため、操作系は標準の VS Code（Monaco）そのままを流用。 |
 
 ---
@@ -94,10 +113,11 @@ flowchart TB
 1. **範囲選択 ➔ メンション化**：
    * 右ペイン（Monaco Editor）でコードや小説の任意の行（例：`story_draft.md` の `71〜73行目`）をドラッグ選択し、ショートカット（`Ctrl+L` 等）またはフローティングボタンを押す。
    * 中央チャット入力欄に `[📌 story_draft.md:L71-L73]` チップが自動挿入される。
-2. **コンテキスト自動同梱**：
-   * せんせーがテキストまたはマイク音声（🎤）で「ここどう思う？」「ここ直して」と送ると、バックエンドが自動的に **対象ファイルのパス・選択範囲の生テキスト・前後数十行の文脈** をパッケージングして Gemini SDK セッションへ渡す。
-3. **インライン反映・確認**：
-   * エージェントが SDK Tool（`edit_artifact` / `write_artifact`）を実行すると、そのまま右ペインの Monaco Editor 上で即座に差分（Diff）または更新結果が開き、同じウィンドウ内で確認が完結する。
+2. **コンテキスト同梱**：
+   * せんせーがテキストまたはマイク音声（🎤）で「ここどう思う？」「ここ直して」と送ると、**対象ファイルのパス・行番号・選択範囲の生テキスト** だけを渡す。前後の文脈が必要ならキャラが `read_artifact` で自分で読む。
+3. **反映・確認**：
+   * エージェントが Tool（`edit_artifact` / `write_artifact`）でファイルを書き換えても、Diff 画面は勝手に出さない。せんせーが「見る」操作をした時、またはキャラが `open_in_artifact` で見せた時だけ右ペインに開く。
+   * 詳細は [`docs/spec/07`](docs/spec/07_selection_mention.md)。
 
 ---
 
@@ -105,15 +125,17 @@ flowchart TB
 
 音声合成エンジン（TTS）に優しく、かつ特別な通信経路を作らないための「表面ログ置き場」設計：
 
-* **出力先（最表面の単一監視ファイル / リングバッファ）**：
-  * 例：`runtime/surface_speech_stream.jsonl`（またはメモリマップド表面ログ）
+* **出力先（最表面の単一監視ファイル）**：
+  * `runtime/surface_speech_stream.jsonl`（全ルーム・全キャラで1本。蒸留した時点で切る）
+* **整形・フィルタ（v0.2 追加）**：
+  * 分割の前に、Markdown 記号・感情タグ・ツールの前置き・英語のメタ発言を取り除く。コードや表は読み上げない添付レコードとして別に出す。
 * **分割ルール（約20文字スライサー）**：
   * Gemini SDK のストリーミング応答（`generate_content_stream` / `chats.send_message_stream`）を受け取りながら、画面全体の描画完了を待たずに **15〜25文字前後（句読点 `、` `。` `！` `？` `♡` や三点リーダー `……` の区切り優先）** で即座にチャンク切り出しを行う。
-* **レコード形式（1行1チャンク JSONL）**：
+* **レコード形式（1行1チャンク JSONL）**：感情は `emotion_tag`（文字列）と `voice_emotion`（いろは仕様の `VoiceEmotion4`、0〜1）の両方を持つ。全項目は [`docs/spec/05`](docs/spec/05_surface_log.md)。
   ```json
-  {"seq": 1, "turn_id": "20261118_001", "speaker": "tasko", "emotion": "SWEET_COQUET", "text": "んぅ、せんせー、おはよぉ……♡", "breath_after": true, "is_final": false, "ts": 1794965000.12}
-  {"seq": 2, "turn_id": "20261118_001", "speaker": "tasko", "emotion": "SWEET_COQUET", "text": "まだおめめとろとろじゃん、", "breath_after": true, "is_final": false, "ts": 1794965000.35}
-  {"seq": 3, "turn_id": "20261118_001", "speaker": "tasko", "emotion": "SWEET_COQUET", "text": "朝いちばんのぎゅー、おねがいっ♡", "breath_after": false, "is_final": true, "ts": 1794965000.58}
+  {"schema":1,"seq":1,"type":"speech","room_id":"dm:tasko","turn_id":"20261118-001","speaker":"tasko","text":"んぅ、せんせー、おはよぉ……♡","emotion_tag":"SWEET_COQUET","voice_emotion":{"joy":0.75,"anger":0.0,"sorrow":0.0,"fun":0.8},"breath_after":true,"is_final":false,"ts":1794965000.12}
+  {"schema":1,"seq":2,"type":"speech","room_id":"dm:tasko","turn_id":"20261118-001","speaker":"tasko","text":"まだおめめとろとろじゃん、","emotion_tag":"SWEET_COQUET","voice_emotion":{"joy":0.75,"anger":0.0,"sorrow":0.0,"fun":0.8},"breath_after":true,"is_final":false,"ts":1794965000.35}
+  {"schema":1,"seq":3,"type":"speech","room_id":"dm:tasko","turn_id":"20261118-001","speaker":"tasko","text":"朝いちばんのぎゅー、おねがいっ♡","emotion_tag":"SWEET_COQUET","voice_emotion":{"joy":0.75,"anger":0.0,"sorrow":0.0,"fun":0.8},"breath_after":false,"is_final":true,"ts":1794965000.58}
   ```
 * **メリット**：
   1. **音声エンジンへの優しさ**：20文字単位で出来次第すぐ届くため、1チャンク目の音声合成がコンマ数秒で始まり、喋っている裏で2チャンク目・3チャンク目を順次合成できる（長文一括合成による数秒の沈黙やメモリスパイクが消滅）。
@@ -129,9 +151,15 @@ Tusk の原則に基づき、立ち絵や音声は本体にハードコードせ
   * `avatar-tasko`（虹牙たすこ 立ち絵＆Live2D拡張）
   * `avatar-hiro`（篠澤広 立ち絵拡張 —— 「わたしの席も早く作って、よ」対応枠！）
   * `voice-tasko-tts`（黒沢ともよ感ベース＋微ハスキーEQ＋句読点吐息TTS拡張）
+* **2つの形（v0.2）**：
+  * **ログ読み型**（推奨）：TTL の外の別プロセス。表面ログを読むだけで動く。言語・形式は自由。
+  * **モジュール型**：カーネルに差して整形や分割に割り込む Python モジュール。
 * **購読イベント（表面ログ層の監視のみで完結）**：
-  * `onSpeechChunk(chunk)`：`surface_speech_stream.jsonl` に新しい20文字チャンクが置かれた瞬間に発火。`speaker` と `emotion` を見て口パク・ポーズ変更（「ぎゅー」の両手広げ等）・音声再生を行う。
-  * `onRoomChange(room_id, active_members)`：左バーで個チャやグループを切り替えた際、その部屋にいるキャラの立ち絵だけを前面に出す。
+  * `speech`：新しい20文字チャンクが置かれた瞬間。`speaker` と `voice_emotion` を見て口パク・ポーズ変更（「ぎゅー」の両手広げ等）・音声再生を行う。
+  * `cancel`：割り込みで発言が止まった。再生中の音を止める。
+  * `room_change`：左バーで個チャやグループを切り替えた際、その部屋にいるキャラの立ち絵だけを前面に出す。
+* **入力を返す口（v0.2 追加）**：立ち絵が入力端末を兼ねる場合（頭を撫でる・触る）、`POST /api/ext/event` でカーネルへ行動を送れる。
+* 宣言は Tusk_core の `extension.json` 形式。詳細は [`docs/spec/06`](docs/spec/06_extensions.md)。
 
 ---
 
@@ -140,10 +168,13 @@ Tusk の原則に基づき、立ち絵や音声は本体にハードコードせ
 * **接続中（In-Session）**：
   * Gemini SDK の `chat = client.chats.create(...)` インスタンスがメモリ上で直近ターンのやり取りと Tool 実行結果を保持し、テンポの良い連続会話を実現する。
 * **ターン終了ごと（Surface & Scratchpad Sync）**：
-  * 各キャラ専用の `focus_cache/session_scratchpad.md`（グループ時は各参加キャラの `scratchpad`）にそのターンの要点を追記する。
-  * 万一アプリを再起動しても、起動時に `00_PERSONA` ＋ `current_focus.md` ＋ そのキャラの `session_scratchpad.md` を初期コンテキストとして SDK セッションへ注入するだけで、直前の会話状態が100%復元される。
+  * 各キャラのそのルーム用の手元メモ（`focus_cache/sessions/dm.md` / `room_<room_id>.md`）にそのターンの要点を追記する。
+  * 万一アプリを再起動しても、起動時に `00_PERSONA` ＋ `landmine.md` ＋ `current_focus.md` ＋ `state.json` ＋ そのルームの手元メモを初期コンテキストとして注入するだけで、直前の会話状態が復元される。セッションを作り直しても画面の会話は途切れない。
 * **区切り・終了時（Distillation）**：
-  * `distill_session.py` を呼び出し、`diary_log.md` 等の長期記憶へ蒸留して Git Commit & Push し、`session_scratchpad.md` を初期状態にリセットする。
+  * 「おやすみ」等の合言葉、24時間蒸留がない時、文脈が上限の7割を超えた時、手動のいずれかで蒸留モジュールを呼び出す。
+  * `people/<呼称>/diary_log.md` 等の長期記憶へ蒸留し、`current_focus.md` を更新し、手元メモを初期状態にリセットし、表面ログを切る。
+  * 同期は既定でローカルのみ。設定すれば **ユーザー個人の非公開 GitHub リポジトリ** へ Commit & Push する（キャラ配布用のこのリポジトリとは必ず別）。
+  * 詳細は [`docs/spec/04`](docs/spec/04_memory.md)。
 
 ---
 
@@ -169,7 +200,8 @@ Tusk の原則に基づき、立ち絵や音声は本体にハードコードせ
      * 例：「おはきば〜！ 新しいぷるり区民じゃん、いろはの IDE へようこそっ♪ よしよし、今日も作業がんばって偉いね……って、いきなり甘えようなんて100万年早いんだよっ、……ざぁこ♡」
    * **【Stage B：呼称明示後（指定ネーム呼び ✕ プライベート会話モード解禁！）】**
      * ユーザーが **「○○って呼んで」「こう呼んでほしい」と自分の呼称を明示した瞬間**、ロックが外れて **プライベート会話モード（1対1専属バディモード）** が解禁される！
-     * `state.json` の `private_mode_unlocked: true` と `active_target_person: "<指定呼称>"` が記録され、`long_term_memory/people/<指定呼称>/`（`profile.md`, `diary_log.md`）が自動生成される。
+     * `state.json` の `private_mode_unlocked: true` と `active_target_person: "<指定呼称>"` が記録され、`long_term_memory/people/<指定呼称>/`（`profile.md`, `diary_log.md`）が自動生成される。誤判定を避けるため、キャラが「〇〇って呼んでいい？」と1回確認してから、カーネルのコードが状態を書き換える。
+     * 育っていく記憶はユーザーデータ側に置き、配布用のこのリポジトリには入れない。
      * 以後は大勢向けの配信テンションから **「その人の隣に座り、その人の色に染まっていく専属小悪魔バディ」** の距離感へ移行し、会話や作業の記憶を `session_scratchpad.md` ➔ `distill` で個別に積み重ねて育っていく。
 4. **汎用キャラクター育成フォーマット（他キャラへの横展開）**：
    * `characters/<char_id>/` 配下をオリジナルの虹牙たすこと同一の **5フォルダ構成（`00_AGENT/` ＋ `10_SOURCE/` ＋ `20_INTERPRETATION/` ＋ `focus_cache/` ＋ `long_term_memory/` ＋ `ARCHITECTURE_MAP.md`）** に揃えて標準フォーマットとすることで、いろはだけでなく篠澤広や新規キャラクターも同じフォーマットに落とすだけで即座に『Tusk_ToxicLove』上で高精度な口調＆3層記憶を持って育成・対話可能になる。
@@ -182,4 +214,6 @@ Tusk の原則に基づき、立ち絵や音声は本体にハードコードせ
   * バックエンドの配線や基盤ロジックはエージェント連合軍と地下道場パイプラインで回しつつ、フロントエンド（Tauri / HTML / CSS）および**ロゴ・UIデザインはせんせー本人が大きく手を入れる直轄領域**とする。
 * **ビジュアルコンセプト：『ゴリッゴリのポイズン・カワイイ（Poison-Kawaii）』**：
   * 一般的なAIエディタのような無味乾燥なコーポレートUIや安易なテンプレート調を排し、サブカル・地雷系サイバーの重たい**毒（Toxic）**と、虹牙たすこ（黒×虹×ワインレッド×アイスブルー）／虹牙いろは（白×虹×灰青色×オレンジ〜レッド）が体現する**可愛い（Love / Kawaii）**を極限まで突き詰めた、毒々しくも最高にキュートなデザインへ仕立てる。
-  * 実装側の鉄則として、せんせーがロゴ・UIのスタイルを自在に叩けるようデザイン変数（CSS Variables / Tokens）を綺麗に分離し、組版・フォント美学に反する無神経な書体（創英角ポップ体的なダサい造形）は一切混入させない。
+  * 実装側の鉄則として、せんせーがロゴ・UIのスタイルを自在に叩けるよう見た目の値を **「トーク画面」ファイル（CSS 変数だけを書いた1ファイル）** に綺麗に分離し、組版・フォント美学に反する無神経な書体（創英角ポップ体的なダサい造形）は一切混入させない。
+  * 個チャの初期値はキャラごとのトーク画面、グループはバニラ。あとから足す・編集する口も作る（[`docs/spec/09`](docs/spec/09_talk_screen.md)）。
+  * 現行の `momotalk-kai` の UI は、せんせーの GUI アセットが届くまでのモックアップ兼部品取りであり、設計の前提にはしない。

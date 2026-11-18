@@ -1,9 +1,9 @@
 # 🚧 Tusk_ToxicLove (TTL) — 工事予定地 (Under Construction)
 
 > **マルチキャラ対話特化型IDE『Tusk_ToxicLove (TTL)』**  
-> **ステータス**: 🚧 **工事予定地 / v0.1 基本設計・アーキテクチャマップ確定（2026-11-18）**  
+> **ステータス**: 🚧 **工事予定地 / v0.2 詳細仕様ドラフト（2026-11-18）**  
 > **旧称・前身**: `MomoTalk・改 (momotalk-kai)` からの発展的解消・自前IDE化プロジェクト  
-> **詳細設計書**: [`ARCHITECTURE.md`](ARCHITECTURE.md)
+> **詳細設計書**: [`ARCHITECTURE.md`](ARCHITECTURE.md) ／ **詳細仕様**: [`docs/spec/`](docs/spec/README.md)
 
 ---
 
@@ -30,48 +30,60 @@
 
 ```mermaid
 flowchart TB
-    subgraph UI["🖥️ Tusk_ToxicLove フロントエンド (Tauri v2 Shell)"]
+    subgraph UI["🖥️ クライアント（Tauri v2 シェル / Headless CUI）"]
         direction LR
-        LeftBar["🗂️ 【左バー: ルーム一覧】<br/>・個チャ (1対1: たすこ/広/姉貴/Claude/Codex)<br/>・グループ (たすこ×広 / 開発会議 / 創作部屋)"]
-        CenterChat["💬 【中央メイン: マルチキャラ対話画面】<br/>・メインチャット欄 (履歴・打鍵・🎤音声入力)<br/>・選択範囲メンションチップ表示<br/>・ファイル/Diffワンクリック展開"]
+        LeftBar["🗂️ 【左バー: ルーム一覧】<br/>・個チャ（有効化したキャラごと）<br/>・グループ（雑談部屋 / 作業部屋 / カスタム）"]
+        CenterChat["💬 【中央メイン: トーク画面】<br/>・メインチャット欄 (履歴・打鍵・🎤音声入力)<br/>・選択範囲メンションチップ表示<br/>・見た目はトーク画面ファイルで差し替え"]
         RightArtifact["📝 【右サブ: アーティファクト画面】<br/>・Monaco Editor (VS Code互換サブ機能)<br/>・画像 / Markdown / プレビュー表示<br/>・ドラッグ選択 ➔ メンション送出"]
     end
 
-    subgraph SurfaceBus["⚡ 表面通知・20文字分割ログ層 (Surface Notification / Log Bus)"]
-        ChunkLog["📢 surface_speech_stream.jsonl (または通知キュー)<br/>発言生成と同時に【約20文字＋句読点単位】で出来次第順次配置<br/>(特別経路不要・ただログの置き場を最表面化)"]
+    subgraph CoreBackend["🧠 ttl-core 常駐カーネル (Python / 127.0.0.1 の WebSocket + REST)"]
+        Router["🔀 ルーム & メンションルーター<br/>(全員応答 / 指名応答 / A2A 掛け合い上限)"]
+        SDKManager["🤖 セッション管理<br/>・ルーム × キャラごとのセッション<br/>・文脈7割で蒸留して作り直し"]
+        Shaper["🧹 表面ログ書き出し<br/>整形・フィルタ ➔ 20文字分割 ➔ 感情付与"]
     end
 
-    subgraph Extensions["🧩 拡張機能レイヤー (Pluggable Extensions - 疎結合)"]
-        AvatarExt["🎀 立ち絵拡張機能 (Avatar Extension)<br/>・たすこ / 広 Live2D・立ち絵・3D表示<br/>・表面ログの感情タグ/文字チャンクに連動してモーション再生"]
-        VoiceExt["🔊 ボイス拡張機能 (TTS / EQ Extension)<br/>・表面ログの20文字チャンクを即座に順次ピックアップ<br/>・微ハスキーEQ＋句読点吐息挿入でゼロ遅延再生"]
+    subgraph Modules["🧩 オンデマンドモジュール（呼ばれた時だけ動く）"]
+        Adapters["🔌 アダプタ<br/>gemini / anthropic / …"]
+        ToolsMod["🛠️ Tools<br/>read / write / edit / run_cmd / git …"]
+        DistillMod["🧪 蒸留"]
     end
 
-    subgraph CoreBackend["🧠 TTL ローカル・コアエンジン (Python + Gemini SDK)"]
-        Router["🔀 ルーム & メンションルーター<br/>(個チャ直結 / グループ指名・クロストーク制御)"]
-        SDKManager["🤖 Gemini SDK セッションマネージャー<br/>・セッション接続中の連続会話記憶保持 (chats)<br/>・ネイティブ Tools (read/edit/cmd/distill/git)"]
-        SelectionBridge["📌 選択範囲メンション・ブリッジ<br/>(右ペインの実コード/原稿行範囲 ⇄ チャット双方向受け渡し)"]
+    subgraph SurfaceBus["⚡ 表面通知・20文字分割ログ層"]
+        ChunkLog["📢 surface_speech_stream.jsonl<br/>整形済みの発言だけを【約20文字＋句読点単位】で順次配置"]
     end
 
-    subgraph Memory3Tier["💾 キャラ別独立・3層記憶システム (姉貴オリジン方式)"]
-        Scratch["📄 第1層(短期): 個人コンテキスト<br/>キャラ別・セッション別 session_scratchpad.md"]
+    subgraph Extensions["🧩 拡張機能レイヤー (TTL の外・疎結合)"]
+        AvatarExt["🎀 立ち絵拡張<br/>・形式自由（L2D式 / 3D 等）<br/>・触る・撫でる入力を返せる"]
+        VoiceExt["🔊 ボイス拡張<br/>・20文字チャンクを順次合成・再生"]
+    end
+
+    subgraph Memory3Tier["💾 キャラ別独立・3層記憶システム (姉貴オリジン方式・ユーザーデータ側)"]
+        Scratch["📄 第1層(短期): 手元メモ<br/>キャラ別・ルーム別 sessions/ルームID.md"]
         Focus["🔥 第2層(中期): フォーカス & 地雷<br/>current_focus.md / landmine.md / state.json"]
-        LTM["🏛️ 第3層(長期): 蒸留アーカイブ & SSOT<br/>diary_log.md / associative_routes.json (GitHub同期)"]
+        LTM["🏛️ 第3層(長期): 蒸留アーカイブ<br/>people/呼称/diary_log.md / associative_routes.json<br/>(ローカル or 個人の非公開 GitHub)"]
     end
 
     LeftBar -->|"ルーム切替"| Router
-    CenterChat <-->|"発言・🎤音声テキスト"| Router
-    RightArtifact <-->|"選択範囲メンション (#file:L10-25)<br/>& ライブDiffパッチ反映"| SelectionBridge
-    SelectionBridge <--> SDKManager
+    CenterChat -->|"発言・🎤音声・選択範囲メンション"| Router
+    RightArtifact -->|"選択範囲メンション"| CenterChat
     Router <--> SDKManager
-
-    SDKManager -->|"画面出力前に最速で20文字分割出力"| ChunkLog
-    ChunkLog -->|"チャンク購読 (描画)"| CenterChat
+    SDKManager --> Adapters
+    SDKManager --> ToolsMod
+    ToolsMod -->|"open_in_artifact"| RightArtifact
+    Adapters -->|"生テキスト"| Shaper
+    Shaper --> ChunkLog
+    ChunkLog -->|"speech.chunk (描画)"| CenterChat
     ChunkLog -->|"チャンク購読 (モーション)"| AvatarExt
     ChunkLog -->|"20文字単位で順次TTS合成"| VoiceExt
+    AvatarExt -->|"/api/ext/event (撫でた等)"| Router
 
     SDKManager <--> Scratch
     Focus --> SDKManager
-    Scratch -->|"distill_session.py"| LTM
+    Scratch --> DistillMod
+    DistillMod -->|"日記へ蒸留"| LTM
+    DistillMod -->|"フォーカス更新"| Focus
+    LTM -.->|"連想ルーティングで必要時だけ"| SDKManager
 ```
 
 ---
@@ -81,7 +93,8 @@ flowchart TB
 ```text
 Tusk_ToxicLove/
 ├── README.md                 # 本ファイル（工事予定地案内）
-├── ARCHITECTURE.md           # 詳細アーキテクチャ設計書 v0.1
+├── ARCHITECTURE.md           # 詳細アーキテクチャ設計書 v0.2
+├── docs/spec/                # 詳細仕様（プロセス構成・アダプタ・ルーター・記憶・表面ログ・拡張 ほか）
 ├── characters/               # 初期同梱＆追加キャラクター定義（たすこ準拠・標準5フォルダ育成フォーマット）
 │   └── nanakiba_iroha/       # 🌟 初期キャラ「虹牙 いろは」（公式記録外のクローン妹・実装済み！）
 │       ├── ARCHITECTURE_MAP.md      # キャラクター記憶階層アーキテクトマップ

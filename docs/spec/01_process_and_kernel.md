@@ -1,0 +1,147 @@
+# 01. プロセス構成と常駐カーネル
+
+## 1. 方針
+
+1. **カーネルは常駐の最小部品だけ** `[A4]`：ルーター、セッション管理、表面ログ書き出し、モジュール呼び出しの4つ。蒸留・Tools・連想ルーティングなどは、呼ばれた時だけ読み込んで動かす。
+2. **Headless CUI が本体、GUI はラッパー** `[A3]`：全キャラの対話・蒸留・表面ログ出力は CUI だけで完結する。GUI（Tauri）はカーネルに接続する1クライアントに過ぎない。
+3. **キャラは何人でも足せる** `[A3]`：カーネルはキャラ名を一切ハードコードしない。キャラ定義フォルダを有効化リストに足せば、個チャにもグループにも参加できる。
+4. **Tusk_core の規約に従う** `[A9]`：TTL は Tusk_core の上には乗せない。エラーコード体系、Extension 宣言、停止マーカーの書式だけ採用する。
+
+## 2. プロセス構成
+
+```mermaid
+flowchart LR
+    subgraph Clients["クライアント（どれも同じ API を叩く）"]
+        GUI["Tauri v2 シェル<br/>（トーク画面・アーティファクト画面）"]
+        CUI["ttl コマンド<br/>（Headless CUI）"]
+    end
+
+    subgraph Kernel["ttl-core（常駐・Python）"]
+        API["ローカル API<br/>127.0.0.1 の WebSocket + REST"]
+        Router["ルーター"]
+        SessMgr["セッション管理"]
+        Surface["表面ログ書き出し<br/>（整形・分割）"]
+        Loader["モジュール呼び出し口"]
+        Timer["タイマー<br/>（24時間蒸留チェック等）"]
+    end
+
+    subgraph Modules["オンデマンドモジュール"]
+        Adapters["アダプタ<br/>gemini / anthropic / …"]
+        Tools["Tools"]
+        Distill["蒸留"]
+        Assoc["連想ルーティング"]
+    end
+
+    subgraph Outside["TTL の外"]
+        Ext["拡張機能<br/>（立ち絵・ボイス・読み上げ）"]
+    end
+
+    GUI <--> API
+    CUI <--> API
+    API <--> Router
+    Router <--> SessMgr
+    SessMgr --> Surface
+    SessMgr --> Loader
+    Timer --> Loader
+    Loader --> Adapters
+    Loader --> Tools
+    Loader --> Distill
+    Loader --> Assoc
+    Surface -->|"runtime/surface/*.jsonl"| Ext
+    Surface -->|"WebSocket イベント"| GUI
+```
+
+| プロセス | 言語・形態 | 起動のされ方 | 役割 |
+| :--- | :--- | :--- | :--- |
+| `ttl-core` | Python。配布時は PyInstaller か Nuitka で単一 exe 化 `[A7]` | GUI 起動時に Tauri の sidecar として起動。CUI では `ttl` コマンドが自前で起動（既に起動していれば接続） | カーネル |
+| Tauri シェル | Tauri v2。UI は作り直し前提で、TypeScript は使わない `[A6]` | ユーザーが起動 | 表示と入力だけ。ロジックは持たない |
+| `ttl` | `ttl-core` と同じ exe のサブコマンド | ターミナルから | Headless CUI |
+| 拡張機能 | 言語自由。TTL の外のプロセス | ユーザー側で起動（例：立ち絵＋音声ランタイムの .bat） `[E6]` | 表面ログを読むだけ |
+
+### 2.1 ローカル API
+
+* WebSocket（`/ws`）＋ REST で通信する `[A2]`。
+* バインドは **`127.0.0.1` のみ**。LAN への公開は既定で無効。
+* ポートは既定 `8765`、使用中なら空きを探して `runtime/core.port` に書く。クライアントはこのファイルを読んで接続する。
+
+**クライアント → カーネル（コマンド）**
+
+| コマンド | 引数 | 説明 |
+| :--- | :--- | :--- |
+| `room.list` | — | ルーム一覧 |
+| `room.post` | `room_id`, `text`, `mentions[]`, `attachments[]` | ユーザー発言を送る。`attachments` には選択範囲メンション等が入る |
+| `room.history` | `room_id`, `before?`, `limit?` | 表示用の履歴 |
+| `room.cancel` | `room_id` | 生成中の発言を止める `[B7]` |
+| `character.list` / `character.enable` / `character.create` | … | キャラの一覧・有効化・新規作成 `[F3]` |
+| `distill.run` | `character_id`, `room_id?` | 手動蒸留 |
+| `settings.get` / `settings.set` | `key`, `value` | 設定 |
+| `artifact.open` | `path`, `range?` | アーティファクト画面にファイルを開かせる |
+
+**カーネル → クライアント（イベント）**
+
+| イベント | 中身 |
+| :--- | :--- |
+| `turn.start` | `room_id`, `turn_id`, `speaker` |
+| `speech.chunk` | 表面ログの1レコードと同じ中身（整形済み） `[E4]` |
+| `turn.end` | `turn_id`, `reason`（`done` / `cancel` / `error`） |
+| `artifact.open` | キャラが `open_in_artifact` を呼んだ時 |
+| `notice` | Tusk_core 書式の `[TUSK_MINOR_ISSUE]` / `[TUSK_FORCE_STOP]` を UI 向けに整えたもの |
+
+> 画面は **生トークンを一切受け取らない**。表示も声も立ち絵も、整形済みの `speech.chunk`（＝表面ログ）だけを見る `[E4]`。
+
+## 3. Headless CUI
+
+```text
+ttl serve                         # カーネルだけ起動（GUI なしで常駐）
+ttl chat --char iroha             # いろはと個チャ
+ttl chat --room dev-meeting       # グループルームに参加
+ttl distill --char iroha          # 手動蒸留
+ttl char list | enable <id> | new <id>
+ttl config get <key> | set <key> <value>
+```
+
+* `ttl chat` は表面ログのチャンクを1行ずつ表示する。GUI と同じ発言が出る。
+* 終了コードは Tusk_core の規約に合わせ、強制停止時は `[TUSK_FORCE_STOP] code=Fxxx program_id=TTL ...` を1行出して非0で終わる。
+
+## 4. ワークスペースとユーザーデータ
+
+`[C6]` 一般ユーザーにワークスペースの概念を意識させないため、インストール時に自動で作る。
+
+| 置き場 | 既定パス（Windows） | 中身 |
+| :--- | :--- | :--- |
+| ワークスペース | `%USERPROFILE%\Documents\Tusk_ToxicLove\workspace\` | チャットで作った物、キャラに触ってほしい物。Tools のファイル操作はここだけ |
+| ユーザーデータ | `%APPDATA%\Tusk_ToxicLove\` | `characters/`（育成中のキャラ）、`rooms/`、`settings.json`、`runtime/` |
+| 配布物 | インストール先 | `templates/characters/`（初期キャラのいろは等）、本体 exe |
+
+* ワークスペースは設定から変更・追加できる。複数ある場合はルームごとに既定を1つ選べる。
+* 配布物のキャラはテンプレート扱いで、初回起動時にユーザーデータへコピーして、そこで育てる `[D6]`。
+* 対象 OS は Windows 11 優先、macOS/Linux は動けばよい扱い `[A1]`。パスは OS ごとの標準位置へ読み替える。
+
+## 5. 設定
+
+* `settings.json`（ユーザーデータ直下）に全設定を持つ。GUI の設定画面も CUI の `ttl config` も同じファイルを読み書きする。
+* API キーは **環境変数だけ**（`GEMINI_API_KEY`、`ANTHROPIC_API_KEY` など）。配布時もこの1本 `[A8]`。設定ファイルには書かない。
+
+主な設定キー（抜粋）：
+
+| キー | 既定値 | 説明 |
+| :--- | :--- | :--- |
+| `router.a2a.enabled` | `true` | キャラ同士の掛け合い `[B3]` |
+| `router.a2a.max_hops` | `4` | ユーザー1発言あたりの掛け合い上限 `[B3]` |
+| `router.order` | `"member_order"` | グループの発言順（`member_order` / `random` / `mentioned_first`） `[B4]` |
+| `tools.run_cmd.policy` | `"allow_all"` | 開発中は全部許可 `[C7]`。`ask` / `allowlist` に切替可 |
+| `memory.sync` | `"local"` | `local` / `github` `[D5]` |
+| `distill.idle_hours` | `24` | この時間蒸留がなければ強制実行 `[D4]` |
+
+## 6. エラーコード
+
+Tusk_core `ERROR_POLICY.md` に従う `[A5]`。共通番号（`F000-F199` / `M000-M199`）はそのまま使い、TTL 固有は `program_id=TTL` のレジストリで定義する。足りなければ `F300` 以降も使う。番号表は `08_error_codes.md`（ステップ3）で確定する。
+
+| 帯 | 担当 |
+| :--- | :--- |
+| `F200-F219` / `M200-M219` | アダプタ・LLM 呼び出し |
+| `F220-F239` / `M220-M239` | 記憶・蒸留 |
+| `F240-F259` / `M240-M259` | 表面ログ・整形 |
+| `F260-F279` / `M260-M279` | ローカル API・クライアント接続・拡張機能 |
+| `F280-F299` / `M280-M299` | ルーター・ルーム |
+| `F300-` | 予備 |
