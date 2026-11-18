@@ -1,0 +1,146 @@
+# 02. プロバイダーアダプタ・キャラ定義・セッション・Tools
+
+## 1. 方針
+
+* カーネルは「キャラに発言を頼み、文字の断片とツール呼び出しを順に返してもらう」口だけを持つ。
+* 各社の API/SDK はその口に差す **アダプタ** として実装する。新しい会社を足す時はアダプタを1つ書けば済む `[A3]`。
+* v1.0 で用意するアダプタは `gemini`（`google-genai` SDK、主力）と `anthropic`（Claude 本物の API） `[C2]`。Codex（OpenAI）は切る。momotalk-kai の `agent_router.py` にある Anthropic 呼び出しを整理して流用する。
+
+## 2. アダプタ仕様
+
+```python
+class ProviderAdapter(Protocol):
+    adapter_id: str                       # "gemini" / "anthropic" / …
+
+    def open_session(self, spec: SessionSpec) -> "ProviderSession": ...
+
+class ProviderSession(Protocol):
+    async def send(self, message: UserTurn, tools: list[ToolSpec]) -> AsyncIterator[Delta]: ...
+    def count_tokens(self) -> int: ...      # 現在の文脈の推定トークン数
+    def context_limit(self) -> int: ...     # モデルの上限
+    async def cancel(self) -> None: ...     # 生成の中断（割り込み用）
+    async def close(self) -> None: ...
+```
+
+| 型 | 中身 |
+| :--- | :--- |
+| `SessionSpec` | `model`、`system_context`（ペルソナ等を結合した初期文脈）、`history`（引き継ぐ直近ターン）、`cache_key`（ペルソナのキャッシュ用） |
+| `UserTurn` | 送る本文、添付（選択範囲メンション・画像・音声） |
+| `Delta` | `text`（生テキストの断片）/ `tool_call`（名前と引数）/ `usage` / `done` のどれか |
+
+* アダプタは **生テキストを返すだけ**。整形・20文字分割・感情付与はカーネルの表面ログ書き出しが行う（`05_surface_log.md`）。
+* アダプタは `adapters/<adapter_id>/` に置き、使う時だけ読み込む。有効なアダプタは設定で列挙する（フォルダがあるだけでは読み込まない。Tusk_core `EXTENSION_POLICY` 準拠）。
+* 失敗は `F200-F219` / `M200-M219` で返す（例：認証失敗、レート制限→リトライ予定、上限超過）。
+
+## 3. キャラ定義
+
+### 3.1 フォルダ
+
+`characters/<char_id>/` は既存の5フォルダ構成（`00_AGENT/`、`10_SOURCE/`、`20_INTERPRETATION/`、`focus_cache/`、`long_term_memory/`、`ARCHITECTURE_MAP.md`）のまま。これに **`character.json`** を1つ足す。
+
+```json
+{
+  "schema_version": 1,
+  "character_id": "nanakiba_iroha",
+  "display_name": "虹牙 いろは",
+  "icon": "assets/icon.png",
+  "provider": {
+    "adapter": "gemini",
+    "model_chat": "<3.5 Flash-lite のモデルID>",
+    "model_work": "<4-hydrogen のモデルID>"
+  },
+  "talk_screen": "talk_screens/iroha.css",
+  "sleep_words": ["おやすみ", "おやすみー", "寝る"],
+  "routes_file": "focus_cache/associative_routes.json"
+}
+```
+
+* `model_chat` / `model_work` の既定値は、対話が「3.5 Flash-lite」、実作業が「4-hydrogen」 `[C1]`。正式なモデルIDは実装時に埋める。キャラごとに上書きできる。
+* Claude で動かすキャラは `"adapter": "anthropic"` にする。キャラ追加エディタで選べるようにする `[C2]`。
+
+### 3.2 有効化と新規作成 `[F3]`
+
+* 読み込むのは `settings.json` の `characters.enabled` に書いたキャラだけ。読み込み時に5フォルダ構成と `character.json` を検証し、欠けていれば `M040`（input_warning）で知らせて読み込まない。
+* 外部から持ち込む場合：フォルダをユーザーデータの `characters/` に置き、有効化する。
+* 新規作成：GUI のキャラ追加エディタ（または `ttl char new <id>`）が5フォルダの雛形と `character.json` を作る。育成キットは別配布 `[D6]`。
+
+### 3.3 対話モデルと作業モデルの切替
+
+> **要確認**：「実作業時」をどう判定するか。以下を案とする。
+
+1. ユーザー発言に選択範囲メンションやファイル添付がある → 作業モデル。
+2. ユーザーが `/work` を付ける、またはルーム設定が「作業部屋」 → 作業モデル。
+3. 対話モデルで生成中にキャラが `write_artifact` / `edit_artifact` / `run_cmd` を呼んだ → そのツール実行以降のやり取りを作業モデルへ引き継ぐ。
+4. 上のどれでもない → 対話モデル。
+
+## 4. セッション
+
+### 4.1 寿命
+
+* **ルーム × キャラごとに1つ** `[C3]`。個チャ `dm:<char_id>` と、グループ `room:<room_id>` 内の各キャラで別セッション。
+* 作り直すのは「蒸留した時」と「文脈が上限の7割を超えた時」 `[C4]`。作り直しても **画面の会話は途切れない** `[C3]`。履歴表示はカーネルのルーム履歴から出しており、セッションとは別に持っている。
+
+### 4.2 初期文脈の組み立て
+
+セッションを開く時、次の順に結合して `system_context` にする（`associative_routes.json` の `always_loaded` と同じ並び）。
+
+1. `00_AGENT/00_PERSONA_*.md`（ペルソナ憲法）
+2. `focus_cache/landmine.md`
+3. `focus_cache/current_focus.md`
+4. `focus_cache/state.json`（状態値を文章化したもの）
+5. そのルームの手元メモ `focus_cache/sessions/<room_key>.md`（`04_memory.md`）
+6. グループの場合：ルームの直近の会話（既定20発言）
+
+1〜3 は変化が少ないので、プロバイダーの文脈キャッシュに載せて使い回す。
+
+### 4.3 ターンごとの流れ
+
+```mermaid
+sequenceDiagram
+    participant U as ユーザー
+    participant R as ルーター
+    participant S as セッション管理
+    participant A as アダプタ
+    participant L as 表面ログ書き出し
+    U->>R: room.post
+    R->>S: 応答するキャラを順に依頼
+    S->>S: 連想ルーティングで追加資料を引く
+    S->>A: send(本文 + 追加資料)
+    loop 生成中
+        A-->>S: Delta(text)
+        S->>L: 生テキスト
+        L-->>U: speech.chunk（整形済み）
+        A-->>S: Delta(tool_call)
+        S->>S: Tools を実行して結果を返す
+    end
+    S->>S: 手元メモへ要点を追記・state.json 更新
+    S->>R: 完了
+    R->>R: 掛け合いが続くなら次のキャラへ
+```
+
+* 連想ルーティング：発言のキーワードで `associative_routes.json` のルートを引き、当たったファイルをそのターンだけ追加資料として足す。ベクトル検索は後から差し替え可能なモジュールとして入れる余地を残す `[D7]`。
+
+## 5. Tools
+
+### 5.1 一覧
+
+| Tool | 状態 | 引数 | 説明 |
+| :--- | :--- | :--- | :--- |
+| `read_artifact` | 確定 | `path`, `start_line?`, `end_line?` | ワークスペース内のファイルを読む |
+| `write_artifact` | 確定 | `path`, `content` | 新規作成・全体上書き |
+| `edit_artifact` | 確定 | `path`, `old`, `new` | 部分置換 |
+| `run_cmd` | 確定 | `command`, `cwd?`, `timeout_sec?` | コマンド実行（cwd はワークスペース内） |
+| `distill` | 確定 | — | 自分の手元メモを蒸留する |
+| `git_commit` | 確定 | `message`, `paths?` | ワークスペースが git 管理下の時だけ |
+| `list_files` / `search_files` | 候補 | `glob` / `query` | 一覧と全文検索 |
+| `web_search` / `web_fetch` | 候補 | `query` / `url` | 調べ物 |
+| `view_image` | 候補 | `path` | 画像を見る |
+| `open_in_artifact` | 候補 | `path`, `range?` | ユーザーにファイルを見せる |
+| `remember` | 候補 | `text` | 「これ覚えて」を `current_focus.md` に即時記録 |
+| `set_reminder` | 候補 | `at`, `text` | 時間でキャラから話しかける |
+
+### 5.2 権限
+
+* ファイル操作は **ワークスペースの中だけ**。外へ出るパスは `F042`（path_safety_failure）で止める。キャラ自身の記憶フォルダは Tools からは触らせず、記憶は手元メモ・蒸留の経路でだけ更新する。
+* `run_cmd` は開発中は全部許可 `[C7]`。配布時の既定は `settings.json` の `tools.run_cmd.policy` で決める（v1.0 範囲決定時に確定）。
+* 変更した結果の Diff は出さない。ユーザーが「見る」操作をした時（または `open_in_artifact`）だけアーティファクト画面に出す `[C8]`。

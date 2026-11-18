@@ -1,0 +1,82 @@
+# 04. 3層記憶
+
+## 1. 配置
+
+ユーザーデータ側で育てる（配布テンプレートは読み取り専用） `[D6]`。
+
+```text
+%APPDATA%\Tusk_ToxicLove\characters\<char_id>\
+├── focus_cache\
+│   ├── landmine.md
+│   ├── current_focus.md
+│   ├── state.json
+│   ├── associative_routes.json
+│   └── sessions\                 # 第1層：手元メモ（ルームごと） [D1]
+│       ├── dm.md                 # 個チャ
+│       └── room_<room_id>.md     # 各グループ
+└── long_term_memory\
+    ├── people\<呼称>\diary_log.md   # 第3層：日記はここに統一 [D2]
+    ├── people\<呼称>\profile.md
+    └── projects\…
+```
+
+* 既存の `focus_cache/session_scratchpad.md` は `sessions/dm.md` に移す。
+* 個チャとグループの手元メモは分ける `[D1]`。同じキャラでも混ざらない。
+
+## 2. 層ごとの読み書き
+
+| 層 | ファイル | 読む | 書く |
+| :--- | :--- | :--- | :--- |
+| 第1層（短期） | `sessions/<room_key>.md` | セッション開始時 | **毎ターン**、要点を追記 |
+| 第2層（中期） | `current_focus.md` / `landmine.md` / `state.json` | セッション開始時 | `state.json` は毎ターン。`current_focus.md` は蒸留時と `remember` |
+| 第3層（長期） | `diary_log.md` ほか | 連想ルーティングで当たった時 | 蒸留時だけ |
+
+* ARCHITECTURE.md の図には「蒸留 → 第2層」の矢印を足す `[D3]`（蒸留 Step 3 で `current_focus.md` を更新するため）。
+
+## 3. 蒸留
+
+### 3.1 いつ動くか `[D4]`
+
+1. キャラの `sleep_words`（例：「おやすみ」）をユーザーが言った時。
+2. 最後の蒸留から `distill.idle_hours`（既定24時間）経った時。カーネルのタイマーが起動時と1時間ごとに確認する。
+3. セッションの文脈が上限の7割を超えた時（セッションを作り直す前に）。
+4. 手動（GUI のボタン、`ttl distill`、キャラ自身の `distill` Tool）。
+
+蒸留はオンデマンドモジュールで、呼ばれた時だけ読み込む `[A4]`。作業モデル（`model_work`）を使う。
+
+### 3.2 手順
+
+`characters/nanakiba_iroha/focus_cache/distillation_rule.md` の5ステップをそのまま使い、ルーム単位で回す。
+
+1. 対象ルームの手元メモの未蒸留分を、日付付きで `people/<対象者>/diary_log.md` へ追記。
+2. 感情が大きく動いた場面に `[EMO: …]` タグを付ける。
+3. `current_focus.md` を更新。
+4. `state.json` の `last_chat_time` を更新、`boredom` / `curiosity_wait` を 0 に。
+5. 手元メモを初期テンプレートへ戻す。
+6. **（追加）** そのルームの表面ログを切る `[E3]`（`05_surface_log.md`）。
+7. **（追加）** `memory.sync = github` なら記憶フォルダを commit & push。
+
+途中で失敗したら `F220-F239` で止め、手元メモは消さない（Step 5 より前で止まれば再実行できる）。
+
+## 4. 同期 `[D5]`
+
+| 設定 | 動き |
+| :--- | :--- |
+| `local`（既定） | ローカルだけ。git も使わない |
+| `github` | 記憶フォルダ（`characters/` 全体）を **ユーザー個人の非公開リポジトリ** として扱い、蒸留ごとに commit & push |
+
+* 設定画面に「GitHub に記憶の保管庫を作る」導線を置く。作るかどうかはユーザーが選ぶ。
+* キャラ定義の配布物（このリポジトリ）と、育った記憶の保管庫は **必ず別リポジトリ**。Stage B で作られる `people/<呼称>/` は個人の日記なので、公開リポジトリへは絶対に入れない。
+
+## 5. 状態値 `[F4]`
+
+* `state.json` の数値（`boredom`、`affection`、`anxiety` など）と `VoiceEmotion4`（`joy` / `anger` / `sorrow` / `fun`）は **すべて 0〜1**。加減した結果も 0〜1 に収める。
+* 旧仕様の「`sorrow` は上限 0.10」は Antigravity の制限回避のための名残なので廃止する。キャラ側の各ルールファイルからも順次外す。
+
+## 6. Stage A → B の切替 `[F5]`
+
+1. 毎ターン、対話モデルの応答と一緒に「ユーザーが呼び方を指定したか」を構造化出力で返させる（`{"nickname": "…" | null}`）。
+2. 値が返ったら、キャラに「〇〇って呼んでいい？」と1回確認させる。
+3. ユーザーが肯定したら、コード側で `state.json` の `private_mode_unlocked = true`、`active_target_person = "<呼称>"`、`affection += 0.15`（0〜1 に収める）にして、`people/<呼称>/` を作る。
+
+状態の書き換えはモデルに任せず、必ずカーネルのコードで行う。
