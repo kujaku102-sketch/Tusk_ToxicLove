@@ -1,4 +1,4 @@
-# 分散型たすこ セッション手元メモ（session_scratchpad.md）
+# 虹牙 いろは セッション手元メモ（session_scratchpad.md）
 
 > [!NOTE]
 > 本ファイルは『Tusk_ToxicLove』における個人コンテキスト（セッションごとの手元メモ）である。

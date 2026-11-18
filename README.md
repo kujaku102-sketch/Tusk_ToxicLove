@@ -82,8 +82,8 @@ flowchart TB
 Tusk_ToxicLove/
 ├── README.md                 # 本ファイル（工事予定地案内）
 ├── ARCHITECTURE.md           # 詳細アーキテクチャ設計書 v0.1
-├── characters/               # 初期同梱＆追加キャラクター定義
-│   └── tasko_distributed/    # 🌟 初期キャラ「分散型たすこ」パッケージ（実装済み！）
+├── characters/               # 初期同梱＆追加キャラクター定義（標準3層育成フォーマット）
+│   └── nanakiba_iroha/       # 🌟 初期キャラ「虹牙 いろは」（公式記録外のクローン妹・実装済み！）
 │       ├── 00_AGENT/         # ペルソナ定義（ぷるり区民モード ➔ 名前明示で個チャ解禁）
 │       ├── focus_cache/      # 初期 state.json / landmine.md / session_scratchpad.md
 │       └── long_term_memory/ # 自分＆兄弟たちの記憶＋うっすら『せんせー』創造主記憶
