@@ -63,3 +63,11 @@ def test_emotion_from_mode_and_tag_is_clamped():
     assert ve["anger"] == 1.0 and 0.0 <= ve["joy"] <= 1.0
     out, s = shape("[MODE: gamer_rage]なんでそこで撃つの！？", modes=modes)
     assert out[0]["mode"] == "gamer_rage" and out[0]["voice_emotion"]["anger"] == 0.85
+
+
+def test_long_sentence_without_period_streams_early():
+    s = Shaper(room_id="dm:x", turn_id="t1", speaker="x", speaker_name="X", mode="m", modes={})
+    out = []
+    for piece in ["ねえねえ聞いて、", "今日ね、配信で", "めっちゃ面白いことがあってね、", "コメント欄が"]:
+        out += s.feed(piece)
+    assert speech(out), "句点がなくても、たまったら途中で流す"

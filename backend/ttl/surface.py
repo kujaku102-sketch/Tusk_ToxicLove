@@ -160,6 +160,11 @@ class Shaper:
         if self.in_code or head.startswith(("`", "|", "#", "[", "-", "*", ">")) or len(head) < 2:
             return out
         cut = max(self.raw.rfind(c) for c in "。！？!?♡")
+        if cut < 0 and len(self.raw) > self.MAX:
+            # 句点が来ない長い文は、読点までで先に整形して流す（最後まで溜めると声が遅れる）
+            cut = max(self.raw.rfind(c) for c in "、,，")
+            if cut < 0 and len(self.raw) > self.MAX * 2:
+                cut = len(self.raw) - 1
         if cut >= 0:
             part, self.raw = self.raw[: cut + 1], self.raw[cut + 1 :]
             out += self._line(part, complete=False)

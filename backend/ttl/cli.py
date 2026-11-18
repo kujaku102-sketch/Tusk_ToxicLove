@@ -61,6 +61,14 @@ def _render(event: str, data: dict[str, Any], room_id: str, names: dict[str, str
         _out(f"[蒸留] {data.get('character_id')} → {data['diary']}")
 
 
+def _uncancel() -> None:
+    """Ctrl+C で入った取り消しを打ち消して、チャットを続ける。"""
+    task = asyncio.current_task()
+    if task is not None:
+        while task.uncancel():
+            pass
+
+
 # ---------------------------------------------------------------------- 自前カーネル
 
 async def _chat_local(args: argparse.Namespace) -> int:
@@ -86,7 +94,7 @@ async def _chat_local(args: argparse.Namespace) -> int:
             await kernel.post(room.room_id, args.message)
             await kernel.wait(room.room_id)
             return EXIT_FORCE_STOP if stopped else 0
-        _out(f"── {room.display_name}（{room.room_id}）  /quit で終わる・/cancel で止める・/distill で蒸留")
+        _out(f"── {room.display_name}（{room.room_id}）  /quit で終わる・返事中の Ctrl+C で止める・/distill で蒸留")
         while True:
             try:
                 line = await asyncio.to_thread(input, "> ")
@@ -109,8 +117,12 @@ async def _chat_local(args: argparse.Namespace) -> int:
                         await kernel.run_distill(char, room.room_id)
                 continue
             await kernel.post(room.room_id, line)
-            if not sys.stdin.isatty():
+            # 返事が終わるまで次の入力を出さない。待っている間の Ctrl+C は「止める」
+            try:
                 await kernel.wait(room.room_id)
+            except asyncio.CancelledError:
+                _uncancel()
+                await kernel.cancel(room.room_id)
     finally:
         await kernel.stop()
 
@@ -183,7 +195,7 @@ async def _chat_remote(args: argparse.Namespace, port: int) -> int:
                 await call("room.post", room_id=room["room_id"], text=args.message)
                 await _wait_idle(call, room["room_id"])
                 return EXIT_FORCE_STOP if state["stopped"] else 0
-            _out(f"── {room['display_name']}（{room['room_id']}・接続先 :{port}）  /quit で終わる")
+            _out(f"── {room['display_name']}（{room['room_id']}・接続先 :{port}）  /quit で終わる・返事中の Ctrl+C で止める")
             while True:
                 try:
                     line = (await asyncio.to_thread(input, "> ")).strip()
@@ -197,6 +209,11 @@ async def _chat_remote(args: argparse.Namespace, port: int) -> int:
                     await call("room.cancel", room_id=room["room_id"])
                     continue
                 await call("room.post", room_id=room["room_id"], text=line)
+                try:
+                    await _wait_idle(call, room["room_id"])
+                except asyncio.CancelledError:
+                    _uncancel()
+                    await call("room.cancel", room_id=room["room_id"])
         finally:
             rtask.cancel()
 

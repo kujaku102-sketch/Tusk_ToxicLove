@@ -3,17 +3,31 @@
 settings.json の adapters.enabled に "mock" を足し、キャラの provider.adapter を
 "mock" にすると使える。返事は SCRIPT に積んだものを先に使い、無ければオウム返し。
 SCRIPT の要素は文字列（そのまま話す）か {"tool": 名前, "args": {...}}（ツールを呼ぶ）。
+環境変数 TTL_MOCK_SCRIPT / TTL_MOCK_DELAY で CUI のデモにも台本を渡せる。
 """
 
 from __future__ import annotations
 
 import asyncio
+import json
+import os
 from typing import Any, AsyncIterator
 
 from . import Delta, SessionSpec, ToolCall, ToolResult, ToolSpec
 
 SCRIPT: list[Any] = []
 DELAY = 0.0
+
+
+def _load_env_script() -> None:
+    """デモ用：TTL_MOCK_SCRIPT（JSON 配列のファイル）と TTL_MOCK_DELAY（秒）で台本を渡せる。"""
+    global DELAY
+    path = os.environ.get("TTL_MOCK_SCRIPT")
+    if path and not SCRIPT:
+        with open(path, encoding="utf-8") as fh:
+            SCRIPT.extend(json.load(fh))
+    if os.environ.get("TTL_MOCK_DELAY"):
+        DELAY = float(os.environ["TTL_MOCK_DELAY"])
 
 
 class MockSession:
@@ -81,4 +95,5 @@ class MockAdapter:
 
 
 def create_adapter() -> MockAdapter:
+    _load_env_script()
     return MockAdapter()

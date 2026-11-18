@@ -241,12 +241,10 @@ class Kernel:
             self.runs.pop(room_id, None)
 
     async def wait(self, room_id: str) -> None:
+        """そのルームの処理が終わるまで待つ。待っている側が止められても、処理は止めない。"""
         run = self.runs.get(room_id)
         if run:
-            try:
-                await run.task
-            except asyncio.CancelledError:
-                pass
+            await asyncio.wait({run.task})
 
     async def cancel(self, room_id: str) -> bool:
         run = self.runs.pop(room_id, None)
@@ -429,7 +427,8 @@ class Kernel:
         except asyncio.CancelledError:
             reason = "cancel"
             await live.session.cancel()
-            self.surface.write({"type": "cancel", "room_id": room.room_id, "turn_id": turn_id})
+            self.surface.write({"type": "cancel", "room_id": room.room_id, "turn_id": turn_id,
+                                "speaker": char.character_id, "speaker_name": char.display_name})
             errors.minor("M281", "router", "cancel", room.room_id, turn_id)
             raise
         except errors.TTLError:
