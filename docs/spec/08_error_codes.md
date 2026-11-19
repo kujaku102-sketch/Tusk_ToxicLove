@@ -35,6 +35,10 @@ Tusk_core `ERROR_POLICY.md` / `ERROR_CODES.md` に従う `[A5]`。共通コー�
 | `M200` | rate_limited | レート制限。リトライする |
 | `M201` | context_rotated | 文脈が上限の7割を超えたので蒸留してセッションを作り直した |
 | `M220` | distill_scheduled | 24時間経過で蒸留を予約した |
+| `M221` | pipe_log_write_failed | ToxicPipes: `sessions/<room_key>.md` / `clipboard.md` への追記失敗（会話は継続） |
+| `M222` | pipe_clip_limit_exceeded | ToxicPipes: クリップボードの1セッション上限超過 |
+| `M223` | pipe_memory_not_found | ToxicPipes: `read_memory` の指定記憶ファイルが存在しない |
+| `M224` | pipe_bookmark_index_broken | ToxicPipes: `associative_routes.json` の読み込み失敗（しおり注入をスキップ） |
 | `M240` | filtered_text | 整形でキャラっぽくない文字を捨てた |
 | `M241` | forced_split | 句読点がなく25文字で強制分割した |
 | `M260` | extension_error | 拡張機能が例外を出したので、その拡張だけ止めた |

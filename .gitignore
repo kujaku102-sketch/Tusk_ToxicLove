@@ -1,8 +1,13 @@
+# Python
 __pycache__/
-*.pyc
+*.py[cod]
+*$py.class
+.venv/
+venv/
 .pytest_cache/
 *.egg-info/
-build/
 dist/
-.venv/
+build/
+
+# API キー（macOS/Linux の ttl setup が書く）
 keys.env
