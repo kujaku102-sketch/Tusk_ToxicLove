@@ -251,15 +251,15 @@ def handle_turn(user_text: str) -> str:
 
 ---
 
-## 6. エラーコード設計（TTL A5 準拠: `F220〜F239` 記憶パイプ帯）
+## 6. エラーコード設計（`docs/spec/08_error_codes.md` 準拠）
 
 | コード | 定数名 | 発生箇所 | 内容とリカバリ方針 |
 | :--- | :--- | :--- | :--- |
-| `F220` | `PIPE_LOG_WRITE_FAILED` | `AutoLogPipe` | `sessions/<room_id>.md` への追記失敗（権限/ロック）。警告ログを出して会話は継続。 |
-| `F221` | `PIPE_CLIP_LIMIT_EXCEEDED` | `ClipboardPipe` | 1セッションの上限超過。ツール戻り値で「クリップ上限に達した」とモデルへ通知。 |
-| `F222` | `PIPE_PATH_OUT_OF_SCOPE` | `MemoryReaderPipe` | 許可ディレクトリ外・パストラバーサル検知。即拒否しエラーを返す。 |
-| `F223` | `PIPE_MEMORY_NOT_FOUND` | `MemoryReaderPipe` | 指定パスが存在しない。ファイル不在を返し、別候補を探すよう促す。 |
-| `F224` | `PIPE_BOOKMARK_INDEX_BROKEN` | `BookmarkHintPipe` | `associative_routes.json` のパース失敗。しおり注入をスキップして会話は止めない。 |
+| `F042` | `ERR_PATH_OUT_OF_SCOPE` | `MemoryReaderPipe` | 許可記憶レイヤー外・パストラバーサル検知（Tusk_core共通コード）。即拒否しエラーを返す。 |
+| `M221` | `WARN_LOG_WRITE_FAILED` | `AutoLogPipe` / `ClipboardPipe` | `sessions/<room_key>.md` 等への追記失敗（権限/ロック）。警告を返して会話は継続。 |
+| `M222` | `WARN_CLIP_LIMIT_EXCEEDED` | `ClipboardPipe` | 1セッションの上限超過。ツール戻り値で「クリップ上限に達した」とモデルへ通知。 |
+| `M223` | `WARN_MEMORY_NOT_FOUND` | `MemoryReaderPipe` | 指定パスが存在しない。ファイル不在を返し、別候補を探すよう促す。 |
+| `M224` | `WARN_BOOKMARK_INDEX_BROKEN` | `BookmarkHintPipe` | `associative_routes.json` のパース失敗。しおり注入をスキップして会話は止めない。 |
 
 ---
 
