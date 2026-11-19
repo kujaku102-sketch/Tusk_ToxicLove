@@ -67,15 +67,27 @@
 
 <div id="app" class="offline">
   <nav class="rail">
-    <div class="brand" id="conn" title="ttl-core"><i></i></div>
-    <ul id="dm-list" class="rooms"></ul>
-    <div class="rail-sep"></div>
-    <ul id="group-list" class="rooms groups"></ul>
-    <button id="btn-new-room" class="rail-add" title="グループを作る"><svg class="ic"><use href="#i-plus"/></svg></button>
+    <div class="brand" id="conn" title="ttl-core">
+      <svg class="logo" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20.5s-7.5-4.6-7.5-10.1A4.4 4.4 0 0 1 12 7.6a4.4 4.4 0 0 1 7.5 2.8c0 5.5-7.5 10.1-7.5 10.1z"/></svg>
+      <i></i>
+    </div>
     <div class="rail-fill"></div>
     <button id="btn-chars" class="rail-btn" title="キャラ"><svg class="ic"><use href="#i-users"/></svg></button>
     <button id="btn-settings" class="rail-btn" title="設定"><svg class="ic"><use href="#i-gear"/></svg></button>
   </nav>
+
+  <aside class="roomlist">
+    <header class="roomlist-head">
+      <b>ルーム</b>
+      <button id="btn-new-room" class="icon sm" title="グループを作る"><svg class="ic"><use href="#i-plus"/></svg></button>
+    </header>
+    <div class="roomlist-body">
+      <div class="room-section">個チャ</div>
+      <ul id="dm-list" class="rooms"></ul>
+      <div class="room-section">グループ</div>
+      <ul id="group-list" class="rooms groups"></ul>
+    </div>
+  </aside>
 
   <main class="talk">
     <header class="talk-head">

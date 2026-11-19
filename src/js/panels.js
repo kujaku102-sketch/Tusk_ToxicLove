@@ -479,6 +479,7 @@ const TS_VARS = [
   ["--talk-bubble-radius", "text"], ["--talk-bubble-shadow", "text"],
   ["--talk-font-body", "text"], ["--talk-font-name", "text"],
   ["--talk-name-color", "color"], ["--talk-time-color", "color"], ["--talk-chip-bg", "color"],
+  ["--talk-head-bg", "color"], ["--talk-head-text", "color"], ["--talk-input-bar", "color"],
 ];
 const tse = { name: null, base: {}, vars: {}, creating: false };
 

@@ -165,3 +165,20 @@ def test_cli_import_and_icon(kernel, paths, tmp_path, capsys):
     assert (paths.characters / "claude" / "icon.png").read_bytes() == PNG
     assert cli_main(["icon", "rm", "claude"]) == 0
     assert not (paths.characters / "claude" / "icon.png").exists()
+
+
+def test_untouched_old_vanilla_is_replaced_but_edits_are_kept(paths):
+    import subprocess
+    from pathlib import Path
+
+    repo = Path(__file__).resolve().parents[1]
+    old = subprocess.run(["git", "show", "d9825dd:talk_screens/vanilla.css"], cwd=repo, capture_output=True).stdout
+    if not old:
+        pytest.skip("git の履歴が無い")
+    dst = paths.talk_screens / "vanilla.css"
+    dst.write_bytes(old)
+    paths.ensure()
+    assert dst.read_bytes() == (repo / "talk_screens" / "vanilla.css").read_bytes()
+    dst.write_text(":root{--talk-accent:#123456}", encoding="utf-8")
+    paths.ensure()
+    assert "#123456" in dst.read_text(encoding="utf-8")

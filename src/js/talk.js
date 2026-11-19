@@ -9,7 +9,9 @@ function renderRooms() {
     for (const r of state.rooms.filter((x) => x.kind === kind)) {
       const li = el("li", "room" + (r.room_id === state.current ? " active" : "") + (state.busy.has(r.room_id) ? " busy" : ""));
       li.title = r.display_name;
-      li.append(roomAvatar(r));
+      li.append(roomAvatar(r), el("span", "name", r.display_name));
+      if (kind === "group") li.append(el("span", "count", String(r.members.length)));
+      if (state.busy.has(r.room_id)) li.append(el("span", "busy-dot"));
       const n = state.unread.get(r.room_id);
       if (n) li.append(el("span", "badge", n > 99 ? "99+" : String(n)));
       li.onclick = () => selectRoom(r.room_id);
