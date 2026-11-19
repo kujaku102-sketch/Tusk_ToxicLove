@@ -72,6 +72,8 @@ main に入った ToxicPipes（`backend/ttl/toxic_pipes/`）をカーネルに�
 * `remember` → **クリップボード**（`focus_cache/clipboard.md`）。タグと優先度つき、1セッション20件・1件250字まで。初期文脈に新しい8件。蒸留で current_focus か日記へ移して空にする。
 * 連想ルーティング（ファイル丸ごと最大2本）→ **しおり＋`read_memory`**。発言の前に場所だけ最大3件添え、中身はキャラが `read_memory` で読む。
 * グループと解禁前の個チャでは `PRIVATE_CORE` をしおりにも `read_memory` にも出さない（前のルーティングと同じ線）。
+* しおりは辞書（`associative_routes.json` のキーワード・別名）で当たらなかった分を、記憶 Markdown の全文検索（標準 `sqlite3` の FTS5、日本語は 2 文字切り）で埋める。辞書に載っていない記憶も行番号つきで出る。詳細は TOXICPIPES_SPEC §4 Pipe 4。
+* しおりが出ていて「〜覚えてる？」「〜だっけ」と聞かれた時は `read_memory` を必ず呼ばせる（`kernel._force_tool`）。Flash-lite がしおりを見ずに作り話で答えるのを防ぐ。
 * 設定 `context.route_file_max_chars` は使わなくなったので消した。
 
 ## 仮 GUI（`gui/mock/`）
@@ -145,7 +147,7 @@ cd src-tauri && cargo tauri dev         # 殻を起動（ttl-core も一緒に�
 * カーネルの `/ws` と REST は Origin を見ていない（ブラウザで開いた別のサイトから 127.0.0.1 に話しかけられる）。殻の Origin とローカルの画面だけ通すようにしたい。設定画面から API キーを書けるようになったので、先にやったほうがいい。
 * 記憶の同期でぶつかった時（2台で同じファイルを別々に育てた時）は止めるだけ。直すのは手で。
 * リマインダーは TTL が動いている間だけ届く（OS の通知やスリープ復帰はしない）。
-* しおり（連想ルーティング）はキーワードと別名の一致だけ（FTS5・埋め込みは ToxicPipes の Phase 2・3）。
+* しおりの埋め込み（意味検索）は ToxicPipes の Phase 3 で未着手。全文検索（Phase 2）は上の ToxicPipes の節のとおり入った。
 * 全メモが閾値を超えた時は蒸留するだけで、`sessions/archive/` への退避はしない（TOXICPIPES_SPEC §4 はどちらでもよい書き方）。
 
 ## 動かし方

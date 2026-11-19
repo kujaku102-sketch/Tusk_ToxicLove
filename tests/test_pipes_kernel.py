@@ -144,3 +144,16 @@ async def test_full_log_triggers_distill(kernel):
     await kernel.wait(DM)
     assert "金曜の配信を約束した" in memory.diary_path(iroha, "ぷるり区民").read_text(encoding="utf-8")
     assert memory.scratchpad_buffer(iroha, DM) == ""
+
+
+def test_recall_question_with_hints_forces_read_memory():
+    """しおりが出ていて「覚えてる？」「だっけ」の時だけ read_memory を必ず呼ばせる（作り話で答えさせない）。"""
+    from types import SimpleNamespace
+
+    from ttl.kernel import _force_tool
+
+    tools = [SimpleNamespace(name="read_memory"), SimpleNamespace(name="remember")]
+    ask = [{"kind": "user", "text": "ラーメンって好きだっけ？"}]
+    assert _force_tool(tools, ask, {}, has_hints=True) == "read_memory"
+    assert _force_tool(tools, ask, {}, has_hints=False) is None
+    assert _force_tool(tools, [{"kind": "user", "text": "ラーメン食べたい"}], {}, has_hints=True) is None

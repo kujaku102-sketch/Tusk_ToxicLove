@@ -515,6 +515,8 @@ class Kernel:
                                session_header=lambda: memory.scratchpad_template(char, room_id))
             if pipes.bookmark_hint.last_error_code:
                 errors.minor("M224", "pipes", "routes", char.character_id, "associative_routes.json")
+            if pipes.bookmark_hint.fulltext_error_code:
+                errors.minor("M225", "pipes", "fulltext", char.character_id, "sqlite3 FTS5")
             self.pipes[key] = pipes
         return pipes
 
@@ -574,10 +576,11 @@ class Kernel:
         pipes = self.pipes_for(char, room.room_id)
         private = room.kind == "private" and bool(state.get("private_mode_unlocked"))
         pipes.denied_scopes = set() if private else {"PRIVATE_CORE"}
-        hint_block = pipes.bookmark_hint.format_hint_block(pipes.find_bookmark_hints(heard))
+        hints = pipes.find_bookmark_hints(heard)
+        hint_block = pipes.bookmark_hint.format_hint_block(hints)
         toolbox = self._toolbox(turn, char)
         tools = toolbox.specs_for(kind, auto=room.purpose == "custom" and room.model == "auto")
-        force_tool = _force_tool(tools, new_msgs, state)
+        force_tool = _force_tool(tools, new_msgs, state, has_hints=bool(hints))
         prompt = f"{hint_block}\n\n{heard}" if hint_block else heard
         # ユーザーが添えた画像は、そのユーザー発言をまだ受け取っていないキャラにだけ付ける
         images = turn.images if turn.images and any(m.get("id") == turn.user_msg_id for m in new_msgs) else None
@@ -809,11 +812,21 @@ class Kernel:
         return out
 
 
-def _force_tool(tools: list[Any], new_msgs: list[dict[str, Any]], state: dict[str, Any]) -> Optional[str]:
+_RECALL_RE = re.compile(r"覚えて|憶えて|だっけ|(何|なん)だった|前に(言|話|教)|この前の")
+
+
+def looks_like_recall_question(text: str) -> bool:
+    """「〜覚えてる？」「〜だっけ」のように、記憶を確かめる聞き方か。"""
+    return bool(_RECALL_RE.search(text))
+
+
+def _force_tool(tools: list[Any], new_msgs: list[dict[str, Any]], state: dict[str, Any],
+                has_hints: bool = False) -> Optional[str]:
     """対話モデルが呼ばずに口だけで済ませがちなツールを、当たったメッセージの時だけ必ず呼ばせる。
 
     * 「30分後に言って」→ set_reminder
     * 「〇〇って呼んで」→ propose_nickname／確認待ちに「うん」「違う」→ confirm_nickname
+    * しおりが出ていて「〜覚えてる？」「〜だっけ」→ read_memory（しおりを見ずに作り話で答えるのを防ぐ）
     """
     names = {t.name for t in tools}
     texts = [str(m.get("text", "")) for m in new_msgs if m.get("kind") == "user"]
@@ -826,6 +839,8 @@ def _force_tool(tools: list[Any], new_msgs: list[dict[str, Any]], state: dict[st
         return "propose_nickname"
     if "set_reminder" in names and any(reminders_mod.looks_like_reminder_request(t) for t in texts):
         return "set_reminder"
+    if has_hints and "read_memory" in names and any(looks_like_recall_question(t) for t in texts):
+        return "read_memory"
     return None
 
 
