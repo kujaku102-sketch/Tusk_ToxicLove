@@ -85,19 +85,23 @@ async def dispatch(kernel: Kernel, cmd: str, args: dict[str, Any]) -> Any:
     if cmd == "memory.status":
         from . import memsync
 
-        return {"sync": kernel.settings.get("memory.sync", "local"), **memsync.status(kernel.paths.characters)}
+        st = await asyncio.to_thread(memsync.status, kernel.paths.characters, kernel.settings.get("memory.remote"))
+        return {"sync": kernel.settings.get("memory.sync", "local"), **st}
     if cmd == "memory.init":
         from . import memsync
 
         st = await asyncio.to_thread(memsync.init, kernel.paths.characters, remote=args.get("remote"),
                                      create=args.get("create"))
+        kernel.settings.set("memory.remote", st["remote"])
         kernel.settings.set("memory.sync", "github")
         return st
     if cmd == "memory.sync":
         from . import memsync
 
-        return {"result": await asyncio.to_thread(memsync.sync, kernel.paths.characters,
-                                                  "memory(manual): memory.sync")}
+        return {"result": await asyncio.to_thread(memsync.sync, kernel.paths.characters, "memory(manual): memory.sync",
+                                                  remote=kernel.settings.get("memory.remote"))}
+    if cmd == "character.memory_git":
+        return await _memory_git(kernel, args["character_id"], bool(args.get("on")))
     if cmd == "reminder.list":
         from dataclasses import asdict
 
@@ -190,6 +194,25 @@ async def dispatch(kernel: Kernel, cmd: str, args: dict[str, Any]) -> Any:
 
 
 # ---------------------------------------------------------------- アイコン・フォルダごと取り込み
+
+async def _memory_git(kernel: Kernel, cid: str, on: bool) -> dict[str, Any]:
+    """キャラごとの裏の git の ON/OFF（character.json の memory_git）。OFF でも .git は残す。"""
+    from . import memgit
+
+    root = kernel.paths.characters / cid
+    if not re.match(r"^[A-Za-z0-9_-]+$", cid) or not (root / "character.json").is_file():
+        raise ValueError(f"not_found:{cid}")
+    meta = memgit.set_on(root, on)
+    live = kernel.registry.get(cid)
+    if live is not None:
+        live.meta["memory_git"] = meta["memory_git"]
+    ready = False
+    if on and memgit.available():
+        await asyncio.to_thread(memgit.ensure_repo, root)
+        ready = True
+    kernel.emit("character.updated", {"character_id": cid, "memory_git": on})
+    return {"memory_git": on, "ready": ready or memgit.is_repo(root)}
+
 
 def _icon_set(kernel: Kernel, args: dict[str, Any]) -> dict[str, Any]:
     """キャラ（character_id）かグループ（room_id）のアイコンを置く。data が無ければ消して頭文字に戻す。"""

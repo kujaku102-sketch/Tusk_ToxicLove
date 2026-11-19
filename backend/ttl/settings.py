@@ -36,7 +36,7 @@ DEFAULTS: dict[str, Any] = {
     # 放っておかれたキャラが個チャで自分から話しかける（backend/ttl/heartbeat.py）。characters は ON にするキャラ
     "heartbeat": {"enabled": True, "tick_sec": 60, "characters": ["nanakiba_iroha"],
                   "recent_input_guard_sec": 180, "global_cooldown_sec": 300},
-    "memory": {"sync": "local"},
+    "memory": {"sync": "local", "remote": None, "git_interval_sec": 600},
     # keep_raw：蒸留し終えた全メモの生ログを sessions/archive/ に残す（false なら捨てる）
     "distill": {"idle_hours": 24, "check_interval_sec": 3600, "keep_raw": True},
     "server": {"host": "127.0.0.1", "port": 8765, "allowed_origins": []},

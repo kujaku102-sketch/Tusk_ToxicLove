@@ -10,6 +10,7 @@
   ttl char new <id> [--name 表示名] [--adapter gemini] [--alias 呼び名]...   聞きながら雛形を作って有効化
   ttl char add <フォルダ> [--id 新ID]   育成キットなどで作ったキャラフォルダを取り込んで有効化
   ttl memory status | init (--remote URL | --create 名前) | sync | off   記憶の GitHub 同期
+  ttl memory git <キャラ> on|off                                     キャラごとの裏の git
   ttl reminder list | cancel <id>
   ttl room list | new <id> --members a,b [--name 表示名] [--purpose chat|work|custom] [--model auto]
   ttl room set <id> key=value...     部屋の設定を変える（purpose=work talk_screen=iroha members=いろは,claude a2a.max_hops=2 など）
@@ -394,7 +395,7 @@ def _enable_after_create(kernel: Any, char_id: str, no_enable: bool) -> int:
 
 
 def _memory(args: argparse.Namespace) -> int:
-    from . import memsync
+    from . import memgit, memsync
     from .settings import Settings
 
     paths = Paths.resolve()
@@ -402,13 +403,29 @@ def _memory(args: argparse.Namespace) -> int:
     s = Settings(paths.settings_file)
     root = paths.characters
     if args.action == "status":
-        st = memsync.status(root)
-        _out(f"同期: {s.get('memory.sync', 'local')}")
+        st = memsync.status(root, s.get("memory.remote"))
+        _out(f"同期: {s.get('memory.sync', 'local')}  push 先: {st['remote'] or '（無し）'}")
         _out(f"場所: {st['path']}")
-        if not st["is_repo"]:
-            _out("git: まだ（ttl memory init --remote <非公開リポのURL> で始める）")
-            return 0
-        _out(f"git: {st['branch']}  push 先: {st['remote'] or '（無し）'}  未コミット: {st['dirty']} 件")
+        if not st["git"]:
+            _out(errors.minor_line("M229", "memgit", "status", "-", "git_not_installed"))
+        for c in st["chars"]:
+            state = ("ON" if c["is_repo"] else "ON（次の見回りで始める）") if c["on"] else "OFF"
+            _out(f"  {c['character_id']}: 裏の git {state}  未コミット {c['dirty']} 件")
+        if st["legacy"]:
+            _out("  前の版の characters/.git はもう使ってない（push 先だけ引き継いだ）。要らなければ消していい。")
+        return 0
+    if args.action == "git":
+        if not args.char or args.value not in ("on", "off"):
+            _out("ttl memory git <キャラID> on|off")
+            return 2
+        root_c = root / args.char
+        if not (root_c / "character.json").is_file():
+            _out(errors.minor_line("M040", "cli", "memory_git", args.char, "not_found"))
+            return 1
+        memgit.set_on(root_c, args.value == "on")
+        if args.value == "on" and memgit.available():
+            memgit.ensure_repo(root_c)
+        _out(f"{args.char}: 裏の git {args.value.upper()}")
         return 0
     if args.action == "init":
         if not (args.remote or args.create):
@@ -419,17 +436,23 @@ def _memory(args: argparse.Namespace) -> int:
         st = memsync.init(root, remote=args.remote, create=args.create)
         for n in st.get("notes", []):
             _out(errors.minor_line("M180", "memsync", "init", "-", n))
+        s.set("memory.remote", st["remote"])
         s.set("memory.sync", "github")
-        _out(f"記憶の保管庫にした: {root}")
-        _out(f"  push 先: {st['remote']}  これから蒸留のたびに commit & push する（memory.sync = github）")
+        _out(f"記憶の保管庫に送った: {st['remote']}（キャラごとのブランチ）")
+        _out("  これから蒸留のたびに送る（memory.sync = github）")
         return 0
     if args.action == "sync":
-        result = memsync.sync(root, "memory(manual): ttl memory sync")
-        _out({"pushed": "push した", "up_to_date": "もう最新"}.get(result, result))
+        results = memsync.sync(root, "memory(manual): ttl memory sync", remote=s.get("memory.remote"))
+        for cid, r in results.items():
+            word = {"pushed": "送った", "up_to_date": "もう最新", "local": "手元に commit だけ（push 先なし）"}
+            line = f"  {cid}: {word.get(r['result'], r['result'])}"
+            if r["merged"]:
+                line += f"  ぶつかりを合流: {', '.join(r['merged'])}"
+            _out(line)
         return 0
     if args.action == "off":
         s.set("memory.sync", "local")
-        _out("同期を止めた（memory.sync = local）。git の中身はそのまま残る。")
+        _out("送るのを止めた（memory.sync = local）。裏の git はキャラごとの設定のまま回る。")
         return 0
     return 2
 
@@ -664,7 +687,9 @@ def build_parser() -> argparse.ArgumentParser:
     ch.add_argument("--no-enable", action="store_true", help="作るだけで有効化しない")
     ch.add_argument("-y", "--yes", action="store_true", help="聞かずに既定値で作る")
     mem = sub.add_parser("memory", help="記憶の GitHub 同期")
-    mem.add_argument("action", choices=["status", "init", "sync", "off"])
+    mem.add_argument("action", choices=["status", "init", "sync", "off", "git"])
+    mem.add_argument("char", nargs="?", help="git の時：キャラID")
+    mem.add_argument("value", nargs="?", help="git の時：on / off")
     mem.add_argument("--remote", help="push 先（非公開リポの URL）")
     mem.add_argument("--create", help="gh で非公開リポを作る時の名前")
     rem = sub.add_parser("reminder", help="リマインダーの一覧・取り消し")

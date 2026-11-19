@@ -31,7 +31,8 @@ backend/ttl/
 ├── errors.py        Tusk_core 準拠のエラーコードとマーカー
 ├── settings.py      settings.json
 ├── keys.py          API キーの保存と読み込み（ttl setup）
-├── memsync.py       記憶の GitHub 同期（ttl memory、v1.1）
+├── memgit.py        キャラごとの記憶の裏の git と、ぶつかりの合流
+├── memsync.py       記憶の GitHub 同期（ttl memory、v1.1。キャラごとのブランチ）
 ├── web.py           web_search / web_fetch の中身（v1.1）
 ├── reminders.py     set_reminder の置き場と時刻の読み取り（v1.1）
 ├── setup_window.py  API キーを入れる窓（tkinter）

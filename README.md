@@ -38,7 +38,8 @@ ttl serve                         # カーネルだけ常駐（127.0.0.1:8765、
 ttl gui                           # 仮 GUI をブラウザで（TTL_GUI=src で本番の画面）
 cd src-tauri && cargo tauri dev   # 本番 GUI の殻（Tauri v2。ttl-core も一緒に立つ）
 ttl char new mio                  # キャラを聞きながら作って有効化（ttl char add <フォルダ> で取り込み）
-ttl memory init --remote <URL>    # 記憶を自分の非公開リポに同期（蒸留のたびに push）
+ttl memory init --remote <URL>    # 記憶を自分の非公開リポに同期（蒸留のたびに push、ぶつかりは自動で合流）
+ttl memory git <キャラ> on|off     # キャラごとの記憶の裏の git
 ttl reminder list                 # キャラに頼んだリマインダー
 ```
 

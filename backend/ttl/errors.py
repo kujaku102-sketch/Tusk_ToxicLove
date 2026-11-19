@@ -46,6 +46,8 @@ CODES: dict[str, str] = {
     "M225": "pipe_fulltext_unavailable",
     "M226": "scratchpad_archived",
     "M227": "scratchpad_archive_failed",
+    "M228": "memory_auto_merged",
+    "M229": "memory_git_unavailable",
     "M240": "filtered_text",
     "M241": "forced_split",
     "M260": "extension_error",

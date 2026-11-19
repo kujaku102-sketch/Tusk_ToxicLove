@@ -22,7 +22,7 @@ Tusk_core `ERROR_POLICY.md` / `ERROR_CODES.md` に従う `[A5]`。共通コー�
 | `F203` | provider_fatal | リトライしても LLM 呼び出しが失敗した |
 | `F220` | memory_layout_invalid | キャラの記憶フォルダ構成が壊れている |
 | `F221` | distill_failed | 蒸留が途中で失敗した（手元メモは消さない） |
-| `F222` | memory_sync_failed | GitHub への push が失敗した |
+| `F222` | memory_sync_failed | 記憶の commit・fetch・push が失敗した（ぶつかりは自動で合流するので、ここには来ない） |
 | `F223` | memory_sync_setup_failed | 記憶の保管庫を作れない（git が無い・push 先が公開リポ・配布物のリポ・gh が無い など） |
 | `F240` | surface_log_write_failed | 表面ログに書けない |
 | `F260` | api_bind_failed | ローカル API のポートを開けない |
@@ -43,6 +43,8 @@ Tusk_core `ERROR_POLICY.md` / `ERROR_CODES.md` に従う `[A5]`。共通コー�
 | `M225` | pipe_fulltext_unavailable | ToxicPipes: sqlite3 に FTS5 が無く、しおりの全文検索を使えない（辞書のしおりだけで続ける） |
 | `M226` | scratchpad_archived | 全メモが閾値を超えたのに蒸留できなかったので、未蒸留分を `sessions/archive/` へ退避した（次の蒸留で拾う） |
 | `M227` | scratchpad_archive_failed | 全メモの退避を書けなかった（手元メモは消さずに続ける） |
+| `M228` | memory_auto_merged | 別の端末の記憶とぶつかったので、git の履歴で自動で合流させた（合わせたファイルを記録） |
+| `M229` | memory_git_unavailable | git が入っていないので、裏の git が ON のキャラも git 無しで続ける |
 | `M240` | filtered_text | 整形でキャラっぽくない文字を捨てた |
 | `M241` | forced_split | 句読点がなく25文字で強制分割した |
 | `M260` | extension_error | 拡張機能が例外を出したので、その拡張だけ止めた |

@@ -36,51 +36,7 @@ def test_check_remote_refuses_public_and_distribution():
     assert memsync.check_remote("https://github.com/me/mem.git", lambda u: None)  # 確かめられない時は注意だけ
 
 
-def test_init_and_sync_roundtrip(tmp_path):
-    remote = tmp_path / "remote.git"
-    subprocess.run(["git", "init", "--bare", "-b", "main", str(remote)], check=True, capture_output=True)
-    root = tmp_path / "characters"
-    (root / "iroha" / "focus_cache" / "sessions").mkdir(parents=True)
-    (root / "iroha" / "focus_cache" / "sessions" / "dm.md").write_text("手元メモ", encoding="utf-8")
-    (root / "iroha" / "diary.md").write_text("日記1", encoding="utf-8")
-
-    st = memsync.init(root, remote=str(remote), visibility=lambda u: None)
-    assert st["is_repo"] and st["upstream"] and st["remote"] == str(remote)
-    tracked = git(root, "ls-files")
-    assert "iroha/diary.md" in tracked and "sessions" not in tracked  # 手元メモは同期しない
-
-    # 別の PC で育った記憶を、次の同期で取り込む
-    other = tmp_path / "other"
-    subprocess.run(["git", "clone", str(remote), str(other)], check=True, capture_output=True)
-    git(other, "config", "user.email", "o@x"), git(other, "config", "user.name", "o")
-    (other / "iroha" / "diary2.md").write_text("別PCの日記", encoding="utf-8")
-    git(other, "add", "-A"), git(other, "commit", "-m", "other"), git(other, "push")
-
-    (root / "iroha" / "diary.md").write_text("日記1\n日記追記", encoding="utf-8")
-    assert memsync.sync(root, "memory(distill): test") == "pushed"
-    assert (root / "iroha" / "diary2.md").exists()
-    log = git(remote, "log", "--oneline", "main")
-    assert "memory(distill): test" in log and "other" in log
-
-
-def test_sync_without_repo_is_f222(tmp_path):
-    with pytest.raises(errors.TTLError) as e:
-        memsync.sync(tmp_path, "x")
-    assert e.value.code == "F222"
-
-
-def test_cli_memory_init(paths, tmp_path, monkeypatch):
-    from ttl import cli
-    from ttl.settings import Settings
-
-    remote = tmp_path / "r.git"
-    subprocess.run(["git", "init", "--bare", "-b", "main", str(remote)], check=True, capture_output=True)
-    monkeypatch.setattr(memsync, "github_visibility", lambda u: None)
-    assert cli.main(["memory", "init", "--remote", str(remote)]) == 0
-    assert Settings(paths.settings_file).get("memory.sync") == "github"
-    assert cli.main(["memory", "status"]) == 0
-    assert cli.main(["memory", "off"]) == 0
-    assert Settings(paths.settings_file).get("memory.sync") == "local"
+# init / sync / 合流のテストは tests/test_memgit.py（キャラごとの裏の git に載せ替えた）
 
 
 # ---------------------------------------------------------------- キャラ追加
