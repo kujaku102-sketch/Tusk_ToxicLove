@@ -10,7 +10,7 @@ import pytest
 from ttl import errors, memsync, web
 from ttl.adapters import ToolCall, ToolResult, mock
 from ttl.characters import DEFAULT_MODELS, import_character, load_character, scaffold
-from ttl.reminders import ReminderStore, parse_when
+from ttl.reminders import ReminderStore, looks_like_reminder_request, parse_when
 from ttl.tools import ToolContext, Toolbox
 
 
@@ -281,6 +281,32 @@ async def test_reminder_tool_and_fire(kernel):
     assert hist[-1]["text"] == "お風呂の時間だよ〜"
     assert any(ev == "reminder.fired" and not d["late"] for ev, d in events)
     assert kernel.reminders.list() == []
+
+
+@pytest.mark.parametrize("text,expect", [
+    ("30分後に「お茶飲め」って言って", True),
+    ("1時間後に洗濯物取り込めって言って", True),
+    ("明日8時に起こして", True),
+    ("+1m で休憩しろってリマインドして", True),
+    ("5分経ったら教えて", True),
+    ("21:00に声かけてね", True),
+    ("3時に会議ってお前が言ってたっけ", False),
+    ("今日は3時間寝た", False),
+    ("Python 3.14 のリリース日調べて", False),
+])
+def test_looks_like_reminder_request(text, expect):
+    assert looks_like_reminder_request(text) is expect
+
+
+async def test_reminder_request_forces_set_reminder(kernel):
+    """対話モデルが set_reminder を呼ばずに返すのを防ぐ：頼みごとの時だけ force_tool を付ける。"""
+    mock.SCRIPT.extend([{"tool": "set_reminder", "args": {"at": "30分後", "text": "お茶"}}, "言うね", "おはよ"])
+    await kernel.post("dm:nanakiba_iroha", "30分後にお茶飲めって言って")
+    await kernel.wait("dm:nanakiba_iroha")
+    await kernel.post("dm:nanakiba_iroha", "おはよ")
+    await kernel.wait("dm:nanakiba_iroha")
+    sess = kernel.sessions[("dm:nanakiba_iroha", "nanakiba_iroha", "chat")].session
+    assert sess.forced == ["set_reminder", None]
 
 
 async def test_late_reminder_is_marked(kernel):

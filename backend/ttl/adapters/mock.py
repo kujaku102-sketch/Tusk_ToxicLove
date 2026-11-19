@@ -11,7 +11,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-from typing import Any, AsyncIterator
+from typing import Any, AsyncIterator, Optional
 
 from . import Delta, SessionSpec, ToolCall, ToolResult, ToolSpec
 
@@ -34,6 +34,7 @@ class MockSession:
     def __init__(self, spec: SessionSpec):
         self.spec = spec
         self.received: list[str] = []
+        self.forced: list[Optional[str]] = []
         self._tokens = len(spec.system_context) // 2
         self._cancelled = False
         self._n = 0
@@ -60,7 +61,8 @@ class MockSession:
         yield Delta("usage", tokens=self._tokens)
         yield Delta("done", reason="end")
 
-    async def send(self, text: str, tools: list[ToolSpec]) -> AsyncIterator[Delta]:
+    async def send(self, text: str, tools: list[ToolSpec], force_tool: Optional[str] = None) -> AsyncIterator[Delta]:
+        self.forced.append(force_tool)
         async for d in self._reply(text):
             yield d
 

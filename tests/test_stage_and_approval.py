@@ -20,11 +20,14 @@ async def test_nickname_unlock_flow(kernel):
     await kernel.wait("dm:nanakiba_iroha")
     state = memory.load_state(iroha)
     assert state["pending_nickname"] == "文ちゃん" and state["private_mode_unlocked"] is False
+    sess = kernel.sessions[("dm:nanakiba_iroha", "nanakiba_iroha", "chat")].session
 
     mock.SCRIPT.extend([{"tool": "confirm_nickname", "args": {"accepted": True}}, "やったぁ、文ちゃん♡"])
     await kernel.post("dm:nanakiba_iroha", "いいよ")
     await kernel.wait("dm:nanakiba_iroha")
     state = memory.load_state(iroha)
+    # 対話モデルが口だけで済ませないよう、どちらもツールを必ず呼ばせている
+    assert sess.forced == ["propose_nickname", "confirm_nickname"]
     assert state["private_mode_unlocked"] is True
     assert state["active_target_person"] == "文ちゃん"
     assert abs(state["affection"] - 0.45) < 1e-6
@@ -97,3 +100,13 @@ async def test_run_cmd_ask_skips_allowlisted(kernel, paths):
     kernel.settings.set("tools.run_cmd.allowlist", ["echo"])
     asked, result = await _run_cmd_with_answer(kernel, paths, None)
     assert asked == [] and (paths.workspace / "out.txt").exists()
+
+
+def test_nickname_request_and_answer_detection():
+    assert memory.looks_like_nickname_request("文豪って呼んで")
+    assert memory.looks_like_nickname_request("俺の名前は文豪だよ")
+    assert not memory.looks_like_nickname_request("名前で呼んでほしい")  # 名前が無いので縛らない
+    assert not memory.looks_like_nickname_request("今日は眠い")
+    assert memory.looks_like_nickname_answer("うん、それでいい")
+    assert memory.looks_like_nickname_answer("違う、文豪先生で")
+    assert not memory.looks_like_nickname_answer("今日の天気は？")

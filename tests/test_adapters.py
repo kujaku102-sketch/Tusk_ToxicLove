@@ -22,9 +22,11 @@ class FakeChat:
     def __init__(self, scripts):
         self.scripts = scripts
         self.sent = []
+        self.configs = []
 
-    async def send_message_stream(self, message):
+    async def send_message_stream(self, message, config=None):
         self.sent.append(message)
+        self.configs.append(config)
         chunks = self.scripts.pop(0)
 
         async def gen():
@@ -58,6 +60,21 @@ async def test_gemini_text_then_tool_call():
     assert out[0].text == "覚えた！" and s.count_tokens() == 150
     fr = chat.sent[-1][0]
     assert fr.function_response.name == "remember"
+
+
+async def test_gemini_force_tool_only_for_that_message():
+    chat = FakeChat([
+        [resp(types.Part(function_call=types.FunctionCall(id="c1", name="remember", args={"text": "x"})))],
+        [resp(types.Part(text="ok"))],
+    ])
+    client = SimpleNamespace(aio=SimpleNamespace(chats=SimpleNamespace(create=lambda **kw: chat)))
+    s = GeminiSession(client, SessionSpec(model="gemini-3.5-flash-lite", system_context="sys"))
+    await collect(s.send("覚えて", TOOLS, force_tool="remember"))
+    await collect(s.send_tool_results([ToolResult("c1", "remember", "ok")], TOOLS))
+    fc = chat.configs[0].tool_config.function_calling_config
+    assert fc.mode == types.FunctionCallingConfigMode.ANY and fc.allowed_function_names == ["remember"]
+    assert chat.configs[0].system_instruction == "sys" and chat.configs[0].tools
+    assert chat.configs[1] is None
 
 
 # ---------------------------------------------------------------- anthropic

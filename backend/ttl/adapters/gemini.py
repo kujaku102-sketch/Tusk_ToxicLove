@@ -43,6 +43,7 @@ class GeminiSession:
         self.client = client
         self.spec = spec
         self._chat = None
+        self._config = None
         self._tools_sig: Optional[tuple] = None
         self._tokens = 0
         self._limit = int(spec.options.get("context_limit") or DEFAULT_CONTEXT_LIMIT)
@@ -61,20 +62,28 @@ class GeminiSession:
             automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
         )
         self._chat = self.client.aio.chats.create(model=self.spec.model, config=config, history=history)
+        self._config = config
         self._tools_sig = sig
         return self._chat
 
-    async def _stream(self, message: Any, tools: list[ToolSpec]) -> AsyncIterator[Delta]:
+    async def _stream(self, message: Any, tools: list[ToolSpec], force_tool: Optional[str] = None) -> AsyncIterator[Delta]:
         from google.genai import errors as gerr
+        from google.genai import types
 
         chat = self._ensure_chat(tools)
+        call_config = None
+        if force_tool and any(t.name == force_tool for t in tools):
+            # このメッセージだけ、決めたツールを必ず呼ばせる（Flash-lite が呼ばずに「やってあげる」と答えるのを防ぐ）
+            call_config = self._config.model_copy(update={"tool_config": types.ToolConfig(
+                function_calling_config=types.FunctionCallingConfig(mode="ANY", allowed_function_names=[force_tool]))})
         self._cancelled = False
         attempt = 0
         while True:
             produced = False
             try:
                 calls: list[ToolCall] = []
-                async for chunk in await chat.send_message_stream(message):
+                stream = chat.send_message_stream(message, config=call_config) if call_config else chat.send_message_stream(message)
+                async for chunk in await stream:
                     if self._cancelled:
                         return
                     usage = getattr(chunk, "usage_metadata", None)
@@ -113,8 +122,8 @@ class GeminiSession:
                     continue
                 raise errors.TTLError("F203", "adapter.gemini", "send", f"http_{code}") from exc
 
-    async def send(self, text: str, tools: list[ToolSpec]) -> AsyncIterator[Delta]:
-        async for d in self._stream(text, tools):
+    async def send(self, text: str, tools: list[ToolSpec], force_tool: Optional[str] = None) -> AsyncIterator[Delta]:
+        async for d in self._stream(text, tools, force_tool):
             yield d
 
     async def send_tool_results(self, results: list[ToolResult], tools: list[ToolSpec]) -> AsyncIterator[Delta]:
