@@ -853,26 +853,34 @@ class Kernel:
                 else {k: v for k, v in char.meta.items() if k != "heartbeat"}
         except (OSError, ValueError):  # 読めなければ手元の値で続ける
             pass
-        return hb.rule_for(meta, char.character_id in forced, self._template_meta(char.character_id))
+        return hb.rule_for(meta, char.character_id in forced, self._template_meta(char.character_id),
+                           self.settings.get("heartbeat.limits") or {})
 
     def _heartbeat_brief(self, char: Character) -> dict[str, Any]:
-        rule = self.heartbeat_rule(char)
-        return {"enabled": bool(rule.get("enabled")), "preset": rule.get("preset")}
+        return self._brief(self.heartbeat_rule(char))
 
-    def set_heartbeat(self, char_id: str, *, enabled: Optional[bool] = None,
-                      preset: Optional[str] = None) -> dict[str, Any]:
+    @staticmethod
+    def _brief(rule: dict[str, Any]) -> dict[str, Any]:
+        from .heartbeat import LIMIT_KEYS
+
+        return {"enabled": bool(rule.get("enabled")), "preset": rule.get("preset"),
+                **{k: rule.get(k) for k in LIMIT_KEYS}}
+
+    def set_heartbeat(self, char_id: str, *, enabled: Optional[bool] = None, preset: Optional[str] = None,
+                      values: Optional[dict[str, Any]] = None) -> dict[str, Any]:
         """キャラごとの Heartbeat の ON/OFF と性格（character.json の heartbeat）を変える。"""
         hb = importlib.import_module("ttl.heartbeat")
         root = self.paths.characters / char_id
         if not re.match(r"^[A-Za-z0-9_-]+$", char_id) or not (root / "character.json").is_file():
             raise ValueError(f"not_found:{char_id}")
         tmpl = self._template_meta(char_id)
-        meta = hb.write_setting(root, tmpl, enabled=enabled, preset=preset)
+        meta = hb.write_setting(root, tmpl, enabled=enabled, preset=preset, values=values)
         live = self.registry.get(char_id)
         if live is not None:
             live.meta["heartbeat"] = meta["heartbeat"]
-        rule = hb.rule_for(meta, char_id in set(self.settings.get("heartbeat.characters", []) or []), tmpl)
-        brief = {"enabled": bool(rule.get("enabled")), "preset": rule.get("preset")}
+        rule = hb.rule_for(meta, char_id in set(self.settings.get("heartbeat.characters", []) or []), tmpl,
+                           self.settings.get("heartbeat.limits") or {})
+        brief = self._brief(rule)
         self.emit("character.updated", {"character_id": char_id, "heartbeat": brief})
         return brief
 
@@ -906,6 +914,7 @@ class Kernel:
             v = hb.evaluate(rule, state, now, dt, rng, target=str(state.get("active_target_person") or ""))
             if v.fire and (held or cooling or fired):
                 v.fire = False  # 保留。boredom はそのまま高いので、ガードが外れた次の Tick で鳴りやすい
+            hb.apply_mode(state, v.mode, char.emotion_modes)  # 不安が高い時は、鳴かなくてもモードは寄せる（たすこと同じ）
             if v.fire:
                 hb.mark_fired(state, v, now)
             memory.save_state(char, state)
@@ -913,7 +922,8 @@ class Kernel:
                 continue
             self._last_ping_at = now
             self.emit("heartbeat.fired", {"character_id": char.character_id, "room_id": room.room_id,
-                                          "ping": v.ping, "prob": round(v.prob, 4)})
+                                          "ping": v.ping, "prob": round(v.prob, 4), "dice": v.dice,
+                                          "mode": v.mode})
             await self.post(room.room_id, hb.ping_text(v), kind="heartbeat", target=char.character_id,
                             name="heartbeat")
             fired.append(char.character_id)

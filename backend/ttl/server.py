@@ -102,9 +102,13 @@ async def dispatch(kernel: Kernel, cmd: str, args: dict[str, Any]) -> Any:
                                                   remote=kernel.settings.get("memory.remote"))}
     if cmd == "character.heartbeat":
         # キャラごとの Heartbeat：enabled（ON/OFF）と preset（clingy / normal / shy / quiet）。片方だけでもいい
+        # 上限・間隔（max_pings / min_gap_min など）もキャラごとに。null を渡すと性格・設定のままに戻す
+        from .heartbeat import LIMIT_KEYS
+
         on = args.get("enabled")
+        values = {k: args[k] for k in LIMIT_KEYS if k in args}
         return kernel.set_heartbeat(args["character_id"], enabled=None if on is None else bool(on),
-                                    preset=args.get("preset"))
+                                    preset=args.get("preset"), values=values or None)
     if cmd == "character.memory_git":
         return await _memory_git(kernel, args["character_id"], bool(args.get("on")))
     if cmd == "reminder.list":

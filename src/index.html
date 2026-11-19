@@ -54,7 +54,6 @@
   <symbol id="i-puzzle" viewBox="0 0 24 24"><path d="M5 8h3.5a2 2 0 1 1 4 0H16v3.5a2 2 0 1 1 0 4V19H5v-3.5a2 2 0 1 0 0-4z"/></symbol>
   <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M7 18.5h10.5a4 4 0 0 0 .6-8 6 6 0 0 0-11.6 1.6A3.3 3.3 0 0 0 7 18.5z"/></symbol>
   <symbol id="i-sync" viewBox="0 0 24 24"><path d="M4.5 12a7.5 7.5 0 0 1 13-5.1M19.5 12a7.5 7.5 0 0 1-13 5.1"/><path d="M17.5 3v4h-4M6.5 21v-4h4"/></symbol>
-  <symbol id="i-pulse" viewBox="0 0 24 24"><path d="M3 12h4l2.5-6 4 12 2.5-6H21"/></symbol>
   <symbol id="i-branch" viewBox="0 0 24 24"><circle cx="7" cy="5.5" r="2"/><circle cx="7" cy="18.5" r="2"/><circle cx="17" cy="8.5" r="2"/><path d="M7 7.5v9M17 10.5c0 4-10 2.5-10 6"/></symbol>
   <symbol id="i-pen" viewBox="0 0 24 24"><path d="M15.5 5.5l3 3L8 19H5v-3z"/><path d="M13.5 7.5l3 3"/></symbol>
   <symbol id="i-shapes" viewBox="0 0 24 24"><circle cx="7.5" cy="7.5" r="3.5"/><rect x="13" y="13" width="7" height="7" rx="1"/><path d="M17 3.5l3.5 6h-7z"/><path d="M4 20l6-6"/></symbol>
@@ -301,6 +300,11 @@
           <label class="num wide" title="この時間蒸留が無ければ蒸留する（時間）"><svg class="ic"><use href="#i-moon"/></svg><input type="number" id="g-idle" min="1" max="720"><small>h</small></label>
           <label class="switch" title="web_search / web_fetch"><input type="checkbox" id="g-web"><span><svg class="ic"><use href="#i-globe"/></svg></span></label>
           <label class="switch" title="リマインダー"><input type="checkbox" id="g-rem"><span><svg class="ic"><use href="#i-bell"/></svg></span></label>
+        </div>
+        <div class="row">
+          <label class="switch" title="Heartbeat（放っておかれたら自分から話しかける）"><input type="checkbox" id="g-hb"><span><svg class="ic"><use href="#i-pulse"/></svg></span></label>
+          <label class="num" title="返事が無いまま話しかけるのは最大何回まで（空なら性格のまま、0 は上限なし）"><svg class="ic"><use href="#i-pulse"/></svg><input type="number" id="g-hb-max" min="0" max="99" placeholder="—"><small>回</small></label>
+          <label class="num" title="話しかける間隔の最短（分。空なら性格のまま）"><svg class="ic"><use href="#i-clock"/></svg><input type="number" id="g-hb-gap" min="0" max="1440" placeholder="—"><small>分</small></label>
         </div>
       </div>
       <div data-pane="cmd" hidden>

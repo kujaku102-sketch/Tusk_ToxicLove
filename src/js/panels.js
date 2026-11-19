@@ -379,6 +379,18 @@ async function loadGeneral() {
   $("g-web").onchange = () => setKey("tools.web.enabled", $("g-web").checked, $("g-web").parentNode);
   $("g-rem").checked = (s.reminders || {}).enabled !== false;
   $("g-rem").onchange = () => setKey("reminders.enabled", $("g-rem").checked, $("g-rem").parentNode);
+  // Heartbeat：全体の ON/OFF と、全キャラ共通の上限・最短の間隔（空は性格のまま。キャラごとは ttl heartbeat <キャラ> set）
+  const hb = s.heartbeat || {};
+  const lim = hb.limits || {};
+  $("g-hb").checked = hb.enabled !== false;
+  $("g-hb").onchange = () => setKey("heartbeat.enabled", $("g-hb").checked, $("g-hb").parentNode);
+  for (const [id, key] of [["g-hb-max", "max_pings"], ["g-hb-gap", "min_gap_min"]]) {
+    $(id).value = lim[key] != null ? lim[key] : "";
+    $(id).onchange = () => {
+      const v = $(id).value.trim();
+      setKey(`heartbeat.limits.${key}`, v === "" ? null : Math.max(0, Number(v) || 0), $(id).parentNode);
+    };
+  }
 }
 
 // --- コマンド実行（run_cmd）

@@ -13,6 +13,7 @@
   ttl memory git <キャラ> on|off                                     キャラごとの裏の git
   ttl reminder list | cancel <id>
   ttl heartbeat [status] | <キャラ> on|off | <キャラ> preset clingy|normal|shy|quiet   自分から話しかけるか・性格
+  ttl heartbeat <キャラ> set max_pings=5 min_gap_min=20   上限・最短の間隔をキャラごとに（=だけで戻す。全キャラ共通は heartbeat.limits）
   ttl room list | new <id> --members a,b [--name 表示名] [--purpose chat|work|custom] [--model auto]
   ttl room set <id> key=value...     部屋の設定を変える（purpose=work talk_screen=iroha members=いろは,claude a2a.max_hops=2 など）
   ttl room rm <id>                   グループを消す（会話履歴は残す）
@@ -398,6 +399,12 @@ def _enable_after_create(kernel: Any, char_id: str, no_enable: bool) -> int:
 PRESET_WORDS = {"clingy": "甘えん坊", "normal": "普通", "shy": "控えめ", "quiet": "静か"}
 
 
+def _hb_line(rule: dict[str, Any]) -> str:
+    cap = f"最大{rule['max_pings']}回" if int(rule.get("max_pings") or 0) else "上限なし"
+    return (f"{PRESET_WORDS.get(rule['preset'], rule['preset'])}（{rule['minutes_to_max']}分で退屈が満タン、"
+            f"{rule['per_minutes']}分ごとにダイス、{cap}、間隔 {rule['min_gap_min']}分以上、放置 {rule['min_idle_min']}分から）")
+
+
 def _heartbeat(args: argparse.Namespace) -> int:
     from . import characters as chars_mod
     from . import heartbeat as hb
@@ -406,15 +413,16 @@ def _heartbeat(args: argparse.Namespace) -> int:
     paths = Paths.resolve()
     s = Settings(paths.settings_file)
     forced = set(s.get("heartbeat.characters", []) or [])
+    limits = s.get("heartbeat.limits") or {}
     if args.char == "status":
         _out(f"Heartbeat: {'ON' if s.get('heartbeat.enabled', True) else 'OFF（全体）'}")
         for p in sorted(paths.characters.iterdir()) if paths.characters.is_dir() else []:
             c = chars_mod.load_character(p) if p.is_dir() else None
             if c is None:
                 continue
-            rule = hb.rule_for(c.meta, c.character_id in forced, hb.template_meta(paths.templates, c.character_id))
-            _out(f"  {c.character_id}: {'ON ' if rule['enabled'] else 'OFF'}  {PRESET_WORDS.get(rule['preset'], rule['preset'])}"
-                 f"（{rule['minutes_to_max']}分で退屈が満タン、最大{rule['max_pings']}回）")
+            rule = hb.rule_for(c.meta, c.character_id in forced, hb.template_meta(paths.templates, c.character_id),
+                               limits)
+            _out(f"  {c.character_id}: {'ON ' if rule['enabled'] else 'OFF'}  {_hb_line(rule)}")
         return 0
     root = paths.characters / args.char
     if not (root / "character.json").is_file():
@@ -423,13 +431,19 @@ def _heartbeat(args: argparse.Namespace) -> int:
     if args.action in ("on", "off"):
         hb.write_setting(root, hb.template_meta(paths.templates, args.char), enabled=args.action == "on")
     elif args.action == "preset" and args.value:
-        hb.write_setting(root, hb.template_meta(paths.templates, args.char), preset=args.value)
+        hb.write_setting(root, hb.template_meta(paths.templates, args.char), preset=args.value[0])
+    elif args.action == "set" and args.value:
+        values: dict[str, Any] = {}
+        for pair in args.value:
+            k, _, v = pair.partition("=")
+            values[k] = v if v != "" else None
+        hb.write_setting(root, hb.template_meta(paths.templates, args.char), values=values)
     else:
-        _out("ttl heartbeat <キャラID> on|off  /  ttl heartbeat <キャラID> preset clingy|normal|shy|quiet")
+        _out("ttl heartbeat <キャラID> on|off  /  preset clingy|normal|shy|quiet  /  set max_pings=5 min_gap_min=20")
         return 2
     meta = json.loads((root / "character.json").read_text(encoding="utf-8"))
-    rule = hb.rule_for(meta, args.char in forced, hb.template_meta(paths.templates, args.char))
-    _out(f"{args.char}: Heartbeat {'ON' if rule['enabled'] else 'OFF'}  {PRESET_WORDS.get(rule['preset'], rule['preset'])}")
+    rule = hb.rule_for(meta, args.char in forced, hb.template_meta(paths.templates, args.char), limits)
+    _out(f"{args.char}: Heartbeat {'ON' if rule['enabled'] else 'OFF'}  {_hb_line(rule)}")
     return 0
 
 
@@ -733,8 +747,8 @@ def build_parser() -> argparse.ArgumentParser:
     mem.add_argument("--create", help="gh で非公開リポを作る時の名前")
     hbp = sub.add_parser("heartbeat", help="放っておかれた時に自分から話しかけるか（キャラごと）")
     hbp.add_argument("char", nargs="?", default="status", help="キャラID（省略か status で一覧）")
-    hbp.add_argument("action", nargs="?", choices=["on", "off", "preset"])
-    hbp.add_argument("value", nargs="?", help="preset の時：clingy / normal / shy / quiet")
+    hbp.add_argument("action", nargs="?", choices=["on", "off", "preset", "set"])
+    hbp.add_argument("value", nargs="*", help="preset の時：clingy / normal / shy / quiet、set の時：key=value...")
     rem = sub.add_parser("reminder", help="リマインダーの一覧・取り消し")
     rem.add_argument("action", choices=["list", "cancel"])
     rem.add_argument("id", nargs="?")
