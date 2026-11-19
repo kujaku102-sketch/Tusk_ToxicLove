@@ -1,0 +1,41 @@
+//! Tusk_ToxicLove の GUI の殻（Tauri v2）。
+//!
+//! 「CUI が本体、GUI は殻」：画面（../src、素の HTML/CSS/JS）は ttl-core の WebSocket に
+//! コマンドを投げてイベントを描くだけ。この Rust 側はカーネルを立てて、ポートを画面に渡すだけ。
+
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod kernel;
+
+use std::time::Duration;
+
+use tauri::Manager;
+
+/// 画面が最初に呼ぶ。カーネルのポートが分かるまで待って返す。
+/// 接続が切れた時は `recheck: true` で呼ばれる（カーネルが落ちていたら立て直す）。
+#[tauri::command]
+async fn core_port(kernel: tauri::State<'_, kernel::Kernel>, recheck: Option<bool>) -> Result<u16, String> {
+    let kernel = kernel.inner().clone();
+    let recheck = recheck.unwrap_or(false);
+    tauri::async_runtime::spawn_blocking(move || kernel.port(recheck, Duration::from_secs(40)))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn main() {
+    tauri::Builder::default()
+        .manage(kernel::Kernel::default())
+        .setup(|app| {
+            let kernel = app.state::<kernel::Kernel>().inner().clone();
+            std::thread::spawn(move || kernel.start());
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![core_port])
+        .build(tauri::generate_context!())
+        .expect("Tauri を起動できなかった")
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                app.state::<kernel::Kernel>().stop();
+            }
+        });
+}

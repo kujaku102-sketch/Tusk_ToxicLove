@@ -6,6 +6,9 @@
 
 * 実体は **CSS 変数だけを書いた1つの `.css` ファイル**。せんせーが直接書いて叩ける形にする（ARCHITECTURE.md §3.7）。
 * 置き場：ユーザーデータの `talk_screens/<name>.css`。配布物には `vanilla.css` と初期キャラ分（`iroha.css`）を入れる。
+* 配布物はリポジトリの `talk_screens/`。初回起動時（`Paths.ensure()`）にユーザーデータへ無いものだけ写す（編集したものは上書きしない）。
+* カーネルが `/api/talk_screens/<name>.css` で配る（ユーザーデータ → 配布物の順。名前は英数字・`_`・`-` だけ）。`character.json` の `"talk_screens/iroha.css"` のような書き方も `iroha` として読む。
+* 画面はルームを開くたびに `<link>` を差し替える。ファイルは `:root` に変数を書くだけで、画面側がそれを中央のチャット欄と左バーの強調色に使う。
 
 ## 2. どれが使われるか
 

@@ -1,0 +1,287 @@
+// 左のルーム列と、中央のトーク。中身の判断（誰が答えるか・割り込み・整形・感情）は全部カーネル。
+"use strict";
+
+// ------------------------------------------------------------ ルーム列
+
+function renderRooms() {
+  for (const [kind, ul] of [["private", $("dm-list")], ["group", $("group-list")]]) {
+    ul.replaceChildren();
+    for (const r of state.rooms.filter((x) => x.kind === kind)) {
+      const li = el("li", "room" + (r.room_id === state.current ? " active" : "") + (state.busy.has(r.room_id) ? " busy" : ""));
+      li.title = r.display_name;
+      li.append(roomAvatar(r));
+      const n = state.unread.get(r.room_id);
+      if (n) li.append(el("span", "badge", n > 99 ? "99+" : String(n)));
+      li.onclick = () => selectRoom(r.room_id);
+      ul.append(li);
+    }
+  }
+}
+
+function roomAvatar(r, cls) {
+  if (r.kind === "private") return avatar(r.members[0], charName(r.members[0]), cls);
+  return avatar(r.room_id, r.display_name, "group" + (cls ? " " + cls : ""));
+}
+
+async function refreshRooms() {
+  state.rooms = await Core.call("room.list");
+  state.busy = new Set(state.rooms.filter((r) => r.busy).map((r) => r.room_id));
+  renderRooms();
+  renderBusy();
+}
+
+// ------------------------------------------------------------ トーク画面（docs/spec/09）
+
+// 個チャはキャラのトーク画面、グループは vanilla。CSS 変数だけのファイルなので、差し替えるだけで見た目が変わる
+function applyTalkScreen(value) {
+  const name = talkScreenName(value);
+  if (state.talkScreen === name) return;
+  state.talkScreen = name;
+  const link = document.createElement("link");
+  link.rel = "stylesheet";
+  link.href = Core.url(`/api/talk_screens/${encodeURIComponent(name)}.css`);
+  link.dataset.talkScreen = name;
+  const drop = () => { for (const old of document.querySelectorAll("link[data-talk-screen]")) if (old !== link) old.remove(); };
+  link.onload = drop;
+  link.onerror = () => { link.remove(); if (name !== "vanilla") { state.talkScreen = null; applyTalkScreen("vanilla"); } };
+  document.head.append(link);
+}
+
+// ------------------------------------------------------------ ヘッダー
+
+const PURPOSE_ICON = { chat: ["chat", "雑談"], work: ["work", "作業"] };
+const MODEL_NAME = { chat: "対話モデル", work: "作業モデル", auto: "自動切替" };
+
+async function selectRoom(roomId) {
+  const r = roomOf(roomId);
+  if (!r) return;
+  state.current = roomId;
+  state.unread.delete(roomId);
+  applyTalkScreen(r.talk_screen);
+  $("room-avatar").replaceChildren(roomAvatar(r));
+  $("room-title").textContent = r.display_name;
+  const kind = $("room-kind");
+  kind.replaceChildren();
+  if (r.kind === "group") {
+    const [ic, label] = PURPOSE_ICON[r.purpose] || ["gear", MODEL_NAME[r.model] || MODEL_NAME.chat];
+    kind.append(icon(ic));
+    kind.title = `${label} · ${r.room_id}`;
+  }
+  $("btn-distill").hidden = r.kind !== "private";
+  renderMembers(r);
+  renderRooms();
+  renderBusy();
+  store("room", roomId);
+  await renderHistory();
+  renderSurface();
+}
+
+function renderMembers(r) {
+  const box = $("members");
+  box.replaceChildren();
+  if (r.kind !== "group") return;
+  for (const cid of r.members) {
+    const b = el("button", "member");
+    b.title = `@${charName(cid)}`;
+    b.append(avatar(cid, charName(cid), "xs"), el("span", null, charName(cid)));
+    b.onclick = () => mentionName(cid);
+    box.append(b);
+  }
+}
+
+function mentionName(cid) {
+  const t = $("text");
+  const tag = `@${charName(cid)} `;
+  if (!t.value.includes(tag)) t.value = tag + t.value;
+  t.focus();
+  autoGrow();
+}
+
+// ------------------------------------------------------------ 吹き出し
+
+// 履歴の本文には選択範囲メンションが「[📌 path:Ls-Le] + コード」の形で入っているので、見出しだけ取り出す
+const ATT_RE = /\n*\[📌 ([^\]\n]+)\][^\n]*\n```[^\n]*\n[\s\S]*?\n```/g;
+function splitAttachments(text) {
+  const atts = [];
+  const body = (text || "").replace(ATT_RE, (_, head) => { atts.push(head); return ""; }).trim();
+  return { body, atts };
+}
+
+function attLink(head) {
+  const a = el("button", "att");
+  a.append(icon("pin"), el("span", null, head));
+  const m = /^(.*?)(?::L(\d+)-L(\d+))?$/.exec(head);
+  a.onclick = () => openFile(m[1], m[2] ? { start_line: +m[2], end_line: +m[3] } : null);
+  return a;
+}
+
+function msgRow(speaker, name, cls) {
+  const row = el("div", "msg " + cls);
+  if (!cls.startsWith("user")) row.append(avatar(speaker, name));
+  const col = el("div", "col");
+  if (!cls.startsWith("user")) col.append(el("div", "who", name));
+  row.append(col);
+  return { row, col };
+}
+
+function stamp(col, ts) {
+  if (ts) col.append(el("div", "time", fmtTime(ts)));
+}
+
+function userRow(text, heads, ts) {
+  const { row, col } = msgRow("user", "", "user");
+  if (text) col.append(el("div", "bubble", text));
+  for (const h of heads) col.append(attLink(h));
+  stamp(col, ts);
+  return row;
+}
+
+function cutMark() {
+  const c = el("div", "cut-mark");
+  c.title = "途中で止まった";
+  c.append(icon("cut"));
+  return c;
+}
+
+function sysLine(ic, text, cls) {
+  const line = el("div", "sys" + (cls ? " " + cls : ""));
+  if (ic) line.append(icon(ic));
+  if (text instanceof Node) line.append(text);
+  else if (text) line.append(el("span", null, text));
+  return line;
+}
+
+function historyRow(m) {
+  if (m.kind === "user") {
+    const { body, atts } = splitAttachments(m.text);
+    return userRow(body, atts, m.ts);
+  }
+  if (m.kind === "char") {
+    const { row, col } = msgRow(m.speaker, m.name || charName(m.speaker), "char" + (m.interrupted ? " cut" : ""));
+    if (m.text) col.append(el("div", "bubble", m.text));
+    if (m.interrupted) col.append(cutMark());
+    stamp(col, m.ts);
+    return row;
+  }
+  return sysLine(null, m.text);
+}
+
+async function renderHistory() {
+  const roomId = state.current;
+  if (!roomId) return;
+  const items = await Core.call("room.history", { room_id: roomId, limit: 100 });
+  if (roomId !== state.current) return;
+  const list = $("talk-list");
+  const rows = items.map((m) => ({ ts: m.ts || 0, node: historyRow(m) }));
+  for (const mk of state.marks.get(roomId) || []) {
+    const i = rows.findIndex((r) => r.ts > mk.ts);
+    rows.splice(i < 0 ? rows.length : i, 0, mk);
+  }
+  list.replaceChildren(...rows.map((r) => r.node));
+  // 生成中の発言は履歴にまだ無いので、生きている吹き出しを後ろに付け直す
+  for (const t of state.live.values()) if (t.room_id === roomId) list.append(t.el);
+  scrollDown(true);
+}
+
+function scrollDown(force) {
+  const l = $("talk-list");
+  if (force || l.scrollHeight - l.scrollTop - l.clientHeight < 120) l.scrollTop = l.scrollHeight;
+}
+
+function addMark(roomId, node) {
+  if (roomId) {
+    if (!state.marks.has(roomId)) state.marks.set(roomId, []);
+    state.marks.get(roomId).push({ ts: Date.now() / 1000, node });
+    if (roomId !== state.current) return;
+  }
+  $("talk-list").append(node);
+  scrollDown();
+}
+
+function addSys(roomId, ic, text, cls) { addMark(roomId, sysLine(ic, text, cls)); }
+
+// ------------------------------------------------------------ 送る・止める・蒸留
+
+async function send() {
+  const t = $("text");
+  const text = t.value.trim();
+  const attachments = state.attachments.slice();
+  if ((!text && !attachments.length) || !state.current || !Core.ws) return;
+  const roomId = state.current;
+  t.value = "";
+  autoGrow();
+  state.attachments = [];
+  renderChips();
+  // ユーザー発言はイベントで来ないので先に置く（turn.end で履歴から描き直す）
+  $("talk-list").append(userRow(text, attachments.map(chipLabel), Date.now() / 1000));
+  scrollDown(true);
+  try {
+    await Core.call("room.post", { room_id: roomId, text, attachments });
+    state.busy.add(roomId);
+    renderBusy();
+    renderRooms();
+  } catch (e) {
+    addSys(roomId, "alert", e.message, "error");
+  }
+}
+
+async function stop() {
+  if (!state.current) return;
+  try { await Core.call("room.cancel", { room_id: state.current }); }
+  catch (e) { addSys(state.current, "alert", e.message, "error"); }
+}
+
+async function distill() {
+  const r = roomOf(state.current);
+  if (!r || r.kind !== "private") return;
+  try {
+    const res = await Core.call("distill.run", { character_id: r.members[0], room_id: r.room_id });
+    if (!res.distilled) addSys(r.room_id, "moon", "—");
+  } catch (e) { addSys(r.room_id, "alert", e.message, "error"); }
+}
+
+function renderBusy() {
+  const busy = !!state.current && state.busy.has(state.current);
+  $("btn-stop").hidden = !busy;
+  const speaking = [...state.live.values()].filter((t) => t.room_id === state.current);
+  const box = $("typing");
+  box.hidden = !busy;
+  box.replaceChildren(...speaking.map((t) => avatar(t.speaker, t.name, "xs")), el("i", "dots"));
+}
+
+function autoGrow() {
+  const t = $("text");
+  t.style.height = "auto";
+  t.style.height = `${Math.min(t.scrollHeight, 200)}px`;
+}
+
+// ------------------------------------------------------------ 選択範囲メンション（docs/spec/07）
+
+function chipLabel(a) { return `${a.path}:L${a.start_line}-L${a.end_line}`; }
+
+function renderChips() {
+  const box = $("chips");
+  box.replaceChildren();
+  state.attachments.forEach((a, i) => {
+    const c = el("span", "mchip");
+    c.title = a.text.length > 300 ? a.text.slice(0, 300) + "…" : a.text;
+    c.append(icon("pin"), el("span", null, chipLabel(a)));
+    const x = el("button", null);
+    x.title = "外す";
+    x.append(icon("x"));
+    x.onclick = () => { state.attachments.splice(i, 1); renderChips(); };
+    c.append(x);
+    box.append(c);
+  });
+}
+
+function mention() {
+  const sel = editor.selection();
+  if (!sel) return;
+  state.attachments.push({
+    kind: "selection", path: editor.path, start_line: sel.start_line, end_line: sel.end_line,
+    language: languageOf(editor.path), text: sel.text,
+  });
+  renderChips();
+  $("text").focus();
+}

@@ -84,9 +84,36 @@ main に入った ToxicPipes（`backend/ttl/toxic_pipes/`）をカーネルに�
 * Ctrl+S で保存（`workspace.write`）、`open_in_artifact` で開いて行を光らせる、`run_cmd` の実行前確認ダイアログ、＋でグループ作成（`room.create`）。
 * カーネル側に足したのは `workspace.list` / `workspace.read` / `workspace.write`、`/gui/` と `/vendor/monaco/` の配信、`/api/gui/config`。
 
+## 本番 GUI の殻（`src-tauri/` ＋ `src/`）
+
+Tauri v2 の殻と、その中身の画面。素の HTML / CSS / JavaScript（ES モジュールにもしない）、ビルドなし、TypeScript なし。見た目は素材が届くまでの仮で、仮 GUI は土台にせず部品（Monaco の読み込み・吹き出しの組み立て・確認ダイアログ）だけ持ってきた。
+
+* **殻（Rust）**：カーネルを `serve --attach` で立てる（もう動いていればそれにつなぐ）・ポートを画面に渡す（`core_port`）・自分で立てたカーネルを終了時に止める、だけ。接続が切れたら画面が聞き直し、落ちていれば立て直す（01 §2.2）。
+* **画面**：左がルーム列（アイコンだけ。個チャは丸、グループは角丸、選択中は強調色の輪と左の線、生成中は呼吸、未読は数字）、中央がトーク、右がアーティファクト（ファイル一覧＋Monaco）と表面ログ。右は開け閉めと幅を覚える。
+* **トーク画面**（09）：個チャはキャラの `talk_screen`、グループは `vanilla`。カーネルが `/api/talk_screens/<名前>.css` で配り、画面はルームを開くたびに差し替える。初期は `vanilla` と `iroha`（仮の配色）。
+* **文字は少なく**：ラベルや説明文は置かず、アイコン・色・形で見せる（説明はマウスを乗せると出る）。言葉が要るのは確認ダイアログ（「コマンド実行する？」「(名前)のリクエスト」「場所: (パス)」「あと◯秒で自動キャンセル」＋逆進行バー）と、未保存の確認（「保存する？」）くらい。
+* **Monaco**：ttl-core の手元（`/vendor/monaco/vs`）→ 同梱（`src/vendor/monaco/vs`、`python scripts/fetch_monaco.py` で置く。git には入れない）→ CDN → 素のテキスト欄。
+* 未保存のまま別のファイルを開く・ウィンドウを閉じる時は「保存する？」（保存／保存しない／キャンセル）。`window.confirm` は WebView によって出ないので使わない。
+* カーネル側に足したのは `serve --attach`、`gui.config`（ws）、`/api/talk_screens/{名前}`、トーク画面の配布物のコピー。`pick_port` は macOS/Linux で `SO_REUSEADDR` を付けて、落としたばかりのカーネルの TIME_WAIT でポートがずれないようにした。
+
+動かし方：
+
+```bash
+pip install -e ".[dev]"                 # ttl が PATH に入る
+cargo install tauri-cli --version "^2"  # 初回だけ
+python scripts/fetch_monaco.py          # 任意（ネットなしでも Monaco を使う時）
+cd src-tauri && cargo tauri dev         # 殻を起動（ttl-core も一緒に立つ）
+```
+
+* カーネルの起動コマンドを変える時は `TTL_CORE`（例: `TTL_CORE="python -m ttl"`）。
+* ブラウザで試すだけなら `TTL_GUI=src ttl gui`（同じ画面をカーネルが `/gui/` で配る）。
+* Linux で `cargo` から作る時は WebKitGTK の開発パッケージ（`libwebkit2gtk-4.1-dev` など）が要る。
+
 ## 積み残し
 
-* 本番 GUI（Tauri の殻・素材を使った画面・設定画面・キャラ追加の画面）。仮 GUI にあるのは上の分だけ。
+* 本番 GUI の素材を使った見た目・設定画面・キャラ追加の画面・トーク画面の編集画面・キャラの立ち絵アイコン。殻と画面の骨は上の分。
+* 配布物づくり（`ttl-core` の単一 exe 化と、殻の隣に置くインストーラー）。
+* カーネルの `/ws` と REST は Origin を見ていない（ブラウザで開いた別のサイトから 127.0.0.1 に話しかけられる）。殻の Origin とローカルの画面だけ通すようにしたい。
 * 記憶の同期でぶつかった時（2台で同じファイルを別々に育てた時）は止めるだけ。直すのは手で。
 * リマインダーは TTL が動いている間だけ届く（OS の通知やスリープ復帰はしない）。
 * しおり（連想ルーティング）はキーワードと別名の一致だけ（FTS5・埋め込みは ToxicPipes の Phase 3）。

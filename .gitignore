@@ -11,3 +11,6 @@ build/
 
 # API キー（macOS/Linux の ttl setup が書く）
 keys.env
+
+# Monaco の同梱分（scripts/fetch_monaco.py で置く）と Tauri のビルド物
+src/vendor/

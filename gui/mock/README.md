@@ -1,7 +1,7 @@
 # TTL 仮GUI
 
 本番 GUI ができるまで実際に使う仮の画面。見た目は momotalk-kai から流用した（色・アイコン・レイアウト）。
-本番 GUI は文豪の素材が届いたら Tauri の殻で作り直すので、ここは捨てる前提。
+本番 GUI は Tauri の殻（`src-tauri/` ＋ `src/`、docs/IMPLEMENTATION_v1.md）で作り直していて、ここは捨てる前提。
 
 * HTML / CSS / 素の JavaScript だけ。ビルドなし、TypeScript なし。外部ライブラリは右画面の Monaco だけ。
 * **CUI が本体、GUI は殻**：`ttl serve` の `/ws` にコマンドを投げて、返ってくるイベントを描くだけ。誰が答えるか・割り込み・整形・感情・ツール実行は全部カーネルが決める。

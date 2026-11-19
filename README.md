@@ -35,6 +35,8 @@ ttl chat --char いろは            # いろはと個チャ
 ttl room new dev --members いろは,claude --name 開発会議
 ttl chat --room dev               # グループ（メンションなしで全員、@名前で指名）
 ttl serve                         # カーネルだけ常駐（127.0.0.1:8765、/ws + REST）
+ttl gui                           # 仮 GUI をブラウザで（TTL_GUI=src で本番の画面）
+cd src-tauri && cargo tauri dev   # 本番 GUI の殻（Tauri v2。ttl-core も一緒に立つ）
 ttl char new mio                  # キャラを聞きながら作って有効化（ttl char add <フォルダ> で取り込み）
 ttl memory init --remote <URL>    # 記憶を自分の非公開リポに同期（蒸留のたびに push）
 ttl reminder list                 # キャラに頼んだリマインダー

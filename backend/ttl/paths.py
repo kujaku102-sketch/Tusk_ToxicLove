@@ -47,6 +47,14 @@ def _default_gui() -> Path:
     return Path(__file__).resolve().parents[2] / "gui" / "mock"
 
 
+def _default_talk_screens() -> Path:
+    # 配布するトーク画面（vanilla.css と初期キャラ分）。docs/spec/09
+    bundle = getattr(sys, "_MEIPASS", None)
+    if bundle:
+        return Path(bundle) / "templates" / "talk_screens"
+    return Path(__file__).resolve().parents[2] / "talk_screens"
+
+
 @dataclass(frozen=True)
 class Paths:
     user_data: Path
@@ -99,7 +107,22 @@ class Paths:
         """Monaco を手元に置く時の場所（中に vs/loader.js）。無ければ GUI は CDN から読む。"""
         return Path(os.environ.get("TTL_MONACO_DIR") or (self.user_data / "vendor" / "monaco"))
 
+    @property
+    def talk_screens(self) -> Path:
+        """トーク画面（CSS 変数だけの .css）の置き場。ユーザーが編集・追加する（docs/spec/09）。"""
+        return self.user_data / "talk_screens"
+
+    @property
+    def talk_screen_templates(self) -> Path:
+        return _default_talk_screens()
+
     def ensure(self) -> None:
         """インストール時（初回起動時）にワークスペースとユーザーデータを作る [C6]。"""
-        for p in (self.user_data, self.characters, self.rooms, self.runtime, self.workspace):
+        for p in (self.user_data, self.characters, self.rooms, self.runtime, self.workspace, self.talk_screens):
             p.mkdir(parents=True, exist_ok=True)
+        # 配布するトーク画面は、無い時だけ置く（ユーザーが編集したものは上書きしない）
+        if self.talk_screen_templates.is_dir():
+            for src in self.talk_screen_templates.glob("*.css"):
+                dst = self.talk_screens / src.name
+                if not dst.exists():
+                    dst.write_bytes(src.read_bytes())

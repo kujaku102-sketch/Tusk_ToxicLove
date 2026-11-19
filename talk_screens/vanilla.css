@@ -1,0 +1,19 @@
+/* トーク画面：vanilla（素の初期設定。グループの既定）。docs/spec/09
+   CSS 変数だけを書く。差し替えると中央のチャット欄と左バーの強調色が変わる。 */
+:root {
+  --talk-bg: #f5f6f8;
+  --talk-bg-image: none;
+  --talk-text: #2b3240;
+  --talk-accent: #4a7bd0;
+  --talk-bubble-user-bg: #4a7bd0;
+  --talk-bubble-user-text: #ffffff;
+  --talk-bubble-char-bg: #ffffff;
+  --talk-bubble-char-text: #2b3240;
+  --talk-bubble-radius: 14px;
+  --talk-bubble-shadow: 0 1px 2px rgba(20, 30, 50, .08);
+  --talk-font-body: "Segoe UI", "Hiragino Sans", "Noto Sans JP", "Yu Gothic UI", sans-serif;
+  --talk-font-name: var(--talk-font-body);
+  --talk-name-color: #6b7686;
+  --talk-time-color: #9aa3b0;
+  --talk-chip-bg: #e3ebf8;
+}

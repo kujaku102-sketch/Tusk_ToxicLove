@@ -533,7 +533,9 @@ KEY_HINT = "APIキーが入ってない。`ttl setup` で入れて（Windows な
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="ttl", description="Tusk_ToxicLove Headless CUI")
     sub = p.add_subparsers(dest="command", required=True)
-    sub.add_parser("serve", help="カーネルだけ起動")
+    sv = sub.add_parser("serve", help="カーネルだけ起動")
+    sv.add_argument("--attach", action="store_true",
+                    help="もう動いていれば、そのポートを1行出して終わる（GUI の殻が使う。カーネルを2つ立てない）")
     sub.add_parser("gui", help="仮 GUI をブラウザで開く（カーネルが無ければ起動）")
     c = sub.add_parser("chat", help="個チャ・グループで話す")
     g = c.add_mutually_exclusive_group(required=True)
@@ -596,6 +598,11 @@ def main(argv: Optional[list[str]] = None) -> int:
                 url = f"http://127.0.0.1:{port}/gui/"
                 print(f"GUI: {url}", flush=True)
                 webbrowser.open(url)
+                return 0
+        if args.command == "serve" and args.attach:
+            port = _running_port(Paths.resolve())
+            if port:
+                print(f"ttl-core: http://127.0.0.1:{port}  (attached)", flush=True)
                 return 0
         if args.command in ("serve", "gui"):
             from .kernel import Kernel

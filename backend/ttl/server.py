@@ -9,19 +9,21 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import socket
 from contextlib import asynccontextmanager
 from typing import Any
 
 from starlette.applications import Starlette
 from starlette.requests import Request
-from starlette.responses import JSONResponse, RedirectResponse
+from starlette.responses import JSONResponse, RedirectResponse, Response
 from starlette.routing import Mount, Route, WebSocketRoute
 from starlette.staticfiles import StaticFiles
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
 from . import errors
 from .kernel import Kernel
+from .paths import Paths
 from .tools import ToolError, _is_text, safe_path
 
 WORKSPACE_LIST_MAX = 2000
@@ -104,6 +106,8 @@ async def dispatch(kernel: Kernel, cmd: str, args: dict[str, Any]) -> Any:
     if cmd == "artifact.open":
         kernel.emit("artifact.open", {"path": args["path"], "range": args.get("range")})
         return {"ok": True}
+    if cmd == "gui.config":
+        return _gui_config(kernel)
     if cmd == "workspace.list":
         return _ws_list(kernel)
     if cmd == "workspace.read":
@@ -111,6 +115,35 @@ async def dispatch(kernel: Kernel, cmd: str, args: dict[str, Any]) -> Any:
     if cmd == "workspace.write":
         return _ws_write(kernel, args["path"], args.get("text", ""))
     raise ValueError(f"unknown_command:{cmd}")
+
+
+# ---------------------------------------------------------------- 画面の設定・トーク画面（docs/spec/09）
+
+def _gui_config(kernel: Kernel) -> dict[str, Any]:
+    """画面が最初に聞くこと。Tauri の殻は別オリジンなので fetch でなく WebSocket でも取れるようにしてある。"""
+    monaco_local = (kernel.paths.monaco / "vs" / "loader.js").is_file()
+    return {"monaco_base": "/vendor/monaco/vs" if monaco_local else None,
+            "workspace": str(kernel.paths.workspace)}
+
+
+def talk_screen_name(value: str | None) -> str:
+    """character.json / ルームの talk_screen（"vanilla"、"iroha"、"talk_screens/iroha.css" など）を名前にそろえる。"""
+    name = (value or "vanilla").replace("\\", "/").rsplit("/", 1)[-1]
+    if name.endswith(".css"):
+        name = name[:-4]
+    return name or "vanilla"
+
+
+def talk_screen_file(paths: Paths, value: str):
+    """ユーザーデータの talk_screens/<名前>.css。無ければ配布物。名前は英数字・_・- だけ。"""
+    name = talk_screen_name(value)
+    if not name.replace("_", "").replace("-", "").isalnum() or not name.isascii():
+        return None
+    for d in (paths.talk_screens, paths.talk_screen_templates):
+        p = d / f"{name}.css"
+        if p.is_file():
+            return p
+    return None
 
 
 # ---------------------------------------------------------------- ワークスペース（アーティファクト画面用）
@@ -223,8 +256,14 @@ def create_app(kernel: Kernel) -> Starlette:
 
     async def rest_gui_config(_: Request) -> JSONResponse:
         # Monaco を手元に置いていればそこから、無ければ GUI が CDN から読む
-        return JSONResponse({"monaco_base": "/vendor/monaco/vs" if monaco_local else None,
-                             "workspace": str(kernel.paths.workspace)})
+        return JSONResponse(_gui_config(kernel))
+
+    async def rest_talk_screen(req: Request) -> Response:
+        p = talk_screen_file(kernel.paths, req.path_params["name"])
+        if p is None:
+            return Response("/* no such talk screen */", status_code=404, media_type="text/css")
+        return Response(p.read_text(encoding="utf-8"), media_type="text/css; charset=utf-8",
+                        headers={"Cache-Control": "no-cache"})
 
     async def root(_: Request) -> RedirectResponse:
         return RedirectResponse("/gui/")
@@ -239,6 +278,7 @@ def create_app(kernel: Kernel) -> Starlette:
         WebSocketRoute("/ws", ws_endpoint),
         Route("/api/health", rest_health),
         Route("/api/gui/config", rest_gui_config),
+        Route("/api/talk_screens/{name}", rest_talk_screen),
         Route("/api/rooms", rest_rooms),
         Route("/api/rooms/{room_id:path}/history", rest_history),
         Route("/api/rooms/{room_id:path}/post", rest_post, methods=["POST"]),
@@ -255,6 +295,10 @@ def pick_port(host: str, preferred: int) -> int:
     """既定ポートが使用中なら空きを探す。"""
     for port in [preferred] + list(range(preferred + 1, preferred + 50)):
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            if os.name != "nt":
+                # 落としたばかりのカーネルの TIME_WAIT で既定ポートを飛ばさない（uvicorn も同じ設定で bind する）。
+                # Windows の SO_REUSEADDR は使用中のポートまで奪えてしまうので付けない
+                s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             try:
                 s.bind((host, port))
                 return port
@@ -275,7 +319,7 @@ def serve(kernel: Kernel, open_browser: bool = False) -> None:
     print(f"ttl-core: http://{host}:{port}  (ws: /ws)", flush=True)
     if kernel.paths.gui.is_dir():
         url = f"http://{host}:{port}/gui/"
-        print(f"GUI（仮）: {url}", flush=True)
+        print(f"GUI: {url}", flush=True)
         if open_browser:
             threading.Timer(1.0, webbrowser.open, args=(url,)).start()
     try:

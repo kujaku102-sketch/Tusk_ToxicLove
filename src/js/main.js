@@ -1,0 +1,139 @@
+// 起動と、ttl-core から来るイベント（表面ログ）の振り分け。
+"use strict";
+
+// ------------------------------------------------------------ 接続
+
+function setConn(ok, why) {
+  $("app").classList.toggle("offline", !ok);
+  $("conn").classList.toggle("ok", ok);
+  $("conn").title = ok ? `ttl-core ${Core.host}` : why || "ttl-core";
+}
+
+Core.onOpen = async () => {
+  setConn(true);
+  try {
+    const cfg = await Core.call("gui.config");
+    startEditor(cfg.monaco_base ? [Core.url(cfg.monaco_base)] : []);
+    state.chars = await Core.call("character.list");
+    await refreshRooms();
+    const want = state.current || load("room");
+    await selectRoom(roomOf(want) ? want : (state.rooms[0] || {}).room_id);
+    refreshFiles();
+  } catch (e) {
+    console.warn("[TTL] 起動に失敗:", e);
+  }
+};
+
+Core.onClose = (why) => {
+  setConn(false, why);
+  state.live.clear();
+  state.busy.clear();
+  renderBusy();
+  renderRooms();
+};
+
+// Monaco の探し方：ttl-core の手元（/vendor/monaco/vs）→ 同梱（./vendor/monaco/vs、scripts/fetch_monaco.py で置く）→ CDN → 素のテキスト欄
+let editorStarted = false;
+async function startEditor(kernelBases) {
+  if (editorStarted) return;
+  editorStarted = true;
+  await editor.init([...kernelBases, "./vendor/monaco/vs"]);
+  onEditorChange();
+}
+
+// ------------------------------------------------------------ イベント
+
+Core.onEvent = (ev, d) => {
+  pushSurface(ev, d);
+  const rid = d.room_id;
+  if (ev === "turn.start") {
+    state.busy.add(rid);
+    const name = charName(d.speaker);
+    const { row, col } = msgRow(d.speaker, name, "char live");
+    state.live.set(d.turn_id, { room_id: rid, el: row, col, name, speaker: d.speaker });
+    if (rid === state.current) { $("talk-list").append(row); scrollDown(); }
+  } else if (ev === "speech.chunk") {
+    const t = state.live.get(d.turn_id);
+    if (t && d.text) {
+      // 表面ログのチャンクごとに吹き出しを足す（終わったら履歴から1つにまとめて描き直す）
+      t.col.append(el("div", "bubble", d.text));
+      if (rid === state.current) scrollDown();
+    }
+    if (rid !== state.current && d.text) state.unread.set(rid, (state.unread.get(rid) || 0) + 1);
+  } else if (ev === "surface.cancel") {
+    const t = state.live.get(d.turn_id);
+    if (t) { t.el.classList.add("cut"); t.col.append(cutMark()); }
+  } else if (ev === "surface.attachment") {
+    const t = state.live.get(d.turn_id);
+    if (t) {
+      const chip = el("div", "chip");
+      chip.append(icon("clip"), el("span", null, `${d.kind}: ${d.preview}`));
+      t.col.append(chip);
+    }
+  } else if (ev === "turn.end") {
+    state.live.delete(d.turn_id);
+    // 履歴が正。終わった発言は履歴から描き直し、ルームがまだ動いているかも聞き直す
+    if (rid === state.current) renderHistory();
+    refreshRooms();
+    refreshFilesSoon();
+    reloadOpenFile();
+  } else if (ev === "distill.start") {
+    addSys(rid, "moon", el("span", "pending", charName(d.character_id)));
+  } else if (ev === "distill.end") {
+    const s = el("span", null, charName(d.character_id));
+    s.append(icon(d.ok ? "check" : "alert"));
+    addSys(rid, "moon", s, d.ok ? "" : "error");
+  } else if (ev === "notice") {
+    addSys(null, null, d.line);
+  } else if (ev === "artifact.open") {
+    refreshFiles().then(() => openFile(d.path, d.range));
+  } else if (ev === "approval.request") {
+    requestApproval(d);
+  } else if (ev === "approval.done") {
+    approvalDone(d);
+  } else if (ev === "reminder.fired") {
+    addSys(rid, "bell", d.text);
+  }
+  renderBusy();
+  renderRooms();
+};
+
+// ------------------------------------------------------------ 入力・閉じる時
+
+function setupInput() {
+  $("btn-send").onclick = send;
+  $("btn-stop").onclick = stop;
+  $("btn-distill").onclick = distill;
+  const t = $("text");
+  t.addEventListener("input", autoGrow);
+  t.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
+  });
+}
+
+function setupClose() {
+  // ブラウザで開いている時
+  window.addEventListener("beforeunload", (e) => { if (editor.isDirty()) { e.preventDefault(); e.returnValue = ""; } });
+  // Tauri の殻の中：未保存なら閉じる前に聞く
+  const T = window.__TAURI__;
+  if (!T || !T.window || !T.window.getCurrentWindow) return;
+  const win = T.window.getCurrentWindow();
+  win.onCloseRequested(async (e) => {
+    if (!editor.isDirty()) return;
+    e.preventDefault();
+    const answer = await askUnsaved(editor.path);
+    if (answer === "cancel") return;
+    if (answer === "save" && !(await save())) return;
+    editor.markClean();
+    await win.destroy();
+  });
+}
+
+setupSide();
+setupDialogs();
+setupInput();
+setupClose();
+setConn(false);
+Core.connect(false);
+// つながらなくても、同梱か CDN の Monaco で右画面は開けるようにしておく
+setTimeout(() => startEditor([]), 10000);
