@@ -178,6 +178,15 @@ flowchart TD
 - **検索エンジン（段階的拡張）**:
   - **Phase 1 (MVP / ゼロ依存)**: 既存の `associative_routes.json`（キーワード・別名・タグ辞書）＋ 見出し（`#` / `##`）行番号インデックスの軽量マッチング。
   - **Phase 2 (任意拡張)**: ローカル軽量全文検索（SQLite FTS5 / BM25）による部分一致・語幹補助。
+    - 実装済み（`toxic_pipes/fulltext.py`）。標準ライブラリ `sqlite3` の FTS5 をメモリ上で使い、依存は増やさない。
+    - 対象は `long_term_memory/`・`20_INTERPRETATION/`・`10_SOURCE/` の `*.md`。毎回プロンプトに乗る `00_AGENT/`・`focus_cache/`、生ログの `sessions/` は入れない（clipboard は従来どおり別枠）。
+    - 日本語は分かち書きせず、かな・漢字の続きを 2 文字ずつ（bigram）に切って `unicode61` に入れる。検索語も同じく切ってフレーズで引くので部分一致になる。trigram は 3 文字未満の語（「音声」「姉貴」）が引けないので使わない。
+    - 検索語は発言の「漢字・カタカナ・英数字」の続き（ひらがなは区切り）と、その文字種ごとの部分（音声テスト → 音声・テスト）。ありふれた語（今日・感じ など）は捨てる。
+    - 見出しごと、長い節は 40 行ごとの塊に入れ、当たった塊の行番号をしおりにする。1 ファイル 1 件、BM25 順。
+    - 辞書（routes）の当たりが先、全文検索は残りの枠だけ埋める。辞書で出たファイルは重ねない。
+    - スコープは辞書と同じ：route の scope が隠す側ならそのファイルは出さない。route に載っていないファイルは PUBLIC_SAFE 扱い。`associative_routes.json` が壊れている（M224）時は、どれが PRIVATE か分からないので全文検索もしない。
+    - ファイルの mtime・サイズを検索のたびに見て、変わったファイルだけ入れ直す（蒸留・remember の後もそのまま追従）。
+    - FTS5 が無い sqlite3 なら M225 を出して辞書だけで続ける。
   - **Phase 3 (将来オプション)**: ローカル軽量埋め込み（Embedding）による意味検索フォールバック。
 - **インデックス構造（メモリ常駐キャッシュ / 起動時ロード）**:
   ```json
@@ -263,6 +272,7 @@ def handle_turn(user_text: str) -> str:
 | `M222` | `WARN_CLIP_LIMIT_EXCEEDED` | `ClipboardPipe` | 1セッションの上限超過。ツール戻り値で「クリップ上限に達した」とモデルへ通知。 |
 | `M223` | `WARN_MEMORY_NOT_FOUND` | `MemoryReaderPipe` | 指定パスが存在しない。ファイル不在を返し、別候補を探すよう促す。 |
 | `M224` | `WARN_BOOKMARK_INDEX_BROKEN` | `BookmarkHintPipe` | `associative_routes.json` のパース失敗。しおり注入をスキップして会話は止めない。 |
+| `M225` | `WARN_FULLTEXT_UNAVAILABLE` | `BookmarkHintPipe` | sqlite3 に FTS5 が無い。全文検索を飛ばして辞書のしおりだけで続ける。 |
 
 ---
 

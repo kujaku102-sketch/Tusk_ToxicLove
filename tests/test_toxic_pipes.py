@@ -209,6 +209,63 @@ class TestToxicPipes(unittest.TestCase):
             clip_hints = pipes.find_bookmark_hints("ToxicPipesの進捗どう？")
             self.assertTrue(any(h.path == "focus_cache/clipboard.md" for h in clip_hints))
 
+    def test_fulltext_finds_unrouted_memory_by_partial_match(self) -> None:
+        """辞書（routes）に載っていない記憶も、本文の部分一致で行番号つきのしおりになる（Phase 2）."""
+        with tempfile.TemporaryDirectory() as tmp:
+            char_dir = _build_fixture_char(Path(tmp))
+            food = ["# ごはんメモ", *[f"雑記 {i}" for i in range(1, 60)], "## 好きな食べ物", "味噌ラーメンが一番。", "餃子もいける。"]
+            (char_dir / "long_term_memory" / "projects" / "food.md").write_text("\n".join(food), encoding="utf-8")
+            pipes = ToxicPipes(char_dir)
+
+            hints = pipes.find_bookmark_hints("ラーメン食べに行こうよ")
+            self.assertEqual([h.path for h in hints], ["long_term_memory/projects/food.md"])
+            self.assertEqual(hints[0].start_line, 61)  # 「## 好きな食べ物」の節
+            self.assertIn("ラーメン", hints[0].matched_keywords)
+            read_res = pipes.read_memory(hints[0].path, hints[0].start_line, hints[0].end_line)
+            self.assertIn("味噌ラーメン", read_res["content"])
+
+            # 2 文字の語でも当たる
+            self.assertEqual([h.path for h in pipes.find_bookmark_hints("餃子どう？")], ["long_term_memory/projects/food.md"])
+            # 辞書で当たったファイルは二重に出さない
+            voice = pipes.find_bookmark_hints("Aivisの読み上げ")
+            self.assertEqual([h.path for h in voice], ["long_term_memory/projects/voice.md"])
+
+            # 書き換えたら次の検索で入れ直される
+            (char_dir / "long_term_memory" / "projects" / "food.md").write_text("# ごはんメモ\nカレー派になった。\n", encoding="utf-8")
+            self.assertEqual(pipes.find_bookmark_hints("ラーメン食べに行こうよ"), [])
+            self.assertEqual(pipes.find_bookmark_hints("カレー食べたい")[0].path, "long_term_memory/projects/food.md")
+
+    def test_fulltext_respects_scopes(self) -> None:
+        """PRIVATE_CORE のファイルは本文に当たっても、隠す時は全文検索からも出ない."""
+        with tempfile.TemporaryDirectory() as tmp:
+            char_dir = _build_fixture_char(Path(tmp))
+            (char_dir / "focus_cache" / "sessions").mkdir()
+            (char_dir / "focus_cache" / "sessions" / "dm.md").write_text("個チャ限定の話をした\n", encoding="utf-8")
+            (char_dir / "00_AGENT" / "persona.md").write_text("# 憲法\n個チャ限定の約束\n", encoding="utf-8")
+
+            dm = ToxicPipes(char_dir)
+            self.assertEqual([h.path for h in dm.find_bookmark_hints("個チャ限定って何だっけ")],
+                             ["20_INTERPRETATION/private_note.md"])
+
+            group = ToxicPipes(char_dir, denied_scopes={"PRIVATE_CORE"})
+            self.assertEqual(group.find_bookmark_hints("個チャ限定って何だっけ"), [])
+
+            public_only = ToxicPipes(char_dir, allowed_scopes={"PUBLIC_SAFE"})
+            self.assertEqual(public_only.find_bookmark_hints("個チャ限定って何だっけ"), [])
+
+    def test_fulltext_unavailable_falls_back_to_routes(self) -> None:
+        import sqlite3
+        from unittest import mock
+
+        from ttl.toxic_pipes import WARN_FULLTEXT_UNAVAILABLE
+
+        with tempfile.TemporaryDirectory() as tmp:
+            char_dir = _build_fixture_char(Path(tmp))
+            with mock.patch("ttl.toxic_pipes.fulltext.sqlite3.connect", side_effect=sqlite3.OperationalError("no fts5")):
+                pipes = ToxicPipes(char_dir)
+            self.assertEqual(pipes.bookmark_hint.fulltext_error_code, WARN_FULLTEXT_UNAVAILABLE)
+            self.assertEqual(pipes.find_bookmark_hints("音声テスト")[0].path, "long_term_memory/projects/voice.md")
+
     def test_broken_routes_json_fails_soft(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             char_dir = _build_fixture_char(Path(tmp))

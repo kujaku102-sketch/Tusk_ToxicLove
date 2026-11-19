@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 
 from .errors import WARN_BOOKMARK_INDEX_BROKEN
+from .fulltext import FullTextIndex
 
 _HEADING_RE = re.compile(r"^(#{1,4})\s+(.+?)\s*$")
 
@@ -43,6 +44,7 @@ class BookmarkHintPipe:
 
     associative_routes.json のキーワード・別名辞書と、対象 Markdown ファイルの
     見出し行番号インデックスをメモリ内で照合し、最大 max_hints 件の超軽量しおりを返す。
+    辞書で当たらなかった分は、記憶 Markdown のメモリ上 FTS5 全文検索（Phase 2）で埋める。
     LLM コール・外部 DB は一切使わない。
     """
 
@@ -50,13 +52,22 @@ class BookmarkHintPipe:
     max_hints: int = 3
     default_window_lines: int = 40
     allowed_scopes: set[str] | None = None
+    fulltext: bool = True
     _routes: list[dict] = field(default_factory=list, init=False)
     _section_cache: dict[str, list[_SectionSpan]] = field(default_factory=dict, init=False)
     last_error_code: str | None = field(default=None, init=False)
+    _fts: FullTextIndex | None = field(default=None, init=False)
 
     def __post_init__(self) -> None:
         self.char_dir = Path(self.char_dir).resolve()
         self.reload_index()
+        if self.fulltext:
+            self._fts = FullTextIndex(self.char_dir, window_lines=self.default_window_lines)
+
+    @property
+    def fulltext_error_code(self) -> str | None:
+        """全文検索が使えない時のコード（M225）。使えていれば None."""
+        return self._fts.last_error_code if self._fts is not None else None
 
     def _find_routes_file(self) -> Path | None:
         candidates = (
@@ -161,6 +172,12 @@ class BookmarkHintPipe:
                 )
             )
 
+        # 辞書で当たらなかった記憶ファイルは全文検索（部分一致・BM25）で拾う
+        # routes が壊れている時はどれが PRIVATE か分からないので、全文検索もしない（M224 のまま辞書なしで続ける）
+        if self._fts is not None and self.last_error_code is None and len(scored) < limit:
+            scored.extend(self._fulltext_hints(text, effective_scopes, denied_scopes,
+                                               {h.path for h in scored}, limit - len(scored)))
+
         # clipboard.md にキーワードが直接当たる場合もしおり候補に加える
         clip_hint = self._match_clipboard(text_lower)
         if clip_hint is not None:
@@ -168,6 +185,47 @@ class BookmarkHintPipe:
 
         scored.sort(key=lambda h: (-h.score, h.path))
         return scored[:limit]
+
+    def _fulltext_hints(
+        self,
+        text: str,
+        allowed_scopes: set[str] | None,
+        denied_scopes: set[str] | None,
+        already: set[str],
+        limit: int,
+    ) -> list[BookmarkHint]:
+        """全文検索のしおり。スコープの扱いは辞書と同じ（route に載っていないファイルは PUBLIC_SAFE 扱い）."""
+        scopes_of: dict[str, set[str]] = {}
+        labels: dict[str, str] = {}
+        for r in self._routes:
+            rel = str(r["file"]).replace("\\", "/")
+            scopes_of.setdefault(rel, set()).add(str(r.get("scope", "PUBLIC_SAFE")))
+            labels.setdefault(rel, str(r.get("label", "")))
+
+        exclude = set(already)
+        for rel, scopes in scopes_of.items():
+            if denied_scopes and scopes & denied_scopes:
+                exclude.add(rel)
+            elif allowed_scopes is not None and not scopes & allowed_scopes:
+                exclude.add(rel)
+        if allowed_scopes is not None and "PUBLIC_SAFE" not in allowed_scopes:
+            # route に載っていないファイルは出さない
+            hits = [h for h in self._fts.search(text, exclude_paths=exclude, limit=50) if h.path in scopes_of]
+        else:
+            hits = self._fts.search(text, exclude_paths=exclude, limit=limit)
+
+        out: list[BookmarkHint] = []
+        for n, h in enumerate(hits[:limit]):
+            # 辞書の当たり（1.05〜）より下、順位は BM25 のまま
+            out.append(BookmarkHint(
+                path=h.path,
+                start_line=h.start_line,
+                end_line=h.end_line,
+                matched_keywords=h.matched_terms,
+                label=labels.get(h.path) or h.heading,
+                score=0.9 - n * 0.01,
+            ))
+        return out
 
     def format_hint_block(self, hints: list[BookmarkHint]) -> str:
         """プロンプト注入用の超軽量しおりブロックを組み立てる（0件なら空文字）."""

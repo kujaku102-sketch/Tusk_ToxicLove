@@ -43,6 +43,7 @@ CODES: dict[str, str] = {
     "M222": "pipe_clip_limit_exceeded",
     "M223": "pipe_memory_not_found",
     "M224": "pipe_bookmark_index_broken",
+    "M225": "pipe_fulltext_unavailable",
     "M240": "filtered_text",
     "M241": "forced_split",
     "M260": "extension_error",

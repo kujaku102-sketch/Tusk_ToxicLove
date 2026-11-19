@@ -13,6 +13,7 @@ WARN_LOG_WRITE_FAILED = "M221"       # sessions/<room_key>.md への追記失敗
 WARN_CLIP_LIMIT_EXCEEDED = "M222"    # clipboard.md の1セッション上限超過
 WARN_MEMORY_NOT_FOUND = "M223"       # read_memory の指定ファイルが存在しない
 WARN_BOOKMARK_INDEX_BROKEN = "M224"  # associative_routes.json の読み込み・パース失敗
+WARN_FULLTEXT_UNAVAILABLE = "M225"   # sqlite3 に FTS5 が無く、しおりの全文検索を使えない（Phase 1 だけで続ける）
 
 
 @dataclass(frozen=True)
