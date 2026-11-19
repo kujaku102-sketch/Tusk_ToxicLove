@@ -277,7 +277,7 @@ def handle_turn(user_text: str) -> str:
 ## 8. 実装ロードマップ
 
 1. **Phase 1 (CUI MVP / `ttl chat --char iroha` 同時実装)**
-   - `ttl/toxic_pipes/` パッケージ作成（`auto_log.py`, `clipboard.py`, `memory_reader.py`, `bookmark_hint.py`, `__init__.py`）
+   - `backend/ttl/toxic_pipes/` パッケージ作成（`import ttl.toxic_pipes`）（`auto_log.py`, `clipboard.py`, `memory_reader.py`, `bookmark_hint.py`, `__init__.py`）
    - `associative_routes.json`＋見出し行番号スキャンによる `BookmarkHintPipe`
    - 単体テスト（パストラバーサル防御、Read-Only保証、上限クランプ、日本語キーワード一致）
 2. **Phase 2 (グループルーム & Distill連携)**
