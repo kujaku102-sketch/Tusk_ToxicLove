@@ -1,64 +1,71 @@
-// TTL モックGUI（使い捨て・ビルドなし・TypeScript なし）。
+// TTL 仮GUI（PR #4 のモックGUIを土台に、右のアーティファクト画面などを足したもの）。
+// ビルドなし・TypeScript なし・外部ライブラリは Monaco だけ。見た目は momotalk-kai から流用。
 // ttl serve の /ws にコマンドを投げて、返ってくるイベントを描くだけの殻。
-// 判断（誰が答えるか、割り込み、整形、感情）は全部カーネル側でやっている。
+// 誰が答えるか・割り込み・整形・感情は全部カーネルが決める（CUI が本体、GUI は殻）。
 "use strict";
 
 const $ = (id) => document.getElementById(id);
 const state = {
   ws: null,
-  port: null,
+  host: null,
   nextId: 1,
   pending: new Map(),        // id -> {resolve, reject}
   rooms: [],
   chars: [],
   current: null,             // room_id
-  live: new Map(),           // turn_id -> {room_id, el, bubbles}
+  live: new Map(),           // turn_id -> {room_id, el, col, name}
   unread: new Map(),         // room_id -> 件数
   busy: new Set(),           // 生成中の room_id
+  files: [],
+  attachments: [],           // 入力欄に付いている選択範囲メンション
+  approvals: [],             // まだ答えていない approval.request
+  approvalShown: null,
 };
+const editor = new ArtifactEditor($("editor"), $("editor-note"));
 
 // ------------------------------------------------------------ 接続
 
-function candidatePorts() {
+function candidateHosts() {
   const q = new URLSearchParams(location.search).get("port");
-  if (q) return [Number(q)];
+  if (q) return [`127.0.0.1:${Number(q)}`];
+  if (location.protocol.startsWith("http")) return [location.host];  // ttl serve から配られている
   const out = [];
-  for (let p = 8765; p < 8775; p++) out.push(p);  // ttl serve は使用中なら次の番号を使う
+  for (let p = 8765; p < 8775; p++) out.push(`127.0.0.1:${p}`);  // ファイルを直接開いた時は探す
   return out;
 }
 
-function tryConnect(ports) {
-  if (!ports.length) {
+function tryConnect(hosts) {
+  if (!hosts.length) {
     setConn(false, "ttl serve が見つからない。3秒後にもう一度探す");
-    setTimeout(() => tryConnect(candidatePorts()), 3000);
+    setTimeout(() => tryConnect(candidateHosts()), 3000);
     return;
   }
-  const port = ports[0];
-  const ws = new WebSocket(`ws://127.0.0.1:${port}/ws`);
+  const host = hosts[0];
+  const ws = new WebSocket(`ws://${host}/ws`);
   let opened = false;
-  ws.onopen = () => { opened = true; state.ws = ws; state.port = port; setConn(true); boot(); };
+  ws.onopen = () => { opened = true; state.ws = ws; state.host = host; setConn(true); boot(); };
   ws.onmessage = (ev) => onMessage(JSON.parse(ev.data));
   ws.onerror = () => {};
   ws.onclose = () => {
-    if (!opened) { tryConnect(ports.slice(1)); return; }
+    if (!opened) { tryConnect(hosts.slice(1)); return; }
     state.ws = null;
     for (const p of state.pending.values()) p.reject(new Error("closed"));
     state.pending.clear();
     setConn(false, "切れた。つなぎ直す");
-    setTimeout(() => tryConnect(candidatePorts()), 1500);
+    setTimeout(() => tryConnect(candidateHosts()), 1500);
   };
 }
 
 function setConn(ok, why) {
   $("conn").classList.toggle("ok", ok);
-  $("conn").title = ok ? `ttl serve 127.0.0.1:${state.port}` : why || "";
-  $("port").textContent = ok ? `:${state.port}` : "未接続";
+  $("conn").title = ok ? `ttl serve ${state.host}` : why || "未接続";
+  $("port").textContent = ok ? `:${state.host.split(":").pop()}` : "未接続";
   if (!ok) $("room-sub").textContent = why || "";
 }
 
 function call(cmd, args = {}) {
   return new Promise((resolve, reject) => {
-    if (!state.ws) return reject(new Error("not connected"));
+    if (!state.ws) return reject(new Error("つながってない"));
     const id = state.nextId++;
     state.pending.set(id, { resolve, reject });
     state.ws.send(JSON.stringify({ id, cmd, args }));
@@ -80,8 +87,9 @@ function onMessage(msg) {
 async function boot() {
   state.chars = await call("character.list");
   await refreshRooms();
-  const keep = state.current && state.rooms.find((r) => r.room_id === state.current);
+  const keep = state.current && roomOf(state.current);
   selectRoom(keep ? state.current : (state.rooms[0] || {}).room_id);
+  refreshFiles();
 }
 
 async function refreshRooms() {
@@ -91,7 +99,7 @@ async function refreshRooms() {
   renderBusy();
 }
 
-// ------------------------------------------------------------ 見た目の小物
+// ------------------------------------------------------------ 小物
 
 const COLORS = ["#fc96ab", "#4a8ac6", "#6cbf8f", "#f0a030", "#9b7fd1", "#e0707a", "#3fb6c8"];
 function colorOf(key) {
@@ -100,11 +108,9 @@ function colorOf(key) {
   return COLORS[h % COLORS.length];
 }
 function avatar(key, label) {
-  const el = document.createElement("div");
-  el.className = "avatar";
-  el.style.background = key === "user" ? "#87929e" : colorOf(key);
-  el.textContent = (label || key || "?").trim().slice(0, 1);
-  return el;
+  const e = el("div", "avatar", (label || key || "?").trim().slice(0, 1));
+  e.style.background = key === "user" ? "#87929e" : colorOf(key);
+  return e;
 }
 function charName(cid) {
   const c = state.chars.find((x) => x.character_id === cid);
@@ -120,6 +126,8 @@ function el(tag, cls, text) {
   return e;
 }
 function scrollDown() { const l = $("talk-list"); l.scrollTop = l.scrollHeight; }
+function store(key, value) { try { localStorage.setItem("ttl." + key, value); } catch (_) { /* 無くても動く */ } }
+function load(key) { try { return localStorage.getItem("ttl." + key); } catch (_) { return null; } }
 
 // ------------------------------------------------------------ ルーム一覧
 
@@ -140,13 +148,15 @@ function renderRooms() {
   }
 }
 
+const PURPOSE = { chat: "雑談部屋", work: "作業部屋" };
+
 async function selectRoom(roomId) {
   if (!roomId) return;
   state.current = roomId;
   state.unread.delete(roomId);
   const r = roomOf(roomId);
   $("room-title").textContent = r.display_name;
-  const purpose = { chat: "雑談部屋", work: "作業部屋", custom: `カスタム（${r.model || "chat"}）` }[r.purpose] || r.purpose;
+  const purpose = PURPOSE[r.purpose] || `カスタム（${r.model || "chat"}）`;
   $("room-sub").textContent = `${r.kind === "private" ? "個チャ" : "グループ"} ・ ${purpose} ・ ${r.room_id}`;
   $("btn-distill").hidden = r.kind !== "private";
   renderMembers(r);
@@ -171,23 +181,45 @@ function renderMembers(r) {
 
 // ------------------------------------------------------------ トーク
 
+// 履歴の本文には選択範囲メンションが「[📌 path:Ls-Le] + コード」の形で入っているので、見出しだけ取り出す
+const ATT_RE = /\n*\[📌 ([^\]\n]+)\][^\n]*\n```[^\n]*\n[\s\S]*?\n```/g;
+function splitAttachments(text) {
+  const atts = [];
+  const body = (text || "").replace(ATT_RE, (_, head) => { atts.push(head); return ""; }).trim();
+  return { body, atts };
+}
+
+function attLink(head) {
+  const a = el("div", "att", `📌 ${head}`);
+  const m = /^(.*?)(?::L(\d+)-L(\d+))?$/.exec(head);
+  a.title = "右の画面で開く";
+  a.onclick = () => openFile(m[1], m[2] ? { start_line: +m[2], end_line: +m[3] } : null);
+  return a;
+}
+
 function msgRow(speaker, name, cls) {
   const row = el("div", "msg " + cls);
   row.append(avatar(speaker, name));
   const col = el("div", "col");
-  if (cls !== "user") col.append(el("div", "who", name));
+  if (!cls.startsWith("user")) col.append(el("div", "who", name));
   row.append(col);
   return { row, col };
 }
 
+function userRow(text, heads) {
+  const { row, col } = msgRow("user", "あなた", "user");
+  if (text) col.append(el("div", "bubble", text));
+  for (const h of heads) col.append(attLink(h));
+  return row;
+}
+
 function historyRow(m) {
   if (m.kind === "user") {
-    const { row, col } = msgRow("user", m.name || "あなた", "user");
-    col.append(el("div", "bubble", m.text));
-    return row;
+    const { body, atts } = splitAttachments(m.text);
+    return userRow(body, atts);
   }
   if (m.kind === "char") {
-    const { row, col } = msgRow(m.speaker, m.name, "char" + (m.interrupted ? " cut" : ""));
+    const { row, col } = msgRow(m.speaker, m.name || charName(m.speaker), "char" + (m.interrupted ? " cut" : ""));
     if (m.text) col.append(el("div", "bubble", m.text));
     if (m.interrupted) col.append(el("div", "cut-mark", "✂ 途中で止まった"));
     return row;
@@ -215,17 +247,18 @@ function addSys(roomId, text) {
 async function send() {
   const t = $("text");
   const text = t.value.trim();
-  if (!text || !state.current) return;
-  t.value = "";
+  const attachments = state.attachments.slice();
+  if ((!text && !attachments.length) || !state.current) return;
   const r = roomOf(state.current);
-  if (state.busy.has(state.current)) addSys(state.current, "（割り込み：返事を止めて先にこっちを処理する）");
-  // ユーザー発言はカーネルからイベントで来ないので、先に置いておく（turn.end で履歴から描き直す）
-  const { row, col } = msgRow("user", "あなた", "user");
-  col.append(el("div", "bubble", text));
-  $("talk-list").append(row);
+  t.value = "";
+  state.attachments = [];
+  renderChips();
+  if (state.busy.has(r.room_id)) addSys(r.room_id, "（割り込み：返事を止めて先にこっちを処理する）");
+  // ユーザー発言はイベントで来ないので先に置く（turn.end で履歴から描き直す）
+  $("talk-list").append(userRow(text, attachments.map(chipLabel)));
   scrollDown();
   try {
-    await call("room.post", { room_id: r.room_id, text });
+    await call("room.post", { room_id: r.room_id, text, attachments });
     state.busy.add(r.room_id);
     renderBusy(); renderRooms();
   } catch (e) {
@@ -235,7 +268,8 @@ async function send() {
 
 async function stop() {
   if (!state.current) return;
-  try { await call("room.cancel", { room_id: state.current }); } catch (e) { addSys(state.current, `止められなかった: ${e.message}`); }
+  try { await call("room.cancel", { room_id: state.current }); }
+  catch (e) { addSys(state.current, `止められなかった: ${e.message}`); }
 }
 
 async function distill() {
@@ -255,6 +289,215 @@ function renderBusy() {
   $("typing").textContent = speaking.length ? `${speaking.join("・")} が入力中…` : "考え中…";
 }
 
+// ------------------------------------------------------------ 選択範囲メンション（docs/spec/07）
+
+function chipLabel(a) { return `${a.path}:L${a.start_line}-L${a.end_line}`; }
+
+function renderChips() {
+  const box = $("chips");
+  box.replaceChildren();
+  state.attachments.forEach((a, i) => {
+    const c = el("span", "mchip", `📌 ${chipLabel(a)}`);
+    c.title = a.text.length > 300 ? a.text.slice(0, 300) + "…" : a.text;
+    const x = el("button", null, "×");
+    x.title = "外す";
+    x.onclick = () => { state.attachments.splice(i, 1); renderChips(); };
+    c.append(x);
+    box.append(c);
+  });
+}
+
+function mention() {
+  const sel = editor.selection();
+  if (!sel) { setFileState("先にファイルを開いて範囲を選んで"); return; }
+  state.attachments.push({
+    kind: "selection", path: editor.path, start_line: sel.start_line, end_line: sel.end_line,
+    language: languageOf(editor.path), text: sel.text,
+  });
+  renderChips();
+  $("text").focus();
+}
+
+// ------------------------------------------------------------ アーティファクト画面
+
+function setFileState(text) { $("file-state").textContent = text || ""; }
+
+function onEditorChange() {
+  const open = editor.path != null;
+  $("btn-save").disabled = !open;
+  $("btn-mention").disabled = !open;
+  $("file-name").textContent = open ? editor.path : "ファイル未選択";
+  setFileState(open && editor.isDirty() ? "● 未保存" : "");
+  for (const li of $("file-list").children) li.classList.toggle("active", li.dataset.path === editor.path);
+}
+
+async function refreshFiles() {
+  try {
+    const res = await call("workspace.list");
+    state.files = res.files;
+    $("ws-root").textContent = `ワークスペース: ${res.root}`;
+    renderFiles();
+  } catch (e) {
+    $("file-list").replaceChildren(el("li", "empty", `一覧を読めなかった: ${e.message}`));
+  }
+}
+
+let filesTimer = null;
+function refreshFilesSoon() { clearTimeout(filesTimer); filesTimer = setTimeout(refreshFiles, 300); }
+
+function renderFiles() {
+  const q = $("file-filter").value.trim().toLowerCase();
+  const list = $("file-list");
+  const hits = state.files.filter((f) => !q || f.path.toLowerCase().includes(q));
+  if (!hits.length) {
+    list.replaceChildren(el("li", "empty", state.files.length ? "該当なし" : "ワークスペースは空っぽ。キャラに作ってもらうと出てくる"));
+    return;
+  }
+  list.replaceChildren(...hits.map((f) => {
+    const li = el("li", f.path === editor.path ? "active" : "");
+    li.dataset.path = f.path;
+    li.title = `${f.path}（${f.size} バイト）`;
+    const cut = f.path.lastIndexOf("/");
+    if (cut >= 0) li.append(el("span", "dir", f.path.slice(0, cut + 1)));
+    li.append(document.createTextNode(f.path.slice(cut + 1)));
+    li.onclick = () => openFile(f.path);
+    return li;
+  }));
+}
+
+function showRight(tab) {
+  $("app").classList.remove("no-right");
+  store("right", "1");
+  if (tab) switchTab(tab);
+}
+
+async function openFile(path, range) {
+  showRight("artifact");
+  if (editor.path !== path) {
+    if (editor.isDirty() && !confirm(`${editor.path} を保存してないけど、${path} を開く？`)) return;
+    let res;
+    try { res = await call("workspace.read", { path }); }
+    catch (e) { setFileState(`開けなかった: ${e.message}`); return; }
+    if (res.text == null) {
+      editor.close(res.reason === "binary" ? `${path} はテキストじゃないので開けない` : `${path} は大きすぎるので開かない`);
+      return;
+    }
+    editor.open(res.path, res.text);
+  }
+  if (range && range.start_line) editor.reveal(range.start_line, range.end_line);
+  else editor.focus();
+}
+
+async function save() {
+  if (editor.path == null) return;
+  try {
+    const res = await call("workspace.write", { path: editor.path, text: editor.value() });
+    editor.markClean();
+    setFileState(res.created ? "作って保存した" : "保存した");
+    if (res.created) refreshFiles();
+  } catch (e) { setFileState(`保存できなかった: ${e.message}`); }
+}
+
+// キャラが書き換えたかもしれないので、開いているファイルを読み直す（未保存の手直しがある時はそのまま）
+async function reloadOpenFile() {
+  if (editor.path == null || editor.isDirty()) return;
+  try {
+    const res = await call("workspace.read", { path: editor.path });
+    if (res.text != null && res.text !== editor.value()) { editor.replace(res.text); setFileState("キャラが書き換えた"); }
+  } catch (_) { /* 消された時などは何もしない */ }
+}
+
+function switchTab(name) {
+  for (const b of document.querySelectorAll(".tab")) b.classList.toggle("active", b.dataset.tab === name);
+  $("pane-artifact").hidden = name !== "artifact";
+  $("pane-surface").hidden = name !== "surface";
+  if (name === "surface") renderSurface();
+}
+
+// ------------------------------------------------------------ run_cmd の実行前確認
+
+function showNextApproval() {
+  const dlg = $("dlg-approval");
+  if (state.approvalShown || !state.approvals.length) return;
+  const req = state.approvals[0];
+  state.approvalShown = req;
+  const r = roomOf(req.room_id);
+  $("ap-who").textContent = `${charName(req.character_id)}${r ? `（${r.display_name}）` : ""} が実行したがってる`;
+  $("ap-cmd").textContent = req.command;
+  const cwd = req.cwd && req.cwd !== "." ? `ワークスペース/${req.cwd}` : "ワークスペース直下";
+  $("ap-cwd").textContent = `場所: ${cwd}`;
+  const until = Date.now() + (req.timeout_sec || 300) * 1000;
+  const tick = () => {
+    const left = Math.max(0, Math.round((until - Date.now()) / 1000));
+    $("ap-timer").textContent = `あと ${left} 秒で「やめる」扱いになる`;
+  };
+  tick();
+  req.timer = setInterval(tick, 1000);
+  dlg.showModal();
+}
+
+function closeApproval(requestId) {
+  state.approvals = state.approvals.filter((a) => a.request_id !== requestId);
+  const shown = state.approvalShown;
+  if (shown && shown.request_id === requestId) {
+    clearInterval(shown.timer);
+    state.approvalShown = null;
+    if ($("dlg-approval").open) $("dlg-approval").close();
+  }
+  showNextApproval();
+}
+
+async function answerApproval(approved) {
+  const req = state.approvalShown;
+  if (!req) return;
+  try { await call("approval.respond", { request_id: req.request_id, approved }); }
+  catch (e) { addSys(req.room_id, `答えを送れなかった: ${e.message}`); }
+  closeApproval(req.request_id);
+}
+
+// ------------------------------------------------------------ グループを作る
+
+function openRoomDialog() {
+  const box = $("room-members");
+  box.replaceChildren();
+  for (const c of state.chars.filter((x) => x.enabled)) {
+    const label = el("label");
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.value = c.character_id;
+    cb.checked = true;
+    label.append(cb, document.createTextNode(` ${charName(c.character_id)}`));
+    box.append(label);
+  }
+  $("form-room").reset();
+  for (const cb of box.querySelectorAll("input")) cb.checked = true;
+  $("room-model").hidden = true;
+  $("room-err").textContent = "";
+  $("dlg-room").showModal();
+}
+
+async function createRoom(ev) {
+  ev.preventDefault();
+  const f = new FormData($("form-room"));
+  const members = [...$("room-members").querySelectorAll("input:checked")].map((x) => x.value);
+  if (!members.length) { $("room-err").textContent = "メンバーを1人以上選んで"; return; }
+  const purpose = f.get("purpose");
+  const args = {
+    room_id: (f.get("room_id") || "").trim() || `room-${Date.now().toString(36)}`,
+    display_name: f.get("display_name").trim(),
+    members, purpose,
+    model: purpose === "custom" ? f.get("model") : purpose,
+  };
+  try {
+    const room = await call("room.create", args);
+    $("dlg-room").close();
+    await refreshRooms();
+    selectRoom(room.room_id);
+  } catch (e) {
+    $("room-err").textContent = /FileExists/.test(e.message) ? "その ID はもうある" : `作れなかった: ${e.message}`;
+  }
+}
+
 // ------------------------------------------------------------ イベント（表面ログ）
 
 const surfaceLog = [];
@@ -272,7 +515,11 @@ function onEvent(ev, d) {
     if (rid === state.current) { $("talk-list").append(row); scrollDown(); }
   } else if (ev === "speech.chunk") {
     const t = state.live.get(d.turn_id);
-    if (t && d.text) { t.col.append(el("div", "bubble", d.text)); if (rid === state.current) scrollDown(); }
+    if (t && d.text) {
+      // 表面ログのチャンクごとに吹き出しを足す（終わったら履歴から1つにまとめて描き直す）
+      t.col.append(el("div", "bubble", d.text));
+      if (rid === state.current) scrollDown();
+    }
     if (rid !== state.current && d.text) state.unread.set(rid, (state.unread.get(rid) || 0) + 1);
   } else if (ev === "surface.cancel") {
     const t = state.live.get(d.turn_id);
@@ -285,6 +532,8 @@ function onEvent(ev, d) {
     // 履歴が正。終わった発言は履歴から描き直し、ルームがまだ動いているかも聞き直す
     if (rid === state.current) renderHistory();
     refreshRooms();
+    refreshFilesSoon();
+    reloadOpenFile();
   } else if (ev === "distill.start") {
     addSys(rid, `🌙 ${charName(d.character_id)} を蒸留中…（${d.reason}）`);
   } else if (ev === "distill.end") {
@@ -292,7 +541,18 @@ function onEvent(ev, d) {
   } else if (ev === "notice") {
     addSys(null, d.line);
   } else if (ev === "artifact.open") {
-    addSys(null, `📄 開く: ${d.path}${d.range ? " " + JSON.stringify(d.range) : ""}`);
+    addSys(null, `📄 ${d.path} を開いた`);
+    refreshFiles().then(() => openFile(d.path, d.range));
+  } else if (ev === "approval.request") {
+    state.approvals.push(d);
+    showNextApproval();
+  } else if (ev === "approval.done") {
+    if (state.approvalShown && state.approvalShown.request_id === d.request_id && !d.approved) {
+      addSys(d.room_id, "（コマンドは実行しなかった）");
+    }
+    closeApproval(d.request_id);
+  } else if (ev === "reminder.fired") {
+    addSys(rid, `⏰ ${charName(d.character_id)} のリマインダー: ${d.text}`);
   }
   renderBusy();
   renderRooms();
@@ -326,8 +586,6 @@ function surfaceRow(ev, d) {
       emo.append(el("span", null, k), bar, el("span", null, v.toFixed(2)));
     }
     row.append(emo);
-  } else if (ev === "surface.attachment") {
-    row.append(el("div", "line", `${d.kind}: ${d.preview}`));
   } else if (ev === "notice") {
     row.append(el("div", "line", d.line));
   } else if (!ev.startsWith("turn.") && ev !== "surface.cancel") {
@@ -337,7 +595,7 @@ function surfaceRow(ev, d) {
 }
 
 function appendSurface(ev, d) {
-  if (!surfaceVisible(d)) return;
+  if ($("pane-surface").hidden || !surfaceVisible(d)) return;
   const list = $("surface-list");
   const stick = list.scrollHeight - list.scrollTop - list.clientHeight < 40;
   list.append(surfaceRow(ev, d));
@@ -345,20 +603,73 @@ function appendSurface(ev, d) {
 }
 
 function renderSurface() {
+  if ($("pane-surface").hidden) return;
   const list = $("surface-list");
   list.replaceChildren(...surfaceLog.filter((x) => surfaceVisible(x.d)).map((x) => surfaceRow(x.ev, x.d)));
   list.scrollTop = list.scrollHeight;
 }
 
-// ------------------------------------------------------------ 入力
+// ------------------------------------------------------------ 入力・レイアウト
 
 $("btn-send").onclick = send;
 $("btn-stop").onclick = stop;
 $("btn-distill").onclick = distill;
+$("btn-mention").onclick = mention;
+$("btn-save").onclick = save;
+$("btn-files").onclick = refreshFiles;
+$("file-filter").oninput = renderFiles;
 $("only-room").onchange = renderSurface;
 $("btn-clear").onclick = () => { surfaceLog.length = 0; renderSurface(); };
+$("btn-new-room").onclick = openRoomDialog;
+$("room-cancel").onclick = () => $("dlg-room").close();
+$("form-room").onsubmit = createRoom;
+for (const r of document.querySelectorAll('input[name="purpose"]')) {
+  r.onchange = () => { $("room-model").hidden = r.value !== "custom" || !r.checked; };
+}
+$("ap-yes").onclick = () => answerApproval(true);
+$("ap-no").onclick = () => answerApproval(false);
+$("dlg-approval").addEventListener("cancel", (e) => { e.preventDefault(); answerApproval(false); });
+for (const b of document.querySelectorAll(".tab")) b.onclick = () => switchTab(b.dataset.tab);
+$("btn-right").onclick = () => {
+  const hide = !$("app").classList.contains("no-right");
+  $("app").classList.toggle("no-right", hide);
+  store("right", hide ? "0" : "1");
+};
 $("text").addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); send(); }
 });
+window.addEventListener("beforeunload", (e) => { if (editor.isDirty()) { e.preventDefault(); e.returnValue = ""; } });
 
-tryConnect(candidatePorts());
+// 右画面の幅（左端をドラッグ）
+(() => {
+  const sp = $("splitter");
+  const saved = Number(load("rightW"));
+  if (saved) document.documentElement.style.setProperty("--right-w", `${saved}px`);
+  sp.addEventListener("pointerdown", (e) => {
+    sp.setPointerCapture(e.pointerId);
+    sp.classList.add("drag");
+    const move = (ev) => {
+      const w = Math.min(Math.max(window.innerWidth - ev.clientX, 280), window.innerWidth - 560);
+      document.documentElement.style.setProperty("--right-w", `${w}px`);
+      store("rightW", String(Math.round(w)));
+    };
+    const up = () => { sp.classList.remove("drag"); sp.removeEventListener("pointermove", move); sp.removeEventListener("pointerup", up); };
+    sp.addEventListener("pointermove", move);
+    sp.addEventListener("pointerup", up);
+  });
+})();
+if (load("right") === "0") $("app").classList.add("no-right");
+
+editor.onChange = onEditorChange;
+editor.onMention = mention;
+editor.onSave = save;
+
+(async () => {
+  let localBase = null;
+  if (location.protocol.startsWith("http")) {
+    try { localBase = (await (await fetch("/api/gui/config")).json()).monaco_base; } catch (_) { /* CDN で読む */ }
+  }
+  tryConnect(candidateHosts());
+  await editor.init(localBase);
+  onEditorChange();
+})();

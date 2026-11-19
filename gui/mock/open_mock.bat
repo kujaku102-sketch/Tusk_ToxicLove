@@ -1,3 +1,3 @@
 @echo off
-rem TTL モックGUI を既定のブラウザで開く。先に別の窓で `ttl serve` を動かしておく。
-start "" "%~dp0index.html"
+rem TTL 仮GUI を既定のブラウザで開く。ttl serve が動いてなければカーネルも立てる（この窓は閉じないこと）。
+ttl gui

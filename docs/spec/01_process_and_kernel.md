@@ -72,6 +72,7 @@ flowchart LR
 | `room.post` | `room_id`, `text`, `mentions[]`, `attachments[]` | ユーザー発言を送る。`attachments` には選択範囲メンション等が入る |
 | `room.history` | `room_id`, `before?`, `limit?` | 表示用の履歴 |
 | `room.cancel` | `room_id` | 生成中の発言を止める `[B7]` |
+| `room.create` | `room_id`, `display_name?`, `members[]`, `purpose?`, `model?` | グループルームを作る（`purpose` は chat / work、`model` は chat / work / auto） |
 | `character.list` / `character.enable` / `character.create` | … | キャラの一覧・有効化・新規作成 `[F3]`（create は `aliases[]`, `model_chat?`, `model_work?`, `first_person?`, `call_user?`, `enable?` も取る） |
 | `character.import` | `path`, `character_id?`, `enable?` | 育成キットなどで作ったキャラフォルダを取り込む |
 | `memory.status` / `memory.init` / `memory.sync` | `remote?` / `create?` | 記憶の GitHub 同期（04 §4） |
@@ -80,6 +81,9 @@ flowchart LR
 | `settings.get` / `settings.set` | `key`, `value` | 設定 |
 | `artifact.open` | `path`, `range?` | アーティファクト画面にファイルを開かせる |
 | `approval.respond` | `request_id`, `approved` | `approval.request` への答え（run_cmd の実行前確認） |
+| `workspace.list` | — | ワークスペースのファイル一覧（`.git` は除く、2000件まで）。アーティファクト画面のファイル一覧用 |
+| `workspace.read` | `path` | ファイルを読む（2MB まで、テキストだけ。改行はそのまま）。大きすぎ・バイナリは `text: null` と `reason` |
+| `workspace.write` | `path`, `text` | ファイルを書く（親フォルダも作る、改行はそのまま）。アーティファクト画面の保存 |
 
 **カーネル → クライアント（イベント）**
 
@@ -89,9 +93,14 @@ flowchart LR
 | `speech.chunk` | 表面ログの1レコードと同じ中身（整形済み） `[E4]` |
 | `turn.end` | `turn_id`, `reason`（`done` / `cancel` / `error`） |
 | `artifact.open` | キャラが `open_in_artifact` を呼んだ時 |
-| `approval.request` | `request_id`, `command`, `cwd`, `character_id`, `room_id`（`tools.run_cmd.policy = ask` の時） |
+| `approval.request` | `request_id`, `timeout_sec`, `command`, `cwd`, `character_id`, `room_id`（`tools.run_cmd.policy = ask` の時） |
+| `approval.done` | `request_id`, `approved`, `room_id`（答え・時間切れのどちらでも出る。画面は確認ダイアログを閉じる） |
 | `reminder.fired` | `reminder_id`, `room_id`, `character_id`, `text`, `late` |
 | `notice` | Tusk_core 書式の `[TUSK_MINOR_ISSUE]` / `[TUSK_FORCE_STOP]` を UI 向けに整えたもの |
+
+`workspace.*` のパスはワークスペースからの相対で、外（`../` や絶対パス）は断る（ツールの `safe_path` と同じ判定）。
+
+REST は `/api/health`・`/api/rooms`・`/api/rooms/{id}/history`・`/api/rooms/{id}/post`・`/api/gui/config`（仮 GUI が Monaco の置き場を知る用）。仮 GUI（`gui/mock/`）は `/gui/` で配り、`/` はそこへ飛ばす。手元に Monaco があれば `/vendor/monaco/` で配る。
 
 > 画面は **生トークンを一切受け取らない**。表示も声も立ち絵も、整形済みの `speech.chunk`（＝表面ログ）だけを見る `[E4]`。
 
@@ -99,6 +108,7 @@ flowchart LR
 
 ```text
 ttl serve                         # カーネルだけ起動（GUI なしで常駐）
+ttl gui                           # 仮 GUI をブラウザで開く（カーネルが動いてなければ一緒に起動）
 ttl chat --char iroha             # いろはと個チャ
 ttl chat --room dev-meeting       # グループルームに参加
 ttl distill --char iroha          # 手動蒸留

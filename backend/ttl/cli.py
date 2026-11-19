@@ -1,6 +1,7 @@
 """Headless CUI（docs/spec/01 §3）。
 
-  ttl serve                          カーネルだけ起動（GUI なしで常駐）
+  ttl serve                          カーネルだけ起動（GUI なしで常駐。仮 GUI は http://127.0.0.1:8765/ で開ける）
+  ttl gui                            仮 GUI をブラウザで開く（ttl serve が動いてなければカーネルも起動）
   ttl chat --char iroha              いろはと個チャ
   ttl chat --room dev-meeting        グループルームに参加
   ttl chat --char iroha -m "おはよ"   1発言だけ送って返事を待って終わる
@@ -533,6 +534,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="ttl", description="Tusk_ToxicLove Headless CUI")
     sub = p.add_subparsers(dest="command", required=True)
     sub.add_parser("serve", help="カーネルだけ起動")
+    sub.add_parser("gui", help="仮 GUI をブラウザで開く（カーネルが無ければ起動）")
     c = sub.add_parser("chat", help="個チャ・グループで話す")
     g = c.add_mutually_exclusive_group(required=True)
     g.add_argument("--char")
@@ -586,11 +588,20 @@ def main(argv: Optional[list[str]] = None) -> int:
             pass
     args = build_parser().parse_args(argv)
     try:
-        if args.command == "serve":
+        if args.command == "gui":
+            port = _running_port(Paths.resolve())
+            if port:  # もう ttl serve が動いていれば、そこの画面を開くだけ（カーネルを2つ立てない）
+                import webbrowser
+
+                url = f"http://127.0.0.1:{port}/gui/"
+                print(f"GUI: {url}", flush=True)
+                webbrowser.open(url)
+                return 0
+        if args.command in ("serve", "gui"):
             from .kernel import Kernel
             from .server import serve
 
-            serve(Kernel())
+            serve(Kernel(), open_browser=args.command == "gui")
             return 0
         if args.command == "chat":
             port = None if args.local else _running_port(Paths.resolve())

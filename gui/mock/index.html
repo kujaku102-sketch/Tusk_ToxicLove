@@ -3,13 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>TTL モックGUI</title>
+<title>TTL 仮GUI</title>
 <link rel="stylesheet" href="mock.css">
 </head>
 <body>
 <!--
-  TTL モックGUI（使い捨て）。
-  見た目は momotalk-kai から流用。本番 GUI は文豪の素材が届いたら作り直す。
+  TTL 仮GUI。見た目は momotalk-kai から流用。本番 GUI は文豪の素材が届いたら Tauri の殻で作り直す。
   「CUI が本体、GUI は殻」：この画面は ttl serve の /ws にコマンドを投げて、
   返ってくるイベント（表面ログ）を描くだけ。中身の判断は全部カーネル側。
 -->
@@ -28,8 +27,9 @@
     </header>
     <div class="room-section">個チャ</div>
     <ul id="dm-list"></ul>
-    <div class="room-section">グループ</div>
+    <div class="room-section">グループ <button id="btn-new-room" class="plus" title="グループを作る">＋</button></div>
     <ul id="group-list"></ul>
+    <div class="ws-root sub" id="ws-root"></div>
   </aside>
 
   <main class="talk">
@@ -40,12 +40,14 @@
       </div>
       <div class="head-actions">
         <button id="btn-distill" class="ghost" hidden>蒸留</button>
+        <button id="btn-right" class="ghost" title="右の画面を開く／閉じる">右画面</button>
       </div>
     </header>
     <div class="talk-list" id="talk-list"></div>
     <div class="typing" id="typing" hidden></div>
     <footer class="add">
       <div class="members" id="members"></div>
+      <div class="mchips" id="chips"></div>
       <div class="input-bar">
         <textarea id="text" class="text" rows="1" placeholder="メッセージ（グループは @名前 で指名）"></textarea>
         <button id="btn-stop" class="stop" hidden title="返事を止める（割り込み）">止める</button>
@@ -56,15 +58,85 @@
     </footer>
   </main>
 
-  <section class="surface">
-    <header class="surface-head">
-      <span>表面ログ</span>
-      <label class="sub"><input type="checkbox" id="only-room" checked> このルームだけ</label>
-      <button id="btn-clear" class="ghost small">消す</button>
+  <div id="splitter" title="ドラッグで幅を変える"></div>
+
+  <section class="right">
+    <header class="right-head">
+      <button class="tab active" data-tab="artifact">アーティファクト</button>
+      <button class="tab" data-tab="surface">表面ログ</button>
     </header>
-    <div class="surface-list" id="surface-list"></div>
+
+    <div class="pane artifact" id="pane-artifact">
+      <div class="art-bar">
+        <span id="file-name" class="file-name">ファイル未選択</span>
+        <span id="file-state" class="sub"></span>
+        <span class="spacer"></span>
+        <button id="btn-mention" class="tool" disabled title="選んだ範囲をメッセージに付ける（Ctrl+L）">📌 メンション</button>
+        <button id="btn-save" class="tool" disabled title="保存（Ctrl+S）">保存</button>
+      </div>
+      <div class="art-body">
+        <div class="files">
+          <div class="files-head">
+            <input id="file-filter" type="search" placeholder="絞り込む">
+            <button id="btn-files" class="tool" title="一覧を読み直す">↻</button>
+          </div>
+          <ul id="file-list"></ul>
+        </div>
+        <div id="editor" class="editor"></div>
+      </div>
+      <div id="editor-note" class="editor-note"></div>
+    </div>
+
+    <div class="pane surface" id="pane-surface" hidden>
+      <div class="surface-head">
+        <label class="sub"><input type="checkbox" id="only-room" checked> このルームだけ</label>
+        <span class="spacer"></span>
+        <button id="btn-clear" class="ghost small">消す</button>
+      </div>
+      <div class="surface-list" id="surface-list"></div>
+    </div>
   </section>
 </div>
+
+<!-- グループを作る -->
+<dialog id="dlg-room">
+  <form id="form-room" method="dialog">
+    <h3>グループを作る</h3>
+    <label>名前 <input name="display_name" required placeholder="開発会議"></label>
+    <label>ID <input name="room_id" placeholder="空なら自動" pattern="[A-Za-z0-9_\-]*" title="英数字と - _ だけ"></label>
+    <fieldset><legend>メンバー</legend><div id="room-members" class="checks"></div></fieldset>
+    <fieldset><legend>部屋の種類</legend>
+      <label class="inline"><input type="radio" name="purpose" value="chat" checked> 雑談部屋</label>
+      <label class="inline"><input type="radio" name="purpose" value="work"> 作業部屋</label>
+      <label class="inline"><input type="radio" name="purpose" value="custom"> カスタム</label>
+      <select name="model" id="room-model" hidden>
+        <option value="chat">chat（いつも対話モデル）</option>
+        <option value="work">work（いつも作業モデル）</option>
+        <option value="auto">auto（選択範囲・/work・書き込みで作業モデル）</option>
+      </select>
+    </fieldset>
+    <div id="room-err" class="err"></div>
+    <div class="dlg-btns">
+      <button type="button" id="room-cancel" class="plain">やめる</button>
+      <button type="submit" class="primary">作る</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- run_cmd の実行前確認（tools.run_cmd.policy = ask の時） -->
+<dialog id="dlg-approval">
+  <h3>コマンドを実行していい？</h3>
+  <div id="ap-who" class="sub"></div>
+  <pre id="ap-cmd" class="cmd"></pre>
+  <div id="ap-cwd" class="sub"></div>
+  <div id="ap-timer" class="sub"></div>
+  <div class="dlg-btns">
+    <button id="ap-no" class="plain">やめる</button>
+    <button id="ap-yes" class="primary">実行する</button>
+  </div>
+</dialog>
+
+<script src="editor.js"></script>
 <script src="mock.js"></script>
 </body>
 </html>

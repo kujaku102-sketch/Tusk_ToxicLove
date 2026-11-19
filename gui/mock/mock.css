@@ -1,4 +1,4 @@
-/* TTL モックGUI。色と形は momotalk-kai（src/assets/css/mixin.scss, chat-view.scss）から流用。 */
+/* TTL 仮GUI。色と形は momotalk-kai（src/assets/css/mixin.scss, chat-view.scss）から流用。 */
 :root {
   --pink: rgb(252, 150, 171);
   --pink-pale: #fed4de;
@@ -12,6 +12,7 @@
   --border: #cdd3dc;
   --log-bg: #1e2430;
   --log-text: #d6dde8;
+  --right-w: 44%;
 }
 
 * { box-sizing: border-box; margin: 0; }
@@ -28,9 +29,12 @@ ul { list-style: none; padding: 0; }
 
 #app {
   display: grid;
-  grid-template-columns: 60px 230px minmax(320px, 1fr) 380px;
+  grid-template-columns: 60px 230px minmax(320px, 1fr) 5px var(--right-w);
   height: 100vh;
 }
+#app.no-right { grid-template-columns: 60px 230px 1fr; }
+#app.no-right #splitter, #app.no-right .right { display: none; }
+[hidden] { display: none !important; }
 
 /* 左端のバー */
 .sider {
@@ -44,7 +48,10 @@ ul { list-style: none; padding: 0; }
 .conn.ok { color: #6d6; }
 
 /* ルーム一覧 */
-.rooms { background: var(--list); border-right: 1px solid var(--border); overflow-y: auto; }
+.rooms { background: var(--list); border-right: 1px solid var(--border); overflow-y: auto; display: flex; flex-direction: column; }
+.plus { border: 1px solid var(--border); background: #fff; color: var(--font-grey); border-radius: 4px; padding: 0 6px; font-size: 12px; line-height: 18px; margin-left: 6px; }
+.plus:hover { color: #fff; background: var(--pink); border-color: var(--pink); }
+.ws-root { margin-top: auto; padding: 10px 16px; border-top: 1px solid var(--border); word-break: break-all; }
 .rooms-head {
   height: 60px; padding: 0 16px; display: flex; align-items: center; justify-content: space-between;
   font-weight: bold; border-bottom: 1px solid var(--border);
@@ -93,6 +100,8 @@ ul { list-style: none; padding: 0; }
 .msg.live .bubble:last-child::after { content: "▍"; opacity: .6; animation: blink 1s steps(1) infinite; }
 .msg.cut .bubble { border: 2px dashed var(--pink); }
 .msg .cut-mark { font-size: 12px; color: #d05070; }
+.msg .att { font-size: 12px; color: var(--blue); cursor: pointer; width: fit-content; }
+.msg .att:hover { text-decoration: underline; }
 .msg .chip { font-size: 12px; background: var(--list-active); border-radius: 4px; padding: 2px 8px; color: var(--font-black); width: fit-content; }
 .sys { align-self: center; font-size: 12px; color: var(--font-grey); background: var(--list); border-radius: 10px; padding: 2px 10px; }
 @keyframes blink { 50% { opacity: 0; } }
@@ -104,6 +113,10 @@ ul { list-style: none; padding: 0; }
 .members:empty { display: none; }
 .member { border: 1px solid #ddd; background: #fff; border-radius: 5px; padding: 2px 10px 2px 4px; display: flex; align-items: center; gap: 6px; font-size: 13px; }
 .member .avatar { width: 24px; height: 24px; font-size: 11px; border-width: 1px; }
+.mchips { display: flex; gap: 6px; padding: 6px 10px 0; flex-wrap: wrap; }
+.mchips:empty { display: none; }
+.mchip { display: inline-flex; align-items: center; gap: 2px; background: var(--pink-pale); color: #b0405a; border-radius: 12px; padding: 2px 4px 2px 10px; font-size: 12px; }
+.mchip button { border: 0; background: none; color: inherit; padding: 0 6px; }
 .input-bar { display: flex; align-items: center; gap: 8px; padding: 8px 10px; }
 .text {
   flex: 1; resize: none; font: inherit; color: #334155; padding: 6px 12px; line-height: 22px;
@@ -115,13 +128,43 @@ ul { list-style: none; padding: 0; }
 .send svg { width: 20px; height: 20px; fill: #fff; }
 .stop { border: 0; background: #d05070; color: #fff; border-radius: 18px; padding: 6px 14px; }
 
+/* 右画面（アーティファクト画面／表面ログ） */
+#splitter { cursor: col-resize; background: var(--border); }
+#splitter:hover, #splitter.drag { background: var(--pink); }
+.right { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.right-head { height: 60px; flex: none; display: flex; align-items: flex-end; gap: 2px; padding: 0 10px; background: var(--grey); }
+.tab { border: 0; background: transparent; color: rgba(255,255,255,.7); padding: 8px 14px; border-radius: 6px 6px 0 0; font-size: 14px; }
+.tab.active { background: #fff; color: var(--font-black); font-weight: bold; }
+.pane { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+.spacer { flex: 1; }
+.art-bar { display: flex; align-items: center; gap: 6px; padding: 6px 10px; border-bottom: 1px solid var(--border); font-size: 13px; background: #fff; }
+.file-name { font-weight: bold; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tool { border: 1px solid var(--border); background: #fff; color: var(--font-black); border-radius: 4px; padding: 2px 10px; font-size: 13px; }
+.tool:hover:not(:disabled) { border-color: var(--pink); color: #b0405a; }
+.tool:disabled { opacity: .45; cursor: default; }
+.art-body { flex: 1; display: flex; min-height: 0; }
+.files { width: 190px; flex: none; background: var(--list); border-right: 1px solid var(--border); display: flex; flex-direction: column; min-height: 0; }
+.files-head { display: flex; gap: 4px; padding: 6px; }
+.files-head input { flex: 1; min-width: 0; font: inherit; font-size: 12px; padding: 2px 6px; border: 1px solid var(--border); border-radius: 4px; }
+#file-list { margin: 0; padding: 0 4px 8px; overflow-y: auto; font-size: 12px; }
+#file-list li { padding: 3px 6px; border-radius: 4px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#file-list li:hover { background: rgba(0,0,0,.05); }
+#file-list li.active { background: var(--list-active); font-weight: bold; }
+#file-list li .dir { color: var(--font-grey); font-weight: normal; }
+#file-list li.empty { color: var(--font-grey); cursor: default; white-space: normal; }
+.editor { flex: 1; min-width: 0; position: relative; background: #fff; }
+.editor-note { font-size: 11px; color: var(--font-grey); padding: 3px 10px; border-top: 1px solid var(--border); background: var(--list); }
+.editor-note:empty { display: none; }
+.fallback { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; outline: none; resize: none; padding: 8px 10px; font-family: Consolas, "Cascadia Mono", Menlo, monospace; font-size: 13px; line-height: 1.5; tab-size: 4; white-space: pre; }
+.placeholder { position: absolute; inset: 0; display: grid; place-items: center; color: var(--font-grey); font-size: 13px; text-align: center; padding: 20px; background: #fff; }
+.line-flash { background: rgba(252, 150, 171, .3); }
+
 /* 表面ログ */
-.surface { background: var(--log-bg); color: var(--log-text); display: flex; flex-direction: column; min-height: 0; }
+.surface { background: var(--log-bg); color: var(--log-text); }
 .surface-head {
-  height: 60px; padding: 0 12px; display: flex; align-items: center; gap: 12px; flex: none;
-  border-bottom: 1px solid #333c4c; font-weight: bold;
+  padding: 6px 12px; display: flex; align-items: center; gap: 12px; flex: none;
+  border-bottom: 1px solid #333c4c;
 }
-.surface-head span { flex: 1; }
 .surface-head .sub { color: #9aa6b8; }
 .surface-head .ghost { border-color: #667; color: #ccd; }
 .surface-list { flex: 1; overflow-y: auto; padding: 6px 10px; font-family: Consolas, "Cascadia Mono", monospace; font-size: 12px; }
@@ -140,3 +183,23 @@ ul { list-style: none; padding: 0; }
 .emo .k-anger i { background: #ef5b5b; }
 .emo .k-sorrow i { background: #5b9bef; }
 .emo .k-fun i { background: #c77dff; }
+
+/* ダイアログ */
+dialog { margin: auto; border: 0; border-radius: 10px; padding: 0; width: min(460px, 92vw); box-shadow: 0 10px 40px rgba(0,0,0,.25); color: var(--font-black); }
+dialog::backdrop { background: rgba(42, 50, 62, .45); }
+dialog form, #dlg-approval { padding: 0; }
+dialog h3 { margin: 0; padding: 14px 18px; background: var(--pink); color: #fff; font-size: 15px; }
+dialog form > :not(h3), #dlg-approval > :not(h3) { margin-left: 18px; margin-right: 18px; }
+dialog label { display: block; margin-top: 10px; font-size: 13px; }
+dialog label.inline { display: inline-block; margin-right: 12px; margin-top: 4px; }
+dialog input:not([type=radio]):not([type=checkbox]), dialog select { display: block; width: 100%; margin-top: 4px; font: inherit; padding: 5px 8px; border: 2px solid #dce5ec; border-radius: 6px; outline: none; }
+dialog input:focus-visible, dialog select:focus-visible { border-color: #ffb342; }
+fieldset { border: 1px solid var(--border); border-radius: 6px; margin-top: 10px; padding: 6px 10px 8px; }
+legend { font-size: 12px; color: var(--font-grey); }
+.checks label { display: inline-block; margin-right: 12px; }
+.err { color: #d05070; font-size: 12px; min-height: 1em; margin-top: 6px; }
+.dlg-btns { display: flex; justify-content: flex-end; gap: 8px; margin: 12px 18px 16px; }
+.primary { border: 0; background: var(--pink); color: #fff; border-radius: 16px; padding: 6px 16px; font-weight: bold; }
+.plain { border: 1px solid var(--border); background: #fff; color: var(--font-black); border-radius: 16px; padding: 6px 16px; }
+#dlg-approval .sub { margin-top: 10px; }
+.cmd { margin-top: 10px; background: var(--log-bg); color: #fff; border-radius: 6px; padding: 8px 10px; white-space: pre-wrap; word-break: break-all; font-family: Consolas, "Cascadia Mono", monospace; font-size: 13px; max-height: 40vh; overflow: auto; }

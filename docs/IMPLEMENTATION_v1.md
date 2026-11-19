@@ -1,6 +1,6 @@
 # v1.0 実装メモ（ttl-core ＋ Headless CUI）
 
-`docs/spec/` の v0.2 仕様のうち、v1.0（たたき台の範囲）で実装したものと、仕様からの読み替え・積み残しをまとめる。GUI（Tauri）は v1.1 以降。
+`docs/spec/` の v0.2 仕様のうち、v1.0（たたき台の範囲）で実装したものと、仕様からの読み替え・積み残しをまとめる。GUI（Tauri）は v1.1 以降で、それまでは仮 GUI（`gui/mock/`）を使う。
 
 ## 範囲
 
@@ -63,10 +63,19 @@ backend/ttl/
 * **`set_reminder`**：`at` は「30分後」「+2h」「1時間半後」「21:00」「明日 8:00」「明日 午後3時半」「2026-11-20 09:30」を読む（PC の時刻）。ユーザーデータの `reminders.json` に貯めて、カーネルが動いている間（`ttl serve` か `ttl chat`）に20秒ごとに見回り、時刻が来たらそのキャラがそのルームで話しかける。止まっていた間に過ぎた分は次の起動で「遅れた」と言って話す（M320）。`ttl reminder list | cancel <id>`、API は `reminder.list` / `reminder.cancel`、イベントは `reminder.fired`。
 * 対話モデルにも `web_search` / `web_fetch` / `view_image` / `set_reminder` を出す（読むだけ・話しかけるだけなので）。
 
+## 仮 GUI（`gui/mock/`）
+
+本番 GUI（Tauri）は文豪の素材待ち。それまで使う画面として、モックGUI（momotalk-kai の見た目を流用した使い捨て）を土台に足した。詳しくは `gui/mock/README.md`。
+
+* `ttl gui` でカーネルを立ててブラウザで `http://127.0.0.1:8765/gui/` を開く（もう動いていれば開くだけ）。
+* 右画面にアーティファクト（Monaco 0.52.2）と表面ログ。Monaco は手元（`TTL_MONACO_DIR` か ユーザーデータの `vendor/monaco`）→ CDN → 素のテキスト欄の順で読む。
+* 選択範囲メンション：範囲を選んで Ctrl+L でチップ、送ると `room.post` の `attachments` に `{kind: selection, path, start_line, end_line, language, text}`。
+* Ctrl+S で保存（`workspace.write`）、`open_in_artifact` で開いて行を光らせる、`run_cmd` の実行前確認ダイアログ、＋でグループ作成（`room.create`）。
+* カーネル側に足したのは `workspace.list` / `workspace.read` / `workspace.write`、`/gui/` と `/vendor/monaco/` の配信、`/api/gui/config`。
+
 ## 積み残し
 
-* 選択範囲メンションは API（`room.post` の `attachments`）だけ。チップを出す画面は GUI 側。
-* トーク画面（09）は GUI 側。
+* 本番 GUI（Tauri の殻・素材を使った画面・設定画面・キャラ追加の画面）。仮 GUI にあるのは上の分だけ。
 * 記憶の同期でぶつかった時（2台で同じファイルを別々に育てた時）は止めるだけ。直すのは手で。
 * リマインダーは TTL が動いている間だけ届く（OS の通知やスリープ復帰はしない）。
 * 連想ルーティングはキーワード一致だけ。
@@ -79,6 +88,7 @@ ttl setup                         # API キーを入れる窓（ターミナル�
 ttl chat --char いろは
 ttl room new dev --members いろは,claude --name 開発会議
 ttl chat --room dev
+ttl gui                           # 仮 GUI（ブラウザ）
 ttl serve                         # GUI など別クライアントから使う時
 pytest                            # API キーなしで通る（mock アダプタ）
 ```

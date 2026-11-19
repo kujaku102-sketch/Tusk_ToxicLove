@@ -39,6 +39,14 @@ def _default_templates() -> Path:
     return Path(__file__).resolve().parents[2] / "characters"
 
 
+def _default_gui() -> Path:
+    # 仮 GUI（gui/mock/）。exe 化した時は同梱先。本番 GUI は Tauri の殻に載せる
+    bundle = getattr(sys, "_MEIPASS", None)
+    if bundle:
+        return Path(bundle) / "gui" / "mock"
+    return Path(__file__).resolve().parents[2] / "gui" / "mock"
+
+
 @dataclass(frozen=True)
 class Paths:
     user_data: Path
@@ -80,6 +88,16 @@ class Paths:
     @property
     def port_file(self) -> Path:
         return self.runtime / "core.port"
+
+    @property
+    def gui(self) -> Path:
+        """ttl serve が / で配る仮 GUI の置き場（TTL_GUI で上書き）。"""
+        return Path(os.environ.get("TTL_GUI") or _default_gui())
+
+    @property
+    def monaco(self) -> Path:
+        """Monaco を手元に置く時の場所（中に vs/loader.js）。無ければ GUI は CDN から読む。"""
+        return Path(os.environ.get("TTL_MONACO_DIR") or (self.user_data / "vendor" / "monaco"))
 
     def ensure(self) -> None:
         """インストール時（初回起動時）にワークスペースとユーザーデータを作る [C6]。"""

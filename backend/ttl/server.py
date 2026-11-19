@@ -15,12 +15,17 @@ from typing import Any
 
 from starlette.applications import Starlette
 from starlette.requests import Request
-from starlette.responses import JSONResponse
-from starlette.routing import Route, WebSocketRoute
+from starlette.responses import JSONResponse, RedirectResponse
+from starlette.routing import Mount, Route, WebSocketRoute
+from starlette.staticfiles import StaticFiles
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
 from . import errors
 from .kernel import Kernel
+from .tools import ToolError, _is_text, safe_path
+
+WORKSPACE_LIST_MAX = 2000
+WORKSPACE_READ_MAX = 2_000_000  # バイト。これより大きいファイルは画面に開かない
 
 
 async def dispatch(kernel: Kernel, cmd: str, args: dict[str, Any]) -> Any:
@@ -99,7 +104,58 @@ async def dispatch(kernel: Kernel, cmd: str, args: dict[str, Any]) -> Any:
     if cmd == "artifact.open":
         kernel.emit("artifact.open", {"path": args["path"], "range": args.get("range")})
         return {"ok": True}
+    if cmd == "workspace.list":
+        return _ws_list(kernel)
+    if cmd == "workspace.read":
+        return _ws_read(kernel, args["path"])
+    if cmd == "workspace.write":
+        return _ws_write(kernel, args["path"], args.get("text", ""))
     raise ValueError(f"unknown_command:{cmd}")
+
+
+# ---------------------------------------------------------------- ワークスペース（アーティファクト画面用）
+# 画面が自分でファイルを開いたり保存したりする口。キャラの Tools と同じく、ワークスペースの外は触れない。
+
+
+def _ws_path(kernel: Kernel, rel: str):
+    try:
+        return safe_path(kernel.paths.workspace, rel)
+    except ToolError as exc:
+        raise ValueError(str(exc)) from None
+
+
+def _ws_list(kernel: Kernel) -> dict[str, Any]:
+    root = kernel.paths.workspace.resolve()
+    files = []
+    for p in sorted(root.rglob("*")):
+        if p.is_file() and ".git" not in p.relative_to(root).parts:
+            files.append({"path": p.relative_to(root).as_posix(), "size": p.stat().st_size})
+            if len(files) >= WORKSPACE_LIST_MAX:
+                break
+    return {"root": str(root), "files": files, "truncated": len(files) >= WORKSPACE_LIST_MAX}
+
+
+def _ws_read(kernel: Kernel, rel: str) -> dict[str, Any]:
+    p = _ws_path(kernel, rel)
+    if not p.is_file():
+        raise ValueError(f"not_found:{rel}")
+    size = p.stat().st_size
+    out: dict[str, Any] = {"path": p.relative_to(kernel.paths.workspace.resolve()).as_posix(), "size": size}
+    if size > WORKSPACE_READ_MAX:
+        return {**out, "text": None, "reason": "too_large"}
+    if not _is_text(p):
+        return {**out, "text": None, "reason": "binary"}
+    # 改行コード（CRLF など）はそのまま渡す。保存した時に変わらないように
+    return {**out, "text": p.read_bytes().decode("utf-8", errors="replace")}
+
+
+def _ws_write(kernel: Kernel, rel: str, text: str) -> dict[str, Any]:
+    p = _ws_path(kernel, rel)
+    existed = p.exists()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(text, encoding="utf-8", newline="")
+    return {"path": p.relative_to(kernel.paths.workspace.resolve()).as_posix(), "size": p.stat().st_size,
+            "created": not existed}
 
 
 def _enable(kernel: Kernel, char_id: str) -> list[str]:
@@ -131,7 +187,7 @@ def create_app(kernel: Kernel) -> Starlette:
                     queue.put_nowait({"id": mid, "ok": True, "result": result})
                 except errors.TTLError as exc:
                     queue.put_nowait({"id": mid, "ok": False, "error": exc.code, "marker": exc.marker})
-                except (KeyError, ValueError, FileExistsError, TypeError) as exc:
+                except (KeyError, ValueError, OSError, TypeError) as exc:
                     queue.put_nowait({"id": mid, "ok": False, "error": "M040", "detail": str(exc)})
         except (WebSocketDisconnect, json.JSONDecodeError, RuntimeError):
             pass
@@ -163,23 +219,36 @@ def create_app(kernel: Kernel) -> Starlette:
     async def rest_health(_: Request) -> JSONResponse:
         return JSONResponse({"ok": True, "program_id": errors.PROGRAM_ID, "run_id": errors.RUN_ID})
 
+    monaco_local = (kernel.paths.monaco / "vs" / "loader.js").is_file()
+
+    async def rest_gui_config(_: Request) -> JSONResponse:
+        # Monaco を手元に置いていればそこから、無ければ GUI が CDN から読む
+        return JSONResponse({"monaco_base": "/vendor/monaco/vs" if monaco_local else None,
+                             "workspace": str(kernel.paths.workspace)})
+
+    async def root(_: Request) -> RedirectResponse:
+        return RedirectResponse("/gui/")
+
     @asynccontextmanager
     async def lifespan(_app):
         await kernel.start()
         yield
         await kernel.stop()
 
-    return Starlette(
-        routes=[
-            WebSocketRoute("/ws", ws_endpoint),
-            Route("/api/health", rest_health),
-            Route("/api/rooms", rest_rooms),
-            Route("/api/rooms/{room_id:path}/history", rest_history),
-            Route("/api/rooms/{room_id:path}/post", rest_post, methods=["POST"]),
-            Route("/api/ext/event", rest_ext_event, methods=["POST"]),
-        ],
-        lifespan=lifespan,
-    )
+    routes = [
+        WebSocketRoute("/ws", ws_endpoint),
+        Route("/api/health", rest_health),
+        Route("/api/gui/config", rest_gui_config),
+        Route("/api/rooms", rest_rooms),
+        Route("/api/rooms/{room_id:path}/history", rest_history),
+        Route("/api/rooms/{room_id:path}/post", rest_post, methods=["POST"]),
+        Route("/api/ext/event", rest_ext_event, methods=["POST"]),
+    ]
+    if kernel.paths.gui.is_dir():
+        routes += [Route("/", root), Mount("/gui", StaticFiles(directory=kernel.paths.gui, html=True), name="gui")]
+    if monaco_local:
+        routes.append(Mount("/vendor/monaco", StaticFiles(directory=kernel.paths.monaco), name="monaco"))
+    return Starlette(routes=routes, lifespan=lifespan)
 
 
 def pick_port(host: str, preferred: int) -> int:
@@ -194,13 +263,21 @@ def pick_port(host: str, preferred: int) -> int:
     raise errors.TTLError("F260", "server", "bind", f"no_free_port_from_{preferred}")
 
 
-def serve(kernel: Kernel) -> None:
+def serve(kernel: Kernel, open_browser: bool = False) -> None:
+    import threading
+    import webbrowser
+
     import uvicorn
 
     host = "127.0.0.1"  # LAN への公開はしない
     port = pick_port(host, int(kernel.settings.get("server.port", 8765)))
     kernel.paths.port_file.write_text(str(port), encoding="utf-8")
     print(f"ttl-core: http://{host}:{port}  (ws: /ws)", flush=True)
+    if kernel.paths.gui.is_dir():
+        url = f"http://{host}:{port}/gui/"
+        print(f"GUI（仮）: {url}", flush=True)
+        if open_browser:
+            threading.Timer(1.0, webbrowser.open, args=(url,)).start()
     try:
         uvicorn.run(create_app(kernel), host=host, port=port, log_level="warning")
     finally:
