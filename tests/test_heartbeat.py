@@ -243,6 +243,7 @@ async def test_kernel_switches_to_anxiety_mode_and_back(kernel):
     iroha = _make_idle(kernel, "nanakiba_iroha", 30)
     st = memory.load_state(iroha)
     st["anxiety"] = 0.8
+    st["affection"] = 0.8  # Lv.3（沼）：テンプレートの甘い不安の指示がそのまま出る
     st["current_mode"] = "base_koakuma"
     memory.save_state(iroha, st)
     mock.SCRIPT.extend(["こわいよぉ…はやく戻ってきて", "おかえり♡", "うん♡"])

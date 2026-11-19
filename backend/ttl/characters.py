@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import re
 import shutil
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Optional
@@ -130,6 +131,92 @@ def migrate_layout(char: Character) -> None:
         shutil.move(str(old), str(new))
     elif old.exists():
         old.unlink()
+
+
+# 配布テンプレートの更新を、もう入っているキャラへ写す（ttl char refresh）。記憶（long_term_memory・sessions・
+# クリップボード・日記）は触らない。上書きする前の物は backups/<キャラ>-<日時>/ に残す。
+REFRESH_DIRS = ("00_AGENT", "10_SOURCE", "20_INTERPRETATION")
+REFRESH_FILES = ("focus_cache/landmine.md", "focus_cache/state_simulation_rule.md", "focus_cache/distillation_rule.md")
+REFRESH_META_KEYS = ("affection_levels", "affection_growth", "greetings", "affection_cheats")
+REFRESH_HEARTBEAT_KEYS = ("directives", "anxiety_directives")  # ON/OFF・性格・上限はユーザーが決めたまま
+
+
+def refresh_from_template(templates: Path, dest: Path, char_id: str, *, reset_affection: bool = False,
+                          backup_root: Optional[Path] = None) -> dict[str, Any]:
+    """テンプレートのペルソナ・ルール・character.json の一部をユーザーデータのキャラへ写す。何を変えたかを返す。
+
+    * ペルソナ（00_AGENT / 10_SOURCE / 20_INTERPRETATION）と地雷・状態ルール・蒸留ルールは、中身が違えば上書き。
+    * character.json は affection_levels / affection_growth / greetings と、emotion_modes の足りないモード、
+      heartbeat の directives だけ写す（モデル・ON/OFF・性格・上限はそのまま）。
+    * reset_affection=True の時だけ state.json の affection と current_mode をテンプレートの初期値に戻す。
+    """
+    src = templates / char_id
+    root = dest / char_id
+    if not (src / "character.json").is_file():
+        raise FileNotFoundError(f"template:{char_id}")
+    if not (root / "character.json").is_file():
+        raise FileNotFoundError(f"character:{char_id}")
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    backup = (backup_root or dest.parent / "backups") / f"{char_id}-{stamp}"
+    changed: list[str] = []
+
+    def keep(rel: str) -> None:
+        old = root / rel
+        if old.exists():
+            (backup / rel).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(old, backup / rel)
+
+    rels = [f.relative_to(src).as_posix() for d in REFRESH_DIRS if (src / d).is_dir()
+            for f in sorted((src / d).rglob("*")) if f.is_file()]
+    rels += [r for r in REFRESH_FILES if (src / r).is_file()]
+    for rel in rels:
+        new = (src / rel).read_bytes()
+        cur = root / rel
+        if cur.is_file() and cur.read_bytes() == new:
+            continue
+        keep(rel)
+        cur.parent.mkdir(parents=True, exist_ok=True)
+        cur.write_bytes(new)
+        changed.append(rel)
+
+    tmeta = json.loads((src / "character.json").read_text(encoding="utf-8"))
+    meta = json.loads((root / "character.json").read_text(encoding="utf-8"))
+    before = json.dumps(meta, ensure_ascii=False, sort_keys=True)
+    for k in REFRESH_META_KEYS:
+        if k in tmeta:
+            meta[k] = tmeta[k]
+    modes = dict(meta.get("emotion_modes") or {})
+    for k, v in (tmeta.get("emotion_modes") or {}).items():
+        modes.setdefault(k, v)
+    meta["emotion_modes"] = modes
+    if meta.get("heartbeat") is not None and tmeta.get("heartbeat"):
+        for k in REFRESH_HEARTBEAT_KEYS:
+            if k in tmeta["heartbeat"]:
+                meta["heartbeat"][k] = tmeta["heartbeat"][k]
+    if json.dumps(meta, ensure_ascii=False, sort_keys=True) != before:
+        keep("character.json")
+        (root / "character.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        changed.append("character.json")
+
+    state_note = None
+    if reset_affection:
+        sfile = root / "focus_cache" / "state.json"
+        tstate = json.loads((src / "focus_cache" / "state.json").read_text(encoding="utf-8"))
+        try:
+            state = json.loads(sfile.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            state = {}
+        keep("focus_cache/state.json")
+        state_note = {"affection": [state.get("affection"), tstate.get("affection")],
+                      "current_mode": [state.get("current_mode"), tstate.get("current_mode")]}
+        for k in ("affection", "current_mode"):
+            if k in tstate:
+                state[k] = tstate[k]
+        for k in ("affection_day", "affection_day_gain"):
+            state.pop(k, None)
+        sfile.write_text(json.dumps(state, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        changed.append("focus_cache/state.json")
+    return {"changed": changed, "backup": str(backup) if backup.exists() else None, "state": state_note}
 
 
 def install_templates(templates: Path, dest: Path, ids: Optional[list[str]] = None) -> list[str]:

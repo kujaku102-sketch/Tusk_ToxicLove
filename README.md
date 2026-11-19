@@ -42,6 +42,7 @@ ttl memory init --remote <URL>    # 記憶を自分の非公開リポに同期�
 ttl memory git <キャラ> on|off     # キャラごとの記憶の裏の git
 ttl heartbeat <キャラ> on|off      # 放っておかれた時に自分から話しかけるか（preset clingy|normal|shy|quiet で性格）
 ttl reminder list                 # キャラに頼んだリマインダー
+ttl char refresh <キャラ>          # 配布テンプレートの更新（ペルソナ・ルール）を入っているキャラへ写す（--reset-affection で好感度も初期値に）
 ```
 
 表面ログは `<ユーザーデータ>/runtime/surface_speech_stream.jsonl` に出る。立ち絵・ボイスはこれを tail すればいい。実装の範囲と仕様からの読み替えは [`docs/IMPLEMENTATION_v1.md`](docs/IMPLEMENTATION_v1.md)。
