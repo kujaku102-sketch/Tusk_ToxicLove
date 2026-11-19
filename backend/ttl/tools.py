@@ -32,6 +32,8 @@ MAX_IMAGE_BYTES = 5_000_000
 IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif",
                ".webp": "image/webp"}
 # 対話モデル：読む・覚える・見せる・蒸留・リマインダーだけ。書き込み・コマンド・web は作業モデル（/work・作業部屋）
+# 雑談と作業の違いはモデルの強さ（model_chat / model_work）だけ。ツールはどちらにも同じものを渡す（2026-11-19 文豪）
+# 前は対話モデルを CHAT_TOOLS に絞っていた。名前は互換のために残す
 CHAT_TOOLS = {"read_artifact", "list_files", "search_files", "open_in_artifact", "remember", "read_memory",
               "distill", "view_image", "set_reminder"}
 WEB_TOOLS = {"web_search", "web_fetch"}
@@ -267,8 +269,8 @@ class Toolbox:
         return SPECS
 
     def specs_for(self, kind: str, *, auto: bool = False) -> list[ToolSpec]:
-        """作業モデル（と auto 部屋）は全部。対話モデルは CHAT_TOOLS だけ。"""
-        specs = SPECS if kind == "work" or auto else [s for s in SPECS if s.name in CHAT_TOOLS]
+        """対話モデルにも作業モデルにも同じツールを渡す（違いはモデルの強さだけ）。kind / auto は互換のために受け取る。"""
+        specs = list(SPECS)
         if not self.ctx.web_enabled:
             specs = [s for s in specs if s.name not in WEB_TOOLS]
         if self.ctx.reminders is None:

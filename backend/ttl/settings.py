@@ -23,8 +23,8 @@ DEFAULTS: dict[str, Any] = {
         "recent_messages": 20,
         "rotate_ratio": 0.7,
     },
-    # 1回の発言でツールを呼べる往復の数。対話は記憶を引く往復だけ、作業はじっくり
-    "agent": {"max_steps": {"chat": 3, "work": 24}},
+    # 1回の発言でツールを呼べる往復の数。雑談も作業も同じ（違いはモデルの強さだけ）
+    "agent": {"max_steps": {"chat": 24, "work": 24}},
     "tools": {
         # read_only_auto：policy が ask の時、読むだけのコマンド（ls、cat、git status など）は聞かずに通す
         "run_cmd": {"policy": "allow_all", "allowlist": [], "read_only_auto": True, "timeout_sec": 120,

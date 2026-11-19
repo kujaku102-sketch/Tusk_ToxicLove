@@ -619,8 +619,7 @@ class Kernel:
                         calls.append(d.tool_call)
                 return calls
 
-            auto_room = room.purpose == "custom" and room.model == "auto"
-            max_steps = self._max_steps("work" if auto_room else kind)  # auto 部屋は対話でも全ツールなので作業の上限
+            max_steps = self._max_steps(kind)
             steps = 0
             refused = 0
             calls = await consume(live.session.send(prompt, tools, force_tool=force_tool, images=images))
@@ -669,7 +668,7 @@ class Kernel:
         return said
 
     def _max_steps(self, kind: str) -> int:
-        default = MAX_TOOL_ROUNDS if kind == "work" else 3
+        default = MAX_TOOL_ROUNDS
         try:
             return max(1, int(self.settings.get(f"agent.max_steps.{kind}", default)))
         except (TypeError, ValueError):

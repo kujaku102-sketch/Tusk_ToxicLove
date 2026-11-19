@@ -182,7 +182,7 @@ ttl config get <key> | set <key> <value>
 | `router.order` | `"member_order"` | グループの発言順（`member_order` / `random` / `mentioned_first`） `[B4]` |
 | `tools.run_cmd.policy` | `"allow_all"` | 開発中は全部許可 `[C7]`。`ask` / `allowlist` に切替可 |
 | `tools.run_cmd.read_only_auto` | `true` | `ask` の時、読むだけのコマンド（ls、cat、git status/diff/log/show、grep など。つなぎ・リダイレクトなし）は聞かずに通す |
-| `agent.max_steps.chat` / `.work` | `3` / `24` | 1回の発言でツールを呼べる往復の上限 |
+| `agent.max_steps.chat` / `.work` | `24` / `24` | 1回の発言でツールを呼べる往復の上限（雑談も作業も同じ） |
 | `memory.sync` | `"local"` | `local` / `github` `[D5]` |
 | `distill.idle_hours` | `24` | この時間蒸留がなければ強制実行 `[D4]` |
 | `heartbeat.enabled` | `true` | 放っておかれたキャラが個チャで自分から話しかける（全体の ON/OFF） |

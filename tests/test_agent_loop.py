@@ -19,14 +19,25 @@ async def test_work_command_in_chat_room_is_one_shot(kernel):
     assert ("dm:nanakiba_iroha", "nanakiba_iroha", "chat") in kernel.sessions  # 次の発言は対話に戻る
 
 
-def test_chat_tools_have_no_write_or_web(kernel):
+def test_chat_and_work_get_same_tools(kernel):
+    """雑談と作業の違いはモデルの強さだけ。ツールは同じ（2026-11-19 文豪）。"""
     room = kernel.rooms.get("dm:nanakiba_iroha")
     from ttl.kernel import Turn
 
     box = kernel._toolbox(Turn(room=room, start_index=0), kernel.registry.get("nanakiba_iroha"))
     chat = {s.name for s in box.specs_for("chat")}
-    assert not chat & {"write_artifact", "edit_artifact", "run_cmd", "git_commit", "web_search", "web_fetch"}
-    assert {"read_memory", "remember", "set_reminder", "distill", "read_artifact"} <= chat
+    assert chat == {s.name for s in box.specs_for("work")}
+    assert {"write_artifact", "edit_artifact", "run_cmd", "open_in_artifact", "web_search", "read_memory"} <= chat
+    assert kernel._max_steps("chat") == kernel._max_steps("work") == 24
+
+
+async def test_chat_model_can_write_artifact(kernel, paths):
+    mock.SCRIPT.extend([{"tool": "write_artifact", "args": {"path": "memo.md", "content": "hi\n"}}, "書いといた♡"])
+    await kernel.post("dm:nanakiba_iroha", "メモ作って")
+    await kernel.wait("dm:nanakiba_iroha")
+    assert (paths.workspace / "memo.md").read_text() == "hi\n"
+    sess = kernel.sessions[("dm:nanakiba_iroha", "nanakiba_iroha", "chat")].session
+    assert sess.spec.model == "gemini-3.5-flash-lite"  # モデルは対話のまま
 
 
 async def test_chat_step_limit_still_answers(kernel):

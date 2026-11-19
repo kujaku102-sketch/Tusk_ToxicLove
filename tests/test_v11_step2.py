@@ -146,9 +146,8 @@ def kernel_toolbox(kernel, **kw):
 def test_specs_include_new_tools(kernel):
     names = {s.name for s in kernel_toolbox(kernel).specs_for("chat")}
     assert {"view_image", "set_reminder"} <= names
-    # web は作業モデルだけ（2026-11-19：雑談は書き込み・web を外す）
-    assert "web_search" not in names and "web_fetch" not in names
-    assert {"web_search", "web_fetch"} <= {s.name for s in kernel_toolbox(kernel).specs_for("work")}
+    # 雑談でも web を使える（2026-11-19：雑談と作業の違いはモデルの強さだけ）
+    assert {"web_search", "web_fetch"} <= names
     names = {s.name for s in kernel_toolbox(kernel, web_enabled=False).specs_for("work")}
     assert "web_search" not in names and "web_fetch" not in names
 
