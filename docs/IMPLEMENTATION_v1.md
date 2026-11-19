@@ -136,6 +136,7 @@ cd src-tauri && cargo tauri dev         # 殻を起動（ttl-core も一緒に�
 * **添付**（07 §2.1）：`file`（場所だけ）と `image`（ワークスペースの画像か貼り付け、各社のアダプタへ画像として）。
 * **拡張機能**（06）：`extension.json` を確かめる。`/api/ext/event` は `sends_events` の宣言が要る。モジュール型（`on_raw_text` / `on_speech_chunk` / `on_room_change`）を読み込み、例外はその拡張だけ止める（M260）。
 * **Gemini の文脈キャッシュ**（02 §4.2）：ペルソナ・地雷・フォーカスを `cachedContents` に。作れない時は M202 で今までどおり。クラウドのこの環境ではキャッシュの口がプロキシで 404 になるので、実際に載るかは家の PC で確かめる。
+  * 効いてるかは `ttl cache`（`-f` で流しっぱなし、`--clear` で消す）。記録は `runtime/cache.jsonl`。キャッシュの作成・使い回し・作れなかった理由と、応答ごとの「入力のうちキャッシュから読んだトークン数」（`usage_metadata.cached_content_token_count`）が出る。TTL が作った `cachedContents` に載った応答は「明示」、Gemini が勝手に効かせた分は「暗黙」。Claude も同じ行に `cache_read_input_tokens` を出す。
 * **🎤 の文字起こし**：`voice.transcribe`（Gemini、M330）。
 * **トーク画面の保存**（09 §2）：`talk_screen.list` / `read` / `save`。
 * `character.disable`、`keys.status` / `keys.set`（値は返さない）、`extension.list` / `set`。

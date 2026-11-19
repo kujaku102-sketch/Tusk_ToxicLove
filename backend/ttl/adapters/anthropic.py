@@ -10,7 +10,7 @@ from __future__ import annotations
 import os
 from typing import Any, AsyncIterator, Optional
 
-from .. import errors
+from .. import errors, usage_log
 from . import Delta, SessionSpec, ToolCall, ToolResult, ToolSpec
 
 DEFAULT_MODEL = "claude-opus-5-5"
@@ -114,6 +114,12 @@ class AnthropicSession:
             + (getattr(usage, "cache_creation_input_tokens", 0) or 0)
             + (usage.output_tokens or 0)
         )
+        read = getattr(usage, "cache_read_input_tokens", 0) or 0
+        made = getattr(usage, "cache_creation_input_tokens", 0) or 0
+        usage_log.record("usage", who=self.spec.cache_key or "-", model=self.spec.model,
+                         cache="prompt_cache" if read else None,
+                         prompt=(usage.input_tokens or 0) + read + made, cached=read,
+                         cache_write=made or None, output=usage.output_tokens or 0, total=self._tokens)
         yield Delta("usage", tokens=self._tokens)
 
         if final.stop_reason == "refusal":

@@ -64,6 +64,9 @@ class Kernel:
         self.paths = paths or Paths.resolve()
         self.paths.ensure()
         errors.configure(self.paths.issue_log)
+        from . import usage_log
+
+        usage_log.configure(self.paths.cache_log)
         from . import keys
 
         keys.load_into_env(self.paths.user_data)  # ttl setup で入れたキー（環境変数が優先）

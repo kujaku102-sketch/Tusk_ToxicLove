@@ -117,6 +117,11 @@ class Paths:
         return self.runtime / "issues.log"
 
     @property
+    def cache_log(self) -> Path:
+        """文脈キャッシュの効き目（作成・使い回し・応答ごとのキャッシュ済みトークン数）。ttl cache で読む。"""
+        return self.runtime / "cache.jsonl"
+
+    @property
     def port_file(self) -> Path:
         return self.runtime / "core.port"
 
