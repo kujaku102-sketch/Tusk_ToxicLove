@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "メインウィンドウ。殻なので core の基本だけ（カーネルとは WebSocket で話す）。未保存の確認のあとに閉じるため destroy も",
+  "windows": ["main"],
+  "permissions": ["core:default", "core:window:allow-destroy"]
+}

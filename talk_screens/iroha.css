@@ -1,0 +1,19 @@
+/* トーク画面：虹牙 いろは（白×虹×灰青色×オレンジ〜レッド）。docs/spec/09
+   仮の配色。素材が届いたら差し替える。 */
+:root {
+  --talk-bg: #f7f7fa;
+  --talk-bg-image: linear-gradient(160deg, rgba(255, 106, 61, .06), rgba(120, 140, 255, .05) 45%, rgba(80, 200, 170, .05));
+  --talk-text: #3a4250;
+  --talk-accent: #ff6a3d;
+  --talk-bubble-user-bg: #6c7a8f;
+  --talk-bubble-user-text: #ffffff;
+  --talk-bubble-char-bg: #ffffff;
+  --talk-bubble-char-text: #3a4250;
+  --talk-bubble-radius: 16px;
+  --talk-bubble-shadow: 0 2px 6px rgba(255, 106, 61, .12);
+  --talk-font-body: "Segoe UI", "Hiragino Sans", "Noto Sans JP", "Yu Gothic UI", sans-serif;
+  --talk-font-name: var(--talk-font-body);
+  --talk-name-color: #6c7a8f;
+  --talk-time-color: #a0a8b6;
+  --talk-chip-bg: #ffe3d8;
+}

@@ -36,5 +36,4 @@
 
 ## 未決のまま残している論点
 
-* **C5 Tools の最終リスト**：[`02_providers_and_sessions.md` §5](02_providers_and_sessions.md#5-tools) の「候補」印のものは採否未定。
 * **F7 v1.0 の範囲**：設計図確定後に決める。

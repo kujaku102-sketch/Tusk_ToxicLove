@@ -1,0 +1,92 @@
+"""settings.json（ユーザーデータ直下）。GUI も CUI も同じファイルを読み書きする。
+
+API キーはここに書かない。環境変数だけ [A8]。
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+from pathlib import Path
+from typing import Any
+
+DEFAULTS: dict[str, Any] = {
+    "schema_version": 1,
+    "characters": {"enabled": ["nanakiba_iroha", "claude"]},
+    "adapters": {"enabled": ["gemini", "anthropic"]},
+    "extensions": {"enabled": []},
+    "router": {
+        "a2a": {"enabled": True, "max_hops": 4},
+        "order": "member_order",
+    },
+    "context": {
+        "recent_messages": 20,
+        "rotate_ratio": 0.7,
+    },
+    "tools": {
+        "run_cmd": {"policy": "allow_all", "allowlist": [], "timeout_sec": 120, "ask_timeout_sec": 300},
+        # search: auto（Gemini のキーがあれば Google 検索、無ければ Claude の web_search）/ gemini / anthropic / off
+        "web": {"enabled": True, "search": "auto", "search_model": None, "fetch_max_chars": 20000},
+    },
+    "reminders": {"enabled": True, "check_interval_sec": 20},
+    "memory": {"sync": "local"},
+    "distill": {"idle_hours": 24, "check_interval_sec": 3600},
+    "server": {"host": "127.0.0.1", "port": 8765},
+}
+
+
+def _merge(base: dict, override: dict) -> dict:
+    out = copy.deepcopy(base)
+    for k, v in override.items():
+        if isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k] = _merge(out[k], v)
+        else:
+            out[k] = v
+    return out
+
+
+def _coerce(value: str) -> Any:
+    """CUI の `ttl config set` で渡された文字列を JSON として読めれば読む。"""
+    try:
+        return json.loads(value)
+    except (json.JSONDecodeError, TypeError):
+        return value
+
+
+class Settings:
+    def __init__(self, path: Path):
+        self.path = path
+        self.data: dict[str, Any] = copy.deepcopy(DEFAULTS)
+        self.load()
+
+    def load(self) -> None:
+        if self.path.exists():
+            raw = json.loads(self.path.read_text(encoding="utf-8") or "{}")
+            self.data = _merge(DEFAULTS, raw)
+        else:
+            self.data = copy.deepcopy(DEFAULTS)
+
+    def save(self) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(self.data, ensure_ascii=False, indent=2), encoding="utf-8")
+        tmp.replace(self.path)
+
+    def get(self, key: str, default: Any = None) -> Any:
+        node: Any = self.data
+        for part in key.split("."):
+            if not isinstance(node, dict) or part not in node:
+                return default
+            node = node[part]
+        return node
+
+    def set(self, key: str, value: Any, *, save: bool = True) -> None:
+        if isinstance(value, str):
+            value = _coerce(value)
+        parts = key.split(".")
+        node = self.data
+        for part in parts[:-1]:
+            node = node.setdefault(part, {})
+        node[parts[-1]] = value
+        if save:
+            self.save()

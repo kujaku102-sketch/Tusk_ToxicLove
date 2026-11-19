@@ -26,6 +26,26 @@
 
 ---
 
+## ▶️ 動かし方（v1.0 開発版・Headless CUI）
+
+```bash
+pip install -e ".[dev]"
+ttl setup                         # API キーを入れる窓（Windows は setup_api_keys.bat をダブルクリックでも可）
+ttl chat --char いろは            # いろはと個チャ
+ttl room new dev --members いろは,claude --name 開発会議
+ttl chat --room dev               # グループ（メンションなしで全員、@名前で指名）
+ttl serve                         # カーネルだけ常駐（127.0.0.1:8765、/ws + REST）
+ttl gui                           # 仮 GUI をブラウザで（TTL_GUI=src で本番の画面）
+cd src-tauri && cargo tauri dev   # 本番 GUI の殻（Tauri v2。ttl-core も一緒に立つ）
+ttl char new mio                  # キャラを聞きながら作って有効化（ttl char add <フォルダ> で取り込み）
+ttl memory init --remote <URL>    # 記憶を自分の非公開リポに同期（蒸留のたびに push）
+ttl reminder list                 # キャラに頼んだリマインダー
+```
+
+表面ログは `<ユーザーデータ>/runtime/surface_speech_stream.jsonl` に出る。立ち絵・ボイスはこれを tail すればいい。実装の範囲と仕様からの読み替えは [`docs/IMPLEMENTATION_v1.md`](docs/IMPLEMENTATION_v1.md)。
+
+---
+
 ## 🗺️ 全体アーキテクチャマップ（Overview）
 
 ```mermaid
@@ -105,7 +125,8 @@ Tusk_ToxicLove/
 │       └── long_term_memory/        # people/ (せんせーうっすら記憶, 姉貴, 区民, 仲間) & projects/
 ├── src-tauri/                # Tauri v2 (Rust) 軽量ウィンドウシェル
 ├── src/                      # フロントエンド (3ペイン: ルーム左バー / 対話メイン / Monaco右サブ)
-├── backend/                  # Python コアエンジン (google-genai SDK / セッション管理 / 20文字スライサー)
+├── backend/ttl/              # Python コア ttl-core ＋ ttl コマンド（v1.0 実装済み）
+├── tests/                    # pytest（API キーなしで通る）
 ├── runtime/                  # 表面ログ層 (surface_speech_stream.jsonl 等)
 └── extensions/               # 疎結合拡張機能 (avatar-tasko, avatar-hiro, voice-tasko-tts 等)
 ```

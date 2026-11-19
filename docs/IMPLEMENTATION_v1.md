@@ -1,0 +1,134 @@
+# v1.0 実装メモ（ttl-core ＋ Headless CUI）
+
+`docs/spec/` の v0.2 仕様のうち、v1.0（たたき台の範囲）で実装したものと、仕様からの読み替え・積み残しをまとめる。GUI（Tauri）は v1.1 以降で、それまでは仮 GUI（`gui/mock/`）を使う。
+
+## 範囲
+
+| 段 | 中身 | 実装 |
+| :--- | :--- | :--- |
+| 1 | ttl-core と CUI、いろはと個チャ（gemini アダプタ） | `kernel.py` / `cli.py` / `server.py` / `adapters/gemini.py` |
+| 2 | グループ1部屋：全員応答・指名応答・A2A 上限、Claude キャラ1人 | `kernel.py`（ルーター）/ `adapters/anthropic.py` / `characters/claude/` |
+| 3 | 表面ログ：整形・20文字分割・感情 | `surface.py` |
+| 4 | 蒸留（おやすみ・24時間・文脈7割・手動）とローカル保存 | `distill.py` / `memory.py` |
+| 5 | ワークスペースと Tools（確定6個＋採用4個） | `tools.py` / `paths.py` |
+
+## ファイル
+
+```text
+backend/ttl/
+├── kernel.py        常駐カーネル（ルーター・セッション管理・表面ログ書き出し・モジュール呼び出し）
+├── server.py        127.0.0.1 の WebSocket(/ws) + REST
+├── cli.py           ttl コマンド（Headless CUI）
+├── surface.py       表面ログ（①整形 ②20文字分割 ③感情 ④JSONL書き出し）
+├── rooms.py         ルーム定義と表示用の会話履歴
+├── characters.py    キャラ定義の読み込み・検証・テンプレートからのコピー・雛形作成
+├── memory.py        3層記憶の読み書き（手元メモ・状態値・フォーカス・日記）
+├── context.py       初期文脈の組み立て
+├── toxic_pipes/     記憶パイプ（全メモ・クリップボード・read_memory・しおり、docs/TOXICPIPES_SPEC.md）
+├── distill.py       蒸留（オンデマンド）
+├── tools.py         Tools（ワークスペースの中だけ）
+├── errors.py        Tusk_core 準拠のエラーコードとマーカー
+├── settings.py      settings.json
+├── keys.py          API キーの保存と読み込み（ttl setup）
+├── memsync.py       記憶の GitHub 同期（ttl memory、v1.1）
+├── web.py           web_search / web_fetch の中身（v1.1）
+├── reminders.py     set_reminder の置き場と時刻の読み取り（v1.1）
+├── setup_window.py  API キーを入れる窓（tkinter）
+├── paths.py         ワークスペース・ユーザーデータ・配布物の置き場
+└── adapters/        gemini / anthropic / mock（テスト用）
+```
+
+## 仕様からの読み替え
+
+* **モデルID**：対話「3.5 Flash-lite」は `gemini-3.5-flash-lite`、実作業「4-hydrogen」は `gemini-4-hydrogen` で確定（2026-11-18、文豪確認済み）。キャラごとの変更は `character.json` で。Claude キャラは `claude-opus-5-5`（対話は effort=low、作業は effort=high）。
+* **セッションと履歴**：アダプタには履歴を渡さず、「直近の会話」を初期文脈に入れ、以後はそのキャラがまだ受け取っていない発言をまとめて入力にする。グループでは前の人の発言が `名前: 本文` の形で次の人の入力に入る。
+* **ツールの出し分け**：作業モデル（と auto 部屋）は全 Tools。対話モデルは `read_artifact` / `list_files` / `search_files` / `open_in_artifact` / `remember` / `read_memory` / `distill` だけ。
+* **auto 部屋の作業モデル引き継ぎ**（02 §3.3 の3）：生成中のセッションをまたいでモデルを替えるのは各社で難しいので、`write_artifact` / `edit_artifact` / `run_cmd` を呼んだ次の発言から、その部屋は作業モデルになる。蒸留したら対話モデルに戻る。
+* **感情**：`[EMO: タグ]` で補正、`[MODE: モード名]` で `state.json` の `current_mode` をコード側で書き換える。モード別ベース値は各キャラの `character.json` の `emotion_modes`（いろはは `state_simulation_rule.md` §2 の表）。
+* **表面ログを切る**：ログは全ルームで1本なので、蒸留のたびにファイル全体を切る。
+* **24時間蒸留**：`state.json` に `last_distill_time` を足した。一度も蒸留していない時は手元メモができた時刻から数える。
+* **API キーの窓**（`ttl setup` / `setup_api_keys.bat`）：環境変数だけで渡す方針 [A8] はそのままで、設定の手間を肩代わりする。Windows はユーザー環境変数（HKCU\Environment、setx と同じ場所）に書き、開いているターミナルにも効くよう起動時に読み直す。macOS/Linux はユーザーデータの `keys.env`（権限600）。既に環境変数があればそちらが優先。settings.json には書かない。窓は tkinter の仮のもので、GUI ができたら設定画面に移す。
+* **割り込み**：生成中に同じルームへ発言が来たら止める。止めた発言は `interrupted: true` で履歴に残り、次の入力に「（途中で止まった）」付きで入る。
+
+## v1.1 で足したもの（v1.0 の積み残し）
+
+* **呼び方の切替（Stage A → B、04 §6）**：仕様の「構造化出力で呼び方を返させる」は、各社で同じ形にしやすいツールで読み替えた。個チャで、まだ解禁していないキャラにだけ `propose_nickname`（候補を出す）と `confirm_nickname`（ユーザーの答え）を見せる。キャラは候補を出して1回確認し、ユーザーが OK したらカーネルのコードが `private_mode_unlocked = true`、`active_target_person`、`affection += 0.15`（0〜1に収める）を書き換え、`people/<呼称>/profile.md` を作る。解禁したらセッションを作り直して、Stage B の状態で初期文脈を組み直す。グループでは出さない。
+* **`run_cmd` の実行前確認（`tools.run_cmd.policy = ask`）**：allowlist に当たるコマンドはそのまま実行し、ほかはカーネルが `approval.request` イベントを出して答えを待つ。CUI は「実行していい？ [y/N]」と聞き、y 以外は断る。API のクライアントは `approval.respond`（`request_id`, `approved`）で答える。`tools.run_cmd.ask_timeout_sec`（既定300秒）返事がなければ断った扱い（M180）。
+
+## v1.1-2 で足したもの（CUI で先に作れる分）
+
+* **記憶の GitHub 同期の初期設定（`ttl memory init`）**：`characters/` を git にして `.gitignore`（手元メモは入れない）を置き、push 先を繋ぐ。`--remote <URL>` は先に GitHub で Private のリポを作っておく形、`--create <名前>` は `gh` コマンドがあれば非公開リポを作って push までやる。キーなしで api.github.com を引いて、公開リポなら繋がない。配布物のリポ（`Tusk_ToxicLove`）も断る。確かめられない時（オフラインなど）は注意だけ出して進む。成功したら `memory.sync = github`。`ttl memory sync`（手動）／`status`／`off` もある。蒸留の Step 7 は `pull --rebase` してから push するようにした（別の PC で育った記憶を先に取り込む）。
+* **キャラ追加**：`ttl char new <id>` は足りない所（表示名・アダプタ・対話/作業モデル・別名・一人称・ユーザーの呼び方）をターミナルで聞いて、作ったら有効化まで。`-y` で聞かずに既定値、`--no-enable` で作るだけ。前は雛形に対話/作業モデルが入っていなくて動かなかったので、アダプタごとの既定値を入れた（gemini はいろはと同じ、anthropic は claude-opus-5-5）。`ttl char add <フォルダ>` は育成キットなどで作ったキャラフォルダをコピーして取り込む（元は触らない、旧レイアウトも直す）。API は `character.create` の引数を増やし、`character.import` を足した。
+* **`web_search` / `web_fetch`**：検索は各社の検索付きモデルに頼む形。`tools.web.search = auto` なら Gemini のキーがあれば Google 検索、無ければ Claude の web_search（`web_search_20260209`）。まとめと出典 URL をキャラに返す。`web_fetch` は http(s) だけ、ローカル・社内向けのアドレス（127.0.0.1 のカーネル自身の API を含む）は読まない（M300、リダイレクト先も確かめる）。HTML は本文のテキストにして `tools.web.fetch_max_chars`（既定2万字）で切る。`tools.web.enabled = false` で両方消える。
+* **`view_image`**：ワークスペース内の png / jpg / gif / webp（5MB まで）。Claude はツール結果の中に画像を入れ、Gemini は関数の答えの後ろに画像を付けて渡す。
+* **`set_reminder`**：`at` は「30分後」「+2h」「1時間半後」「21:00」「明日 8:00」「明日 午後3時半」「2026-11-20 09:30」を読む（PC の時刻）。ユーザーデータの `reminders.json` に貯めて、カーネルが動いている間（`ttl serve` か `ttl chat`）に20秒ごとに見回り、時刻が来たらそのキャラがそのルームで話しかける。止まっていた間に過ぎた分は次の起動で「遅れた」と言って話す（M320）。`ttl reminder list | cancel <id>`、API は `reminder.list` / `reminder.cancel`、イベントは `reminder.fired`。
+* 対話モデルにも `web_search` / `web_fetch` / `view_image` / `set_reminder` を出す（読むだけ・話しかけるだけなので）。
+
+## ToxicPipes（記憶パイプ）
+
+main に入った ToxicPipes（`backend/ttl/toxic_pipes/`）をカーネルにつなぎ、前からあった仕組みと置き換えた。
+
+* 手元メモ → **全メモ**（AutoLogPipe）。受け取った発言と自分の発言を、要約せずに毎ターン追記する。置き場とファイル名（`dm.md` / `room_<id>.md`）と見出しは前と同じなので、蒸留はそのまま読める。初期文脈には末尾3000字だけ入れる。500行か64KBを超えたらそのターンの後に蒸留する。
+* `remember` → **クリップボード**（`focus_cache/clipboard.md`）。タグと優先度つき、1セッション20件・1件250字まで。初期文脈に新しい8件。蒸留で current_focus か日記へ移して空にする。
+* 連想ルーティング（ファイル丸ごと最大2本）→ **しおり＋`read_memory`**。発言の前に場所だけ最大3件添え、中身はキャラが `read_memory` で読む。
+* グループと解禁前の個チャでは `PRIVATE_CORE` をしおりにも `read_memory` にも出さない（前のルーティングと同じ線）。
+* 設定 `context.route_file_max_chars` は使わなくなったので消した。
+
+## 仮 GUI（`gui/mock/`）
+
+本番 GUI（Tauri）は文豪の素材待ち。それまで使う画面として、モックGUI（momotalk-kai の見た目を流用した使い捨て）を土台に足した。詳しくは `gui/mock/README.md`。
+
+* `ttl gui` でカーネルを立ててブラウザで `http://127.0.0.1:8765/gui/` を開く（もう動いていれば開くだけ）。
+* 右画面にアーティファクト（Monaco 0.52.2）と表面ログ。Monaco は手元（`TTL_MONACO_DIR` か ユーザーデータの `vendor/monaco`）→ CDN → 素のテキスト欄の順で読む。
+* 選択範囲メンション：範囲を選んで Ctrl+L でチップ、送ると `room.post` の `attachments` に `{kind: selection, path, start_line, end_line, language, text}`。
+* Ctrl+S で保存（`workspace.write`）、`open_in_artifact` で開いて行を光らせる、`run_cmd` の実行前確認ダイアログ、＋でグループ作成（`room.create`）。
+* カーネル側に足したのは `workspace.list` / `workspace.read` / `workspace.write`、`/gui/` と `/vendor/monaco/` の配信、`/api/gui/config`。
+
+## 本番 GUI の殻（`src-tauri/` ＋ `src/`）
+
+Tauri v2 の殻と、その中身の画面。素の HTML / CSS / JavaScript（ES モジュールにもしない）、ビルドなし、TypeScript なし。見た目は素材が届くまでの仮で、仮 GUI は土台にせず部品（Monaco の読み込み・吹き出しの組み立て・確認ダイアログ）だけ持ってきた。
+
+* **殻（Rust）**：カーネルを `serve --attach` で立てる（もう動いていればそれにつなぐ）・ポートを画面に渡す（`core_port`）・自分で立てたカーネルを終了時に止める、だけ。接続が切れたら画面が聞き直し、落ちていれば立て直す（01 §2.2）。
+* **画面**：左がルーム列（アイコンだけ。個チャは丸、グループは角丸、選択中は強調色の輪と左の線、生成中は呼吸、未読は数字）、中央がトーク、右がアーティファクト（ファイル一覧＋Monaco）と表面ログ。右は開け閉めと幅を覚える。
+* **トーク画面**（09）：個チャはキャラの `talk_screen`、グループは `vanilla`。カーネルが `/api/talk_screens/<名前>.css` で配り、画面はルームを開くたびに差し替える。初期は `vanilla` と `iroha`（仮の配色）。
+* **文字は少なく**：ラベルや説明文は置かず、アイコン・色・形で見せる（説明はマウスを乗せると出る）。言葉が要るのは確認ダイアログ（「コマンド実行する？」「(名前)のリクエスト」「場所: (パス)」「あと◯秒で自動キャンセル」＋逆進行バー）と、未保存の確認（「保存する？」）くらい。
+* **Monaco**：ttl-core の手元（`/vendor/monaco/vs`）→ 同梱（`src/vendor/monaco/vs`、`python scripts/fetch_monaco.py` で置く。git には入れない）→ CDN → 素のテキスト欄。
+* 未保存のまま別のファイルを開く・ウィンドウを閉じる時は「保存する？」（保存／保存しない／キャンセル）。`window.confirm` は WebView によって出ないので使わない。
+* カーネル側に足したのは `serve --attach`、`gui.config`（ws）、`/api/talk_screens/{名前}`、トーク画面の配布物のコピー。`pick_port` は macOS/Linux で `SO_REUSEADDR` を付けて、落としたばかりのカーネルの TIME_WAIT でポートがずれないようにした。
+
+動かし方：
+
+```bash
+pip install -e ".[dev]"                 # ttl が PATH に入る
+cargo install tauri-cli --version "^2"  # 初回だけ
+python scripts/fetch_monaco.py          # 任意（ネットなしでも Monaco を使う時）
+cd src-tauri && cargo tauri dev         # 殻を起動（ttl-core も一緒に立つ）
+```
+
+* カーネルの起動コマンドを変える時は `TTL_CORE`（例: `TTL_CORE="python -m ttl"`）。
+* ブラウザで試すだけなら `TTL_GUI=src ttl gui`（同じ画面をカーネルが `/gui/` で配る）。
+* Linux で `cargo` から作る時は WebKitGTK の開発パッケージ（`libwebkit2gtk-4.1-dev` など）が要る。
+
+## 積み残し
+
+* 本番 GUI の素材を使った見た目・設定画面・キャラ追加の画面・トーク画面の編集画面・キャラの立ち絵アイコン。殻と画面の骨は上の分。
+* 配布物づくり（`ttl-core` の単一 exe 化と、殻の隣に置くインストーラー）。
+* カーネルの `/ws` と REST は Origin を見ていない（ブラウザで開いた別のサイトから 127.0.0.1 に話しかけられる）。殻の Origin とローカルの画面だけ通すようにしたい。
+* 記憶の同期でぶつかった時（2台で同じファイルを別々に育てた時）は止めるだけ。直すのは手で。
+* リマインダーは TTL が動いている間だけ届く（OS の通知やスリープ復帰はしない）。
+* しおり（連想ルーティング）はキーワードと別名の一致だけ（FTS5・埋め込みは ToxicPipes の Phase 3）。
+
+## 動かし方
+
+```bash
+pip install -e ".[dev]"
+ttl setup                         # API キーを入れる窓（ターミナルなら ttl setup --cli）
+ttl chat --char いろは
+ttl room new dev --members いろは,claude --name 開発会議
+ttl chat --room dev
+ttl gui                           # 仮 GUI（ブラウザ）
+ttl serve                         # GUI など別クライアントから使う時
+pytest                            # API キーなしで通る（mock アダプタ）
+```
+
+開発中にユーザーデータを汚したくない時は `TTL_HOME` / `TTL_WORKSPACE` で置き場を変えられる。

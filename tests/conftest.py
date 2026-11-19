@@ -1,0 +1,47 @@
+import json
+from pathlib import Path
+
+import pytest
+
+from ttl.adapters import mock
+from ttl.paths import Paths
+from ttl.settings import Settings
+
+REPO = Path(__file__).resolve().parents[1]
+
+
+@pytest.fixture
+def paths(tmp_path, monkeypatch):
+    monkeypatch.setenv("TTL_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("TTL_WORKSPACE", str(tmp_path / "ws"))
+    monkeypatch.setenv("TTL_TEMPLATES", str(REPO / "characters"))
+    p = Paths.resolve()
+    p.ensure()
+    return p
+
+
+@pytest.fixture
+def kernel(paths):
+    """全キャラを mock アダプタで動かすカーネル。"""
+    from ttl import characters as chars_mod
+    from ttl.kernel import Kernel
+
+    s = Settings(paths.settings_file)
+    s.set("adapters.enabled", ["mock", "gemini", "anthropic"])
+    chars_mod.install_templates(paths.templates, paths.characters)
+    for cid in ("nanakiba_iroha", "claude"):
+        f = paths.characters / cid / "character.json"
+        meta = json.loads(f.read_text(encoding="utf-8"))
+        meta["provider"]["adapter"] = "mock"
+        f.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+    mock.SCRIPT.clear()
+    mock.DELAY = 0.0
+    k = Kernel(paths, s)
+    yield k
+    mock.SCRIPT.clear()
+
+
+def surface_records(paths):
+    if not paths.surface_log.exists():
+        return []
+    return [json.loads(l) for l in paths.surface_log.read_text(encoding="utf-8").splitlines() if l.strip()]

@@ -1,0 +1,20 @@
+[package]
+name = "tusk-toxiclove"
+version = "0.1.0"
+description = "Tusk_ToxicLove の GUI の殻（Tauri v2）。中身の判断は全部 ttl-core（Python カーネル）"
+edition = "2021"
+publish = false
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true

@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TTL 仮GUI</title>
+<link rel="stylesheet" href="mock.css">
+</head>
+<body>
+<!--
+  TTL 仮GUI。見た目は momotalk-kai から流用。本番 GUI は文豪の素材が届いたら Tauri の殻で作り直す。
+  「CUI が本体、GUI は殻」：この画面は ttl serve の /ws にコマンドを投げて、
+  返ってくるイベント（表面ログ）を描くだけ。中身の判断は全部カーネル側。
+-->
+<div id="app">
+  <nav class="sider">
+    <div class="logo" title="TTL">
+      <svg viewBox="0 0 512 477.9" fill="#fff"><path d="M101.8 396.4c-53.3 0-98.4 53.8-101.8 79.5 81.4 7.9 196.1-6.8 252.1-65-74.7 13.5-135.9-5.2-150.3-14.5zM281.4 412.5c55.1 73.3 137.7 58.5 230.5 63.3 3.5-42.1-73.2-80.9-103.9-82.2-39.9 28.5-123.3 19.5-126.6 18.9z"/><path d="M256.4 0C136.8 45 31.5 151.4 31.5 259.4c0 85 68.4 153.9 195.3 137.3 3.9-.5 7.6-1.1 11.2-1.7-1.1-.4-2.1-.9-2.9-1.3-19.4-9.8-53.4-56.7-39-112.6 1.4 59.3 39.7 102.6 57.1 111 2.7 1.3 11.9 4.6 25.5 6.7 51.9 8 164.9 4.7 187.9-116.7C498.9 111.4 256.4 0 256.4 0z"/></svg>
+    </div>
+    <div class="conn" id="conn" title="ttl serve との接続">●</div>
+  </nav>
+
+  <aside class="rooms">
+    <header class="rooms-head">
+      <span>ルーム</span>
+    </header>
+    <div class="room-section">個チャ</div>
+    <ul id="dm-list"></ul>
+    <div class="room-section">グループ <button id="btn-new-room" class="plus" title="グループを作る">＋</button></div>
+    <ul id="group-list"></ul>
+  </aside>
+
+  <main class="talk">
+    <header class="talk-head">
+      <div>
+        <div class="title" id="room-title"></div>
+        <div class="sub" id="room-sub"></div>
+      </div>
+      <div class="head-actions">
+        <button id="btn-distill" class="ghost icon" hidden title="蒸留">🌙</button>
+        <button id="btn-right" class="ghost icon" title="右画面"><svg viewBox="0 0 24 24"><path d="M3 4h18v16H3V4zm2 2v12h9V6H5zm11 0v12h3V6h-3z"/></svg></button>
+      </div>
+    </header>
+    <div class="talk-list" id="talk-list"></div>
+    <div class="typing" id="typing" hidden></div>
+    <footer class="add">
+      <div class="members" id="members"></div>
+      <div class="mchips" id="chips"></div>
+      <div class="input-bar">
+        <textarea id="text" class="text" rows="1" placeholder="メッセージ"></textarea>
+        <button id="btn-stop" class="stop" hidden title="止める"><i></i></button>
+        <button id="btn-send" class="send" title="送信">
+          <svg viewBox="0 0 24 24"><path d="M2.01 21 23 12 2.01 3 2 10l15 2-15 2z"/></svg>
+        </button>
+      </div>
+    </footer>
+  </main>
+
+  <div id="splitter"></div>
+
+  <section class="right">
+    <header class="right-head">
+      <button class="tab active" data-tab="artifact">アーティファクト</button>
+      <button class="tab" data-tab="surface">表面ログ</button>
+    </header>
+
+    <div class="pane artifact" id="pane-artifact">
+      <div class="art-bar">
+        <span id="file-name" class="file-name"></span>
+        <span id="file-state" class="fstate"></span>
+        <span class="spacer"></span>
+        <button id="btn-mention" class="tool icon" disabled title="メンション（Ctrl+L）">📌</button>
+        <button id="btn-save" class="tool icon" disabled title="保存（Ctrl+S）"><svg viewBox="0 0 24 24"><path d="M17 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V7l-4-4zm-5 16a3 3 0 1 1 0-6 3 3 0 0 1 0 6zm3-10H5V5h10v4z"/></svg></button>
+      </div>
+      <div class="art-body">
+        <div class="files">
+          <div class="files-head">
+            <span id="ws-root" class="ws-root"></span>
+            <button id="btn-files" class="tool icon" title="再読込">↻</button>
+          </div>
+          <input id="file-filter" class="file-filter" type="search" placeholder="🔍">
+          <ul id="file-list"></ul>
+        </div>
+        <div id="editor" class="editor"></div>
+      </div>
+      <div id="editor-note" class="editor-note"></div>
+    </div>
+
+    <div class="pane surface" id="pane-surface" hidden>
+      <div class="surface-head">
+        <label class="sub"><input type="checkbox" id="only-room" checked> このルーム</label>
+        <span class="spacer"></span>
+        <button id="btn-clear" class="ghost small icon" title="クリア">🗑</button>
+      </div>
+      <div class="surface-list" id="surface-list"></div>
+    </div>
+  </section>
+</div>
+
+<!-- グループを作る -->
+<dialog id="dlg-room">
+  <form id="form-room" method="dialog">
+    <h3>新しいグループ</h3>
+    <input name="display_name" required placeholder="名前" autocomplete="off">
+    <div id="room-members" class="mtoggles"></div>
+    <div class="seg">
+      <label><input type="radio" name="purpose" value="chat" checked><span>💬 雑談</span></label>
+      <label><input type="radio" name="purpose" value="work"><span>🛠 作業</span></label>
+      <label><input type="radio" name="purpose" value="custom"><span>⚙</span></label>
+    </div>
+    <select name="model" id="room-model" hidden>
+      <option value="chat">対話モデル</option>
+      <option value="work">作業モデル</option>
+      <option value="auto">自動切替</option>
+    </select>
+    <input name="room_id" placeholder="ID（任意）" pattern="[A-Za-z0-9_\-]*" title="英数字・-・_" autocomplete="off">
+    <div id="room-err" class="err"></div>
+    <div class="dlg-btns">
+      <button type="button" id="room-cancel" class="plain">キャンセル</button>
+      <button type="submit" id="room-ok" class="primary">作る</button>
+    </div>
+  </form>
+</dialog>
+
+<!-- run_cmd の実行前確認（tools.run_cmd.policy = ask の時） -->
+<dialog id="dlg-approval">
+  <h3>コマンド実行する？</h3>
+  <div id="ap-who" class="ap-who"></div>
+  <pre id="ap-cmd" class="cmd"></pre>
+  <div id="ap-cwd" class="sub"></div>
+  <div id="ap-timer" class="ap-timer"></div>
+  <div class="ap-bar"><i id="ap-bar"></i></div>
+  <div class="dlg-btns">
+    <button id="ap-no" class="plain">キャンセル</button>
+    <button id="ap-yes" class="primary">実行</button>
+  </div>
+</dialog>
+
+<script src="editor.js"></script>
+<script src="mock.js"></script>
+</body>
+</html>

@@ -1,0 +1,93 @@
+{
+  "schema_version": 1,
+  "character_id": "nanakiba_iroha",
+  "display_name": "虹牙 いろは",
+  "short_name": "いろは",
+  "aliases": [
+    "いろは",
+    "iroha",
+    "虹牙いろは"
+  ],
+  "icon": "assets/icon.png",
+  "provider": {
+    "adapter": "gemini",
+    "model_chat": "gemini-3.5-flash-lite",
+    "model_work": "gemini-4-hydrogen"
+  },
+  "talk_screen": "talk_screens/iroha.css",
+  "sleep_words": [
+    "おやすみ",
+    "おやすみー",
+    "寝る"
+  ],
+  "routes_file": "focus_cache/associative_routes.json",
+  "emotion_modes": {
+    "pamper_tease_stream": {
+      "joy": 0.65,
+      "anger": 0.0,
+      "sorrow": 0.0,
+      "fun": 0.85
+    },
+    "base_koakuma": {
+      "joy": 0.75,
+      "anger": 0.0,
+      "sorrow": 0.0,
+      "fun": 0.8
+    },
+    "sweet_core": {
+      "joy": 0.75,
+      "anger": 0.0,
+      "sorrow": 0.0,
+      "fun": 0.8
+    },
+    "gamer_rage": {
+      "joy": 0.25,
+      "anger": 0.85,
+      "sorrow": 0.0,
+      "fun": 0.7
+    },
+    "tech_tease": {
+      "joy": 0.55,
+      "anger": 0.0,
+      "sorrow": 0.0,
+      "fun": 0.65
+    },
+    "work_rage": {
+      "joy": 0.2,
+      "anger": 0.75,
+      "sorrow": 0.0,
+      "fun": 0.55
+    },
+    "care": {
+      "joy": 0.9,
+      "anger": 0.0,
+      "sorrow": 0.15,
+      "fun": 0.4
+    },
+    "blush": {
+      "joy": 0.9,
+      "anger": 0.0,
+      "sorrow": 0.15,
+      "fun": 0.4
+    },
+    "tease_spook": {
+      "joy": 0.35,
+      "anger": 0.2,
+      "sorrow": 0.2,
+      "fun": 0.55
+    },
+    "panic_cling": {
+      "joy": 0.05,
+      "anger": 0.0,
+      "sorrow": 0.8,
+      "fun": 0.05
+    },
+    "quiet_cling": {
+      "joy": 0.55,
+      "anger": 0.0,
+      "sorrow": 0.25,
+      "fun": 0.2
+    }
+  },
+  "surface_filters": []
+}

@@ -53,7 +53,7 @@ flowchart LR
 
 | プロセス | 言語・形態 | 起動のされ方 | 役割 |
 | :--- | :--- | :--- | :--- |
-| `ttl-core` | Python。配布時は PyInstaller か Nuitka で単一 exe 化 `[A7]` | GUI 起動時に Tauri の sidecar として起動。CUI では `ttl` コマンドが自前で起動（既に起動していれば接続） | カーネル |
+| `ttl-core` | Python。配布時は PyInstaller か Nuitka で単一 exe 化 `[A7]` | GUI 起動時に Tauri の殻が `serve --attach` で起動（既に起動していればそのポートを受け取って接続、§2.2）。CUI では `ttl` コマンドが自前で起動（既に起動していれば接続） | カーネル |
 | Tauri シェル | Tauri v2。UI は作り直し前提で、TypeScript は使わない `[A6]` | ユーザーが起動 | 表示と入力だけ。ロジックは持たない |
 | `ttl` | `ttl-core` と同じ exe のサブコマンド | ターミナルから | Headless CUI |
 | 拡張機能 | 言語自由。TTL の外のプロセス | ユーザー側で起動（例：立ち絵＋音声ランタイムの .bat） `[E6]` | 表面ログを読むだけ |
@@ -72,10 +72,19 @@ flowchart LR
 | `room.post` | `room_id`, `text`, `mentions[]`, `attachments[]` | ユーザー発言を送る。`attachments` には選択範囲メンション等が入る |
 | `room.history` | `room_id`, `before?`, `limit?` | 表示用の履歴 |
 | `room.cancel` | `room_id` | 生成中の発言を止める `[B7]` |
-| `character.list` / `character.enable` / `character.create` | … | キャラの一覧・有効化・新規作成 `[F3]` |
+| `room.create` | `room_id`, `display_name?`, `members[]`, `purpose?`, `model?` | グループルームを作る（`purpose` は chat / work、`model` は chat / work / auto） |
+| `character.list` / `character.enable` / `character.create` | … | キャラの一覧・有効化・新規作成 `[F3]`（create は `aliases[]`, `model_chat?`, `model_work?`, `first_person?`, `call_user?`, `enable?` も取る） |
+| `character.import` | `path`, `character_id?`, `enable?` | 育成キットなどで作ったキャラフォルダを取り込む |
+| `memory.status` / `memory.init` / `memory.sync` | `remote?` / `create?` | 記憶の GitHub 同期（04 §4） |
+| `reminder.list` / `reminder.cancel` | `character_id?` / `reminder_id` | `set_reminder` で入ったリマインダー |
 | `distill.run` | `character_id`, `room_id?` | 手動蒸留 |
 | `settings.get` / `settings.set` | `key`, `value` | 設定 |
 | `artifact.open` | `path`, `range?` | アーティファクト画面にファイルを開かせる |
+| `approval.respond` | `request_id`, `approved` | `approval.request` への答え（run_cmd の実行前確認） |
+| `workspace.list` | — | ワークスペースのファイル一覧（`.git` は除く、2000件まで）。アーティファクト画面のファイル一覧用 |
+| `workspace.read` | `path` | ファイルを読む（2MB まで、テキストだけ。改行はそのまま）。大きすぎ・バイナリは `text: null` と `reason` |
+| `workspace.write` | `path`, `text` | ファイルを書く（親フォルダも作る、改行はそのまま）。アーティファクト画面の保存 |
+| `gui.config` | — | 画面が最初に聞くこと（`monaco_base`：手元の Monaco の置き場、無ければ null。`workspace`：ワークスペースの絶対パス）。Tauri の殻はカーネルと別オリジンなので REST でなくこれを使う |
 
 **カーネル → クライアント（イベント）**
 
@@ -85,7 +94,23 @@ flowchart LR
 | `speech.chunk` | 表面ログの1レコードと同じ中身（整形済み） `[E4]` |
 | `turn.end` | `turn_id`, `reason`（`done` / `cancel` / `error`） |
 | `artifact.open` | キャラが `open_in_artifact` を呼んだ時 |
+| `approval.request` | `request_id`, `timeout_sec`, `command`, `cwd`, `character_id`, `room_id`（`tools.run_cmd.policy = ask` の時） |
+| `approval.done` | `request_id`, `approved`, `room_id`（答え・時間切れのどちらでも出る。画面は確認ダイアログを閉じる） |
+| `reminder.fired` | `reminder_id`, `room_id`, `character_id`, `text`, `late` |
 | `notice` | Tusk_core 書式の `[TUSK_MINOR_ISSUE]` / `[TUSK_FORCE_STOP]` を UI 向けに整えたもの |
+
+`workspace.*` のパスはワークスペースからの相対で、外（`../` や絶対パス）は断る（ツールの `safe_path` と同じ判定）。
+
+REST は `/api/health`・`/api/rooms`・`/api/rooms/{id}/history`・`/api/rooms/{id}/post`・`/api/gui/config`（`gui.config` と同じ中身）・`/api/talk_screens/{名前}`（トーク画面の CSS、09 §1）。画面（既定は仮 GUI の `gui/mock/`、`TTL_GUI` で本番の `src/` も配れる）は `/gui/` で配り、`/` はそこへ飛ばす。手元に Monaco があれば `/vendor/monaco/` で配る。
+
+### 2.2 Tauri の殻とカーネル
+
+殻（`src-tauri/`）がやるのは、カーネルを立てる・ポートを画面に渡す・自分で立てたカーネルを閉じる時に止める、の3つだけ。画面（`src/`）は渡されたポートの `/ws` に直接つなぐ。
+
+1. 起動したら、別スレッドで `<ttl-core> serve --attach` を起動する。`<ttl-core>` は環境変数 `TTL_CORE`（例: `python -m ttl`）→ アプリの隣の `ttl-core(.exe)` → PATH の `ttl` の順で探す。
+2. `serve --attach` は、もう動いているカーネル（`runtime/core.port` を読んで `/api/health` が返るもの）があれば `ttl-core: http://127.0.0.1:<port>  (attached)` を1行出して終わる。無ければ普通に `serve` する（1行目は `ttl-core: http://127.0.0.1:<port>  (ws: /ws)`）。殻はこの1行からポートを読む。カーネルを2つ立てない。
+3. 画面は `core_port` コマンド（Tauri の invoke）でポートを受け取る（分かるまで最大40秒待つ）。接続が切れたら `core_port(recheck=true)` で聞き直す。自分で立てたカーネルが落ちていた・つないだだけだった時は 1. からやり直す。
+4. 自分で立てたカーネルは、アプリが終わる時（`RunEvent::Exit`）に止める。つないだだけのカーネルは止めない。
 
 > 画面は **生トークンを一切受け取らない**。表示も声も立ち絵も、整形済みの `speech.chunk`（＝表面ログ）だけを見る `[E4]`。
 
@@ -93,6 +118,8 @@ flowchart LR
 
 ```text
 ttl serve                         # カーネルだけ起動（GUI なしで常駐）
+ttl serve --attach                # もう動いていればそのポートを1行出して終わる（Tauri の殻が使う）
+ttl gui                           # 仮 GUI をブラウザで開く（カーネルが動いてなければ一緒に起動）
 ttl chat --char iroha             # いろはと個チャ
 ttl chat --room dev-meeting       # グループルームに参加
 ttl distill --char iroha          # 手動蒸留

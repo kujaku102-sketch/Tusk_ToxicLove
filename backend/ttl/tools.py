@@ -1,0 +1,526 @@
+"""Tools（docs/spec/02 §5、C5 確定分）。
+
+確定：read_artifact / write_artifact / edit_artifact / run_cmd / distill / git_commit
+追加採用：list_files / search_files / open_in_artifact / remember
+v1.1：web_search / web_fetch / view_image / set_reminder
+ToxicPipes：read_memory（記憶を読むだけ）、remember はクリップボードへのピン留め（docs/TOXICPIPES_SPEC.md）
+
+ファイル操作はワークスペースの中だけ。外へ出るパスは F042 で止める。
+キャラ自身の記憶フォルダは read_memory（読むだけ）と remember（clipboard.md に足すだけ）からしか触らせない。
+長期記憶を書き換えるのは蒸留だけ。Diff は出さない [C8]。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import fnmatch
+import os
+import shlex
+import subprocess
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Awaitable, Callable, Optional
+
+from . import errors, memory
+from .adapters import ToolCall, ToolResult, ToolSpec
+from .characters import Character
+
+MAX_READ_CHARS = 60_000
+MAX_OUTPUT_CHARS = 20_000
+MAX_SEARCH_HITS = 100
+MAX_IMAGE_BYTES = 5_000_000
+IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif",
+               ".webp": "image/webp"}
+CHAT_TOOLS = {"read_artifact", "list_files", "search_files", "open_in_artifact", "remember", "read_memory",
+              "distill", "web_search", "web_fetch", "view_image", "set_reminder"}
+WEB_TOOLS = {"web_search", "web_fetch"}
+WRITE_TOOLS = {"write_artifact", "edit_artifact", "run_cmd"}  # auto 部屋で作業モデルへ切り替えるきっかけ
+
+SPECS: list[ToolSpec] = [
+    ToolSpec(
+        "read_artifact",
+        "ワークスペース内のファイルを読む。行番号つきで返す。",
+        {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "ワークスペースからの相対パス"},
+                "start_line": {"type": "integer"},
+                "end_line": {"type": "integer"},
+            },
+            "required": ["path"],
+        },
+    ),
+    ToolSpec(
+        "write_artifact",
+        "ワークスペース内にファイルを新規作成する、または全体を上書きする。",
+        {
+            "type": "object",
+            "properties": {"path": {"type": "string"}, "content": {"type": "string"}},
+            "required": ["path", "content"],
+        },
+    ),
+    ToolSpec(
+        "edit_artifact",
+        "ワークスペース内のファイルの一部を置き換える。old はファイル内で1回だけ出てくる文字列にする。",
+        {
+            "type": "object",
+            "properties": {"path": {"type": "string"}, "old": {"type": "string"}, "new": {"type": "string"}},
+            "required": ["path", "old", "new"],
+        },
+    ),
+    ToolSpec(
+        "run_cmd",
+        "コマンドを実行する。cwd はワークスペース内。標準出力と標準エラーと終了コードを返す。",
+        {
+            "type": "object",
+            "properties": {
+                "command": {"type": "string"},
+                "cwd": {"type": "string", "description": "ワークスペースからの相対パス"},
+                "timeout_sec": {"type": "integer"},
+            },
+            "required": ["command"],
+        },
+    ),
+    ToolSpec(
+        "distill",
+        "今のルームの手元メモを長期記憶へ蒸留する。話の区切りや「おやすみ」の時に使う。",
+        {"type": "object", "properties": {}},
+    ),
+    ToolSpec(
+        "git_commit",
+        "ワークスペースが git 管理下の時だけ、変更をコミットする。",
+        {
+            "type": "object",
+            "properties": {
+                "message": {"type": "string"},
+                "paths": {"type": "array", "items": {"type": "string"}},
+            },
+            "required": ["message"],
+        },
+    ),
+    ToolSpec(
+        "list_files",
+        "ワークスペース内のファイルを glob で一覧する（例: **/*.md）。",
+        {"type": "object", "properties": {"glob": {"type": "string"}}, "required": ["glob"]},
+    ),
+    ToolSpec(
+        "search_files",
+        "ワークスペース内のテキストファイルを全文検索する。ヒットした行をパスと行番号つきで返す。",
+        {
+            "type": "object",
+            "properties": {"query": {"type": "string"}, "glob": {"type": "string"}},
+            "required": ["query"],
+        },
+    ),
+    ToolSpec(
+        "open_in_artifact",
+        "ユーザーの画面（アーティファクト画面）にファイルを開いて見せる。",
+        {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string"},
+                "start_line": {"type": "integer"},
+                "end_line": {"type": "integer"},
+            },
+            "required": ["path"],
+        },
+    ),
+    ToolSpec(
+        "remember",
+        "絶対に忘れたくない約束・好み・決めたこと（「これ覚えて」など）を、クリップボードにピン留めする。"
+        "1〜2文で。次の蒸留で長期記憶へ移る。",
+        {
+            "type": "object",
+            "properties": {
+                "text": {"type": "string", "description": "覚えておくこと（1〜2文、250文字まで）"},
+                "tag": {"type": "string", "description": "promise / preference / project / emotion / general"},
+                "priority": {"type": "string", "enum": ["normal", "high"]},
+            },
+            "required": ["text"],
+        },
+    ),
+    ToolSpec(
+        "read_memory",
+        "自分の記憶ファイル（long_term_memory / 20_INTERPRETATION / 10_SOURCE / 手元メモ / クリップボード）の"
+        "指定した行を読む。読むだけ。発言の前に付く「記憶のしおり候補」の場所をそのまま渡せる。1回80行まで。",
+        {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "キャラフォルダからの相対パス（例: long_term_memory/projects/x.md）"},
+                "start_line": {"type": "integer"},
+                "end_line": {"type": "integer"},
+            },
+            "required": ["path"],
+        },
+    ),
+    ToolSpec(
+        "web_search",
+        "ウェブで調べる。最新の情報や知らないことを聞かれた時に使う。まとめと出典 URL を返す。",
+        {"type": "object", "properties": {"query": {"type": "string", "description": "調べること"}},
+         "required": ["query"]},
+    ),
+    ToolSpec(
+        "web_fetch",
+        "http(s) の URL のページを読んで本文のテキストを返す。",
+        {"type": "object", "properties": {"url": {"type": "string"}}, "required": ["url"]},
+    ),
+    ToolSpec(
+        "view_image",
+        "ワークスペース内の画像（png / jpg / gif / webp）を見る。",
+        {"type": "object", "properties": {"path": {"type": "string", "description": "ワークスペースからの相対パス"}},
+         "required": ["path"]},
+    ),
+    ToolSpec(
+        "set_reminder",
+        "決めた時間に、このルームでユーザーに話しかける。「〇時に起こして」「30分後に言って」などと頼まれたら必ず呼ぶ（呼ばないと届かない）。"
+        "at は「30分後」「+2h」「21:00」「明日 8:00」「2026-11-20 09:30」のどれかの形（ユーザーの PC の時刻）。",
+        {"type": "object", "properties": {"at": {"type": "string"}, "text": {"type": "string", "description": "その時に話すこと"}},
+         "required": ["at", "text"]},
+    ),
+]
+
+# 個チャで、まだ呼び方が決まっていない（Stage A の）キャラにだけ出す [F5]
+NICKNAME_SPECS: list[ToolSpec] = [
+    ToolSpec(
+        "propose_nickname",
+        "ユーザーが自分の呼び方を指定した時（「〇〇って呼んで」「名前は〇〇だよ」など）にだけ呼ぶ。"
+        "呼んだら、その呼び方でいいかユーザーに1回だけ確認する。まだ呼び方は変えない。",
+        {"type": "object", "properties": {"nickname": {"type": "string", "description": "指定された呼び方"}},
+         "required": ["nickname"]},
+    ),
+    ToolSpec(
+        "confirm_nickname",
+        "propose_nickname で確認した呼び方に、ユーザーが答えた時に呼ぶ。いいと言ったら accepted=true、"
+        "違う・やめてと言ったら accepted=false。",
+        {"type": "object", "properties": {"accepted": {"type": "boolean"}}, "required": ["accepted"]},
+    ),
+]
+SPEC_BY_NAME = {s.name: s for s in SPECS + NICKNAME_SPECS}
+
+
+@dataclass
+class ToolContext:
+    character: Character
+    room_id: str
+    workspace: Path
+    run_cmd_policy: str = "allow_all"
+    run_cmd_allowlist: list[str] = field(default_factory=list)
+    run_cmd_timeout: int = 120
+    request_distill: Optional[Callable[[], None]] = None
+    open_artifact: Optional[Callable[[dict[str, Any]], Awaitable[None] | None]] = None
+    request_approval: Optional[Callable[[dict[str, Any]], Awaitable[bool]]] = None
+    nickname_tools: bool = False
+    on_unlock: Optional[Callable[[str], None]] = None
+    web_enabled: bool = True
+    web_search_backend: str = "auto"
+    web_search_model: Optional[str] = None
+    web_fetch_max_chars: int = 20_000
+    reminders: Any = None  # reminders.ReminderStore（無ければ set_reminder は出さない）
+    pipes: Any = None  # toxic_pipes.ToxicPipes（remember / read_memory）
+
+
+class ToolError(Exception):
+    pass
+
+
+def safe_path(workspace: Path, rel: str) -> Path:
+    """ワークスペースの外に出るパスは F042。"""
+    root = workspace.resolve()
+    p = Path(rel)
+    target = (p if p.is_absolute() else root / p).resolve()
+    if target != root and root not in target.parents:
+        errors.minor("M040", "tools", "path", rel, "outside_workspace")
+        raise ToolError(f"F042 path_safety_failure: ワークスペースの外は触れない（{rel}）")
+    return target
+
+
+def _rel(workspace: Path, p: Path) -> str:
+    return p.resolve().relative_to(workspace.resolve()).as_posix()
+
+
+def _truncate(text: str, limit: int) -> str:
+    return text if len(text) <= limit else text[:limit] + f"\n…（{len(text) - limit} 文字省略）"
+
+
+def _is_text(p: Path) -> bool:
+    try:
+        with p.open("rb") as fh:
+            return b"\0" not in fh.read(2048)
+    except OSError:
+        return False
+
+
+class Toolbox:
+    def __init__(self, ctx: ToolContext):
+        self.ctx = ctx
+        self.used_write_tool = False
+
+    @property
+    def specs(self) -> list[ToolSpec]:
+        return SPECS
+
+    def specs_for(self, kind: str, *, auto: bool = False) -> list[ToolSpec]:
+        """作業モデル（と auto 部屋）は全部。対話モデルは読む・覚える・見せる・蒸留だけ。"""
+        specs = SPECS if kind == "work" or auto else [s for s in SPECS if s.name in CHAT_TOOLS]
+        if not self.ctx.web_enabled:
+            specs = [s for s in specs if s.name not in WEB_TOOLS]
+        if self.ctx.reminders is None:
+            specs = [s for s in specs if s.name != "set_reminder"]
+        if self.ctx.nickname_tools:
+            specs = specs + NICKNAME_SPECS
+        return specs
+
+    async def run(self, call: ToolCall) -> ToolResult:
+        fn = getattr(self, f"_t_{call.name}", None)
+        if fn is None:
+            return ToolResult(call.call_id, call.name, f"そんなツールはない: {call.name}", True)
+        if call.name in WRITE_TOOLS:
+            self.used_write_tool = True
+        try:
+            result = fn(**call.args)
+            if asyncio.iscoroutine(result):
+                result = await result
+            if isinstance(result, tuple):  # (文, 画像) を返すツール
+                text, images = result
+                return ToolResult(call.call_id, call.name, str(text), images=list(images))
+            return ToolResult(call.call_id, call.name, str(result))
+        except ToolError as exc:
+            return ToolResult(call.call_id, call.name, str(exc), True)
+        except TypeError as exc:
+            return ToolResult(call.call_id, call.name, f"引数が違う: {exc}", True)
+        except OSError as exc:
+            return ToolResult(call.call_id, call.name, f"ファイル操作に失敗: {exc}", True)
+
+    # ---- ファイル
+
+    def _t_read_artifact(self, path: str, start_line: int | None = None, end_line: int | None = None) -> str:
+        p = safe_path(self.ctx.workspace, path)
+        if not p.is_file():
+            raise ToolError(f"ファイルがない: {path}")
+        lines = p.read_text(encoding="utf-8", errors="replace").splitlines()
+        s = max(1, int(start_line or 1))
+        e = min(len(lines), int(end_line or len(lines)))
+        body = "\n".join(f"{i:>5}\t{lines[i - 1]}" for i in range(s, e + 1))
+        return _truncate(f"{_rel(self.ctx.workspace, p)} (L{s}-L{e} / {len(lines)}行)\n{body}", MAX_READ_CHARS)
+
+    def _t_write_artifact(self, path: str, content: str) -> str:
+        p = safe_path(self.ctx.workspace, path)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        existed = p.exists()
+        p.write_text(content, encoding="utf-8")
+        return f"{'上書き' if existed else '作成'}した: {_rel(self.ctx.workspace, p)}（{len(content)} 文字）"
+
+    def _t_edit_artifact(self, path: str, old: str, new: str) -> str:
+        p = safe_path(self.ctx.workspace, path)
+        if not p.is_file():
+            raise ToolError(f"ファイルがない: {path}")
+        text = p.read_text(encoding="utf-8")
+        n = text.count(old)
+        if n == 0:
+            raise ToolError("old がファイルに見つからない")
+        if n > 1:
+            raise ToolError(f"old が {n} 回出てくる。1回だけになるよう前後を足して")
+        p.write_text(text.replace(old, new, 1), encoding="utf-8")
+        return f"置き換えた: {_rel(self.ctx.workspace, p)}"
+
+    def _t_list_files(self, glob: str = "**/*") -> str:
+        root = self.ctx.workspace.resolve()
+        hits = [p for p in sorted(root.glob(glob)) if p.is_file() and ".git" not in p.parts]
+        if not hits:
+            return "（該当なし）"
+        lines = [_rel(root, p) for p in hits[:500]]
+        more = f"\n…ほか {len(hits) - 500} 件" if len(hits) > 500 else ""
+        return "\n".join(lines) + more
+
+    def _t_search_files(self, query: str, glob: str = "**/*") -> str:
+        root = self.ctx.workspace.resolve()
+        hits: list[str] = []
+        for p in sorted(root.glob(glob)):
+            if not p.is_file() or ".git" in p.parts or not _is_text(p):
+                continue
+            try:
+                for i, line in enumerate(p.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+                    if query in line:
+                        hits.append(f"{_rel(root, p)}:{i}: {line.strip()[:200]}")
+                        if len(hits) >= MAX_SEARCH_HITS:
+                            return "\n".join(hits) + "\n…（多すぎるので打ち切り）"
+            except OSError:
+                continue
+        return "\n".join(hits) if hits else "（該当なし）"
+
+    async def _t_open_in_artifact(self, path: str, start_line: int | None = None, end_line: int | None = None) -> str:
+        p = safe_path(self.ctx.workspace, path)
+        if not p.exists():
+            raise ToolError(f"ファイルがない: {path}")
+        payload: dict[str, Any] = {"path": _rel(self.ctx.workspace, p)}
+        if start_line:
+            payload["range"] = {"start_line": int(start_line), "end_line": int(end_line or start_line)}
+        if self.ctx.open_artifact:
+            r = self.ctx.open_artifact(payload)
+            if asyncio.iscoroutine(r):
+                await r
+        return f"画面に開いた: {payload['path']}"
+
+    def _t_view_image(self, path: str):
+        p = safe_path(self.ctx.workspace, path)
+        if not p.is_file():
+            raise ToolError(f"ファイルがない: {path}")
+        mime = IMAGE_TYPES.get(p.suffix.lower())
+        if not mime:
+            raise ToolError(f"見られる画像は {' / '.join(sorted(IMAGE_TYPES))} だけ: {path}")
+        size = p.stat().st_size
+        if size > MAX_IMAGE_BYTES:
+            raise ToolError(f"画像が大きすぎる（{size // 1000} KB、{MAX_IMAGE_BYTES // 1_000_000} MB まで）")
+        return f"画像: {_rel(self.ctx.workspace, p)}（{size // 1000} KB）", [(mime, p.read_bytes())]
+
+    # ---- ウェブ
+
+    async def _t_web_search(self, query: str) -> str:
+        from . import web
+
+        if not self.ctx.web_enabled:
+            raise ToolError("ウェブは設定で切ってある")
+        try:
+            return _truncate(await web.search(query, backend=self.ctx.web_search_backend,
+                                              model=self.ctx.web_search_model), MAX_OUTPUT_CHARS)
+        except web.WebError as exc:
+            raise ToolError(str(exc))
+
+    async def _t_web_fetch(self, url: str) -> str:
+        from . import web
+
+        if not self.ctx.web_enabled:
+            raise ToolError("ウェブは設定で切ってある")
+        try:
+            return await asyncio.to_thread(web.fetch, url, max_chars=self.ctx.web_fetch_max_chars)
+        except web.WebError as exc:
+            raise ToolError(str(exc))
+
+    # ---- リマインダー
+
+    def _t_set_reminder(self, at: str, text: str) -> str:
+        from .reminders import parse_when
+
+        if self.ctx.reminders is None:
+            raise ToolError("リマインダーは設定で切ってある")
+        try:
+            when = parse_when(at)
+            r = self.ctx.reminders.add(self.ctx.character.character_id, self.ctx.room_id, when, text)
+        except ValueError as exc:
+            raise ToolError(str(exc))
+        return f"{r.at_text()} に話しかける（id={r.reminder_id}）。TTL が動いている間だけ届く。"
+
+    # ---- コマンド
+
+    def _in_allowlist(self, command: str) -> bool:
+        try:
+            head = shlex.split(command)[0]
+        except (ValueError, IndexError):
+            return False
+        return any(fnmatch.fnmatch(head, pat) or fnmatch.fnmatch(command, pat) for pat in self.ctx.run_cmd_allowlist)
+
+    async def _cmd_allowed(self, command: str, cwd: str) -> bool:
+        """allow_all：全部通す / allowlist：一覧だけ / ask：一覧にあれば通し、ほかはユーザーに聞く。"""
+        policy = self.ctx.run_cmd_policy
+        if policy == "allow_all":
+            return True
+        if self._in_allowlist(command):
+            return True
+        if policy == "ask" and self.ctx.request_approval is not None:
+            return await self.ctx.request_approval({
+                "tool": "run_cmd", "command": command, "cwd": cwd,
+                "character_id": self.ctx.character.character_id,
+                "speaker_name": self.ctx.character.display_name, "room_id": self.ctx.room_id,
+            })
+        return False
+
+    async def _t_run_cmd(self, command: str, cwd: str | None = None, timeout_sec: int | None = None) -> str:
+        wd = safe_path(self.ctx.workspace, cwd or ".")
+        if not await self._cmd_allowed(command, _rel(self.ctx.workspace, wd) or "."):
+            if self.ctx.run_cmd_policy == "ask":
+                raise ToolError(f"ユーザーが実行を断った（または返事がなかった）: {command}")
+            raise ToolError(f"run_cmd は今の設定（{self.ctx.run_cmd_policy}）では実行できない: {command}")
+        timeout = int(timeout_sec or self.ctx.run_cmd_timeout)
+
+        def _run() -> subprocess.CompletedProcess:
+            return subprocess.run(
+                command, shell=True, cwd=str(wd), capture_output=True, timeout=timeout,
+                text=True, encoding="utf-8", errors="replace", env={**os.environ},
+            )
+
+        try:
+            proc = await asyncio.to_thread(_run)
+        except subprocess.TimeoutExpired:
+            raise ToolError(f"{timeout} 秒で止めた: {command}")
+        out = f"exit={proc.returncode}\n--- stdout ---\n{proc.stdout}\n--- stderr ---\n{proc.stderr}"
+        return _truncate(out, MAX_OUTPUT_CHARS)
+
+    async def _t_git_commit(self, message: str, paths: list[str] | None = None) -> str:
+        root = self.ctx.workspace.resolve()
+        if not (root / ".git").exists():
+            raise ToolError("ワークスペースが git 管理下じゃない")
+        targets = [_rel(root, safe_path(root, p)) for p in (paths or [])] or ["-A"]
+
+        def _git(*args: str) -> subprocess.CompletedProcess:
+            return subprocess.run(["git", *args], cwd=str(root), capture_output=True, text=True,
+                                  encoding="utf-8", errors="replace")
+
+        add = await asyncio.to_thread(_git, "add", *targets)
+        if add.returncode != 0:
+            raise ToolError(f"git add 失敗: {add.stderr.strip()}")
+        commit = await asyncio.to_thread(_git, "commit", "-m", message)
+        if commit.returncode != 0:
+            raise ToolError(f"git commit 失敗: {(commit.stdout + commit.stderr).strip()}")
+        return commit.stdout.strip().splitlines()[0] if commit.stdout.strip() else "コミットした"
+
+    # ---- 記憶
+
+    def _t_distill(self) -> str:
+        if self.ctx.request_distill is None:
+            raise ToolError("今は蒸留できない")
+        self.ctx.request_distill()
+        return "このターンが終わったら蒸留する"
+
+    def _t_propose_nickname(self, nickname: str) -> str:
+        if not self.ctx.nickname_tools:
+            raise ToolError("今は呼び方を変えられない")
+        try:
+            name = memory.propose_nickname(self.ctx.character, nickname)
+        except ValueError as exc:
+            raise ToolError(str(exc))
+        return f"候補を覚えた。まだ呼び方は変えていない。「{name}って呼んでいい？」とユーザーに1回だけ確認して。"
+
+    def _t_confirm_nickname(self, accepted: bool) -> str:
+        if not self.ctx.nickname_tools:
+            raise ToolError("今は呼び方を変えられない")
+        try:
+            state = memory.confirm_nickname(self.ctx.character, bool(accepted))
+        except ValueError as exc:
+            raise ToolError(str(exc))
+        if not accepted:
+            return "取り消した。呼び方はそのまま。"
+        if self.ctx.on_unlock:
+            self.ctx.on_unlock(state["nickname"])
+        return f"解禁した。これからユーザーを「{state['nickname']}」と呼ぶ（個チャのプライベートモード）。"
+
+    def _t_remember(self, text: str, tag: str = "general", priority: str = "normal") -> str:
+        res = self.ctx.pipes.clip_remember(note=text, tag=tag, priority=priority)
+        if not res.get("ok"):
+            code = res.get("code")
+            if code:
+                errors.minor(code, "tools", "remember", self.ctx.character.character_id, str(res.get("message", "")))
+            raise ToolError(f"{code or ''} {res.get('message', '覚えられなかった')}".strip())
+        return "覚えた（クリップボードにピン留めした）" + ("。長かったので後ろを切った" if res.get("truncated") else "")
+
+    def _t_read_memory(self, path: str, start_line: int = 1, end_line: int = 40) -> str:
+        res = self.ctx.pipes.read_memory(path, start_line=start_line, end_line=end_line)
+        if not res.get("ok"):
+            code = str(res.get("code") or "")
+            if code == "F042":
+                errors.minor("M040", "tools", "read_memory", path, "outside_memory")
+            elif code:
+                errors.minor(code, "tools", "read_memory", path, "not_found")
+            raise ToolError(f"{code} {res.get('message', '')}".strip())
+        head = f"{res['path']}（L{res['start_line']}-L{res['end_line']} / 全{res['total_lines']}行）"
+        tail = f"\n…続きは start_line={res['next_start_line']}" if res.get("has_more") else ""
+        return f"{head}\n{res['content']}{tail}"
