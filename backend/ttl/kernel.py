@@ -430,10 +430,7 @@ class Kernel:
         hint_block = pipes.bookmark_hint.format_hint_block(pipes.find_bookmark_hints(heard))
         toolbox = self._toolbox(turn, char)
         tools = toolbox.specs_for(kind, auto=room.purpose == "custom" and room.model == "auto")
-        # 「30分後に言って」は set_reminder を必ず呼ばせる（対話モデルは呼ばずに「言ってあげる」とだけ返しがち）
-        force_tool = "set_reminder" if any(t.name == "set_reminder" for t in tools) and any(
-            m.get("kind") == "user" and reminders_mod.looks_like_reminder_request(str(m.get("text", ""))) for m in new_msgs
-        ) else None
+        force_tool = _force_tool(tools, new_msgs, state)
         prompt = f"{hint_block}\n\n{heard}" if hint_block else heard
 
         turn_id = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:4]
@@ -653,6 +650,26 @@ class Kernel:
             if await self.run_distill(char, reason="idle"):
                 out.append(char.character_id)
         return out
+
+
+def _force_tool(tools: list[Any], new_msgs: list[dict[str, Any]], state: dict[str, Any]) -> Optional[str]:
+    """対話モデルが呼ばずに口だけで済ませがちなツールを、当たったメッセージの時だけ必ず呼ばせる。
+
+    * 「30分後に言って」→ set_reminder
+    * 「〇〇って呼んで」→ propose_nickname／確認待ちに「うん」「違う」→ confirm_nickname
+    """
+    names = {t.name for t in tools}
+    texts = [str(m.get("text", "")) for m in new_msgs if m.get("kind") == "user"]
+    if not texts:
+        return None
+    if "confirm_nickname" in names and state.get("pending_nickname") and any(
+            memory.looks_like_nickname_answer(t) for t in texts):
+        return "confirm_nickname"
+    if "propose_nickname" in names and any(memory.looks_like_nickname_request(t) for t in texts):
+        return "propose_nickname"
+    if "set_reminder" in names and any(reminders_mod.looks_like_reminder_request(t) for t in texts):
+        return "set_reminder"
+    return None
 
 
 def _format_attachment(a: dict[str, Any]) -> str:

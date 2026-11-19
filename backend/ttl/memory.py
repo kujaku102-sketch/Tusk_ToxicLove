@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 from datetime import datetime
 from pathlib import Path
@@ -155,6 +156,23 @@ def clean_nickname(name: str) -> str:
     for ch in "/\\:*?<>|":
         name = name.replace(ch, "")
     return name.strip(". ")[:NICKNAME_MAX]
+
+
+# 対話モデルは propose/confirm_nickname を呼ばずに口だけで呼び方を変えがちなので、
+# kernel がこの2つで当たったメッセージだけツールを必ず呼ばせる
+_ASK_NICKNAME = re.compile(r"って呼んで|と呼んで|呼び方は|名前は\S+?(?:だよ|です|ね|。|$)")
+_ANSWER_NICKNAME = re.compile(
+    r"^\s*(?:うん|はい|いいよ|いい|おk|ok|おけ|オッケー|それで|そう|お願い|よろしく|いや|ううん|違う|ちがう|だめ|ダメ|やめ|やだ|no|yes)",
+    re.IGNORECASE,
+)
+
+
+def looks_like_nickname_request(text: str) -> bool:
+    return bool(_ASK_NICKNAME.search(text))
+
+
+def looks_like_nickname_answer(text: str) -> bool:
+    return bool(_ANSWER_NICKNAME.search(text))
 
 
 def propose_nickname(char: Character, name: str) -> str:
