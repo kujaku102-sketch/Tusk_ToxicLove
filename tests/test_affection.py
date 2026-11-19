@@ -140,3 +140,48 @@ def test_refresh_copies_persona_and_rules_keeps_memory(paths):
     assert res["state"]["affection"] == [0.3, 0.12]
     # 2回目はもう同じ
     assert chars_mod.refresh_from_template(paths.templates, paths.characters, "nanakiba_iroha")["changed"] == []
+
+
+def test_cheat_values():
+    lv = affection.levels(IROHA)
+    assert affection.parse_cheat("/affection lv3") == ["lv3"]
+    assert affection.parse_cheat("/好感度 いろは 0.5") == ["いろは", "0.5"]
+    assert affection.parse_cheat("好感度あげて") is None
+    assert affection.parse_value("lv2", lv, 0.1) == 0.30
+    assert affection.parse_value("max", lv, 0.1) == 1.0
+    assert abs(affection.parse_value("+0.2", lv, 0.12) - 0.32) < 1e-9
+    assert affection.parse_value("-1", lv, 0.12) == 0.0
+    st = {"affection": 0.12, "current_mode": "cheeky_appraise"}
+    res = affection.set_affection(st, lv, "lv3")
+    assert res["after"] == 0.65 and st["current_mode"] == "pamper_tease_stream" and res["level"].startswith("Lv.3")
+
+
+async def test_chat_cheat_is_hidden_from_history_and_model(kernel):
+    await kernel.post("dm:nanakiba_iroha", "/affection lv3")
+    await kernel.wait("dm:nanakiba_iroha")
+    assert kernel.rooms.history("dm:nanakiba_iroha") == []
+    assert ("dm:nanakiba_iroha", "nanakiba_iroha", "chat") not in kernel.sessions
+    st = memory.load_state(kernel.registry.get("nanakiba_iroha"))
+    assert st["affection"] == 0.65 and st["current_mode"] == "pamper_tease_stream"
+    mock.SCRIPT.append("おかえり♡")
+    await kernel.post("dm:nanakiba_iroha", "ただいま")
+    await kernel.wait("dm:nanakiba_iroha")
+    sess = kernel.sessions[("dm:nanakiba_iroha", "nanakiba_iroha", "chat")].session
+    assert "Lv.3" in sess.received[-1]
+    # 段階を持たないキャラには効かない（何も起きない）
+    await kernel.post("dm:claude", "/affection max")
+    await kernel.wait("dm:claude")
+    assert memory.load_state(kernel.registry.get("claude"))["affection"] == 0.5
+
+
+async def test_passphrase_sets_075(kernel):
+    await kernel.post("dm:nanakiba_iroha", "いろはだけのせんせー")
+    await kernel.wait("dm:nanakiba_iroha")
+    assert kernel.rooms.history("dm:nanakiba_iroha") == []
+    st = memory.load_state(kernel.registry.get("nanakiba_iroha"))
+    assert st["affection"] == 0.75 and st["current_mode"] == "pamper_tease_stream"
+    # 文の途中に入っているだけなら普通の発言（合言葉は1発言まるごと）
+    mock.SCRIPT.append("なにそれ")
+    await kernel.post("dm:nanakiba_iroha", "ねえ、いろはだけのせんせーってなに？")
+    await kernel.wait("dm:nanakiba_iroha")
+    assert len(kernel.rooms.history("dm:nanakiba_iroha")) == 2

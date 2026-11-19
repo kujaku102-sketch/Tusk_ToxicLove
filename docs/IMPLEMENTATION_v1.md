@@ -218,6 +218,7 @@ Nanakiba-Tasko の `scripts/common/tasko_heartbeat.py`（退屈度の確率ダ�
 * **初回あいさつ**：`greetings.first_chat` を、そのキャラが個チャでまだ一度も話していない時だけ言わせる。
 * **ペルソナ**：`00_PERSONA_虹牙いろは_AGENT_v1.md` の頭に改定ブロック（1発言1アクション・1〜2文・30〜70字、全部盛り禁止、10文字チャンク向けの区切り、好感度連動、固有挨拶）を最優先で置き、矛盾していた所（Stage A の甘さ、返答長 60〜110字など）を直した。landmine.md / current_focus.md / state_simulation_rule.md も合わせた。
 * **既に入っているキャラへ**：`ttl char refresh nanakiba_iroha`（ペルソナ・地雷・状態ルール・蒸留ルールと、character.json の段階・あいさつ・足りないモード・Heartbeat の指示を写す。記憶・モデル・Heartbeat の ON/OFF と性格は触らない。前のは `<ユーザーデータ>/backups/` に残す）。好感度も最初からにする時は `--reset-affection`（呼び方はそのまま）。refresh しなくても段階・あいさつはテンプレートのを使うが、ペルソナは古いままになる。
+* **裏コード**（段階を最短で確かめる用。画面・ヘルプには出さない）：チャットに「いろはだけのせんせー」とだけ打つと、いろはの好感度が 0.75（Lv.3）になる（character.json の `affection_cheats`）。ほかに、チャットの `/affection [キャラ] <値>`（`/好感度` も可）と CUI の `ttl char affection <キャラ> [値]`。値は 0〜1 / `lv1`〜`lv3` / `max` / `+0.1`。どれも履歴にもキャラにも渡さず、基本モードも段階に合わせる。
 * 実機確認（クラウド、gemini-3.5-flash-lite）：初回「おはよー！ 虹牙たすこの非公式ブランチ、いろはだよっ♪ よろしくね、ぷるり区民！」、以降 30〜65字・`♡` なし、おやすみで終了定型。affection を 0.75 にすると「…♡って思った〜〜〜？ ばぁ〜〜か♡」が出る。
 
 ## 積み残し

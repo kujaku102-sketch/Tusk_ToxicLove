@@ -137,7 +137,7 @@ def migrate_layout(char: Character) -> None:
 # クリップボード・日記）は触らない。上書きする前の物は backups/<キャラ>-<日時>/ に残す。
 REFRESH_DIRS = ("00_AGENT", "10_SOURCE", "20_INTERPRETATION")
 REFRESH_FILES = ("focus_cache/landmine.md", "focus_cache/state_simulation_rule.md", "focus_cache/distillation_rule.md")
-REFRESH_META_KEYS = ("affection_levels", "affection_growth", "greetings")
+REFRESH_META_KEYS = ("affection_levels", "affection_growth", "greetings", "affection_cheats")
 REFRESH_HEARTBEAT_KEYS = ("directives", "anxiety_directives")  # ON/OFF・性格・上限はユーザーが決めたまま
 
 

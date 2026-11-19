@@ -338,6 +338,26 @@ def _char(args: argparse.Namespace) -> int:
         _out(f"作った: {root}")
         _out("  ペルソナは 00_AGENT/00_PERSONA_*.md に書く。地雷は focus_cache/landmine.md。")
         return _enable_after_create(kernel, args.id, args.no_enable)
+    if args.action == "affection":  # 裏コード（ヘルプには出さない）
+        from . import affection, memory
+
+        char = kernel.registry.get(args.id) or kernel.registry.resolve(args.id)
+        if char is None:
+            _out(errors.minor_line("M040", "cli", "affection", args.id, "not_loaded"))
+            return 1
+        if not args.value:
+            st = memory.load_state(char)
+            lv = affection.level_for(affection.levels(char.meta, kernel._template_meta(char.character_id)),
+                                     float(st.get("affection") or 0.0)) or {}
+            _out(f"{st.get('affection')}  {lv.get('label', '')}  {st.get('current_mode')}")
+            return 0
+        try:
+            res = kernel.set_affection(char.character_id, args.value)
+        except ValueError as exc:
+            _out(errors.minor_line("M040", "cli", "affection", args.id, str(exc)))
+            return 1
+        _out(f"{res['before']} → {res['after']}  {res['level']}  {res['mode']}")
+        return 0
     if args.action == "refresh":
         from .characters import refresh_from_template
 
@@ -748,8 +768,10 @@ def build_parser() -> argparse.ArgumentParser:
     d.add_argument("--char", required=True)
     d.add_argument("--room")
     ch = sub.add_parser("char", help="キャラの一覧・有効化・新規作成")
-    ch.add_argument("action", choices=["list", "enable", "disable", "new", "add", "refresh"])
+    ch.add_argument("action", choices=["list", "enable", "disable", "new", "add", "refresh", "affection"],
+                    metavar="{list,enable,disable,new,add,refresh}")
     ch.add_argument("id", nargs="?", help="キャラID（add の時は取り込むフォルダ）")
+    ch.add_argument("value", nargs="?", help=argparse.SUPPRESS)  # 裏コード：ttl char affection <キャラ> [値]
     ch.add_argument("--name", help="表示名")
     ch.add_argument("--adapter", help="gemini / anthropic")
     ch.add_argument("--alias", action="append", help="@で呼ぶ別名（何回でも）")

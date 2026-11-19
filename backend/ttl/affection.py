@@ -24,6 +24,7 @@ character.json の書き方::
 
 from __future__ import annotations
 
+import re
 import time
 from typing import Any, Optional
 
@@ -107,3 +108,61 @@ def turn_note(meta: dict[str, Any], state: dict[str, Any],
     if greet:
         out.append(f"[このルームで最初のひとこと：ほかの話は足さずに「{greet}」とだけ言う]")
     return "\n".join(out)
+
+
+# ---------------------------------------------------------------- 裏コード（2026-11-19 文豪の指示）
+# 段階を最短で確かめるための隠しコマンド。画面やヘルプには出さない。
+#   合言葉：character.json の affection_cheats（いろはは「いろはだけのせんせー」で 0.75、2026-11-19 文豪の決定）
+#   CUI：ttl char affection <キャラ> [値]      チャット：/affection [キャラ] <値>（「/好感度」でも可）
+#   値：0〜1 の数 / lv1・lv2・lv3（その段階の入口）/ max（1.0）/ +0.1・-0.1（いまから足し引き）
+
+CHEAT_RE = re.compile(r"^\s*/(?:affection|好感度)(?:\s+(.*))?$", re.IGNORECASE)
+
+
+def cheats(meta: dict[str, Any], template_meta: Optional[dict[str, Any]] = None) -> dict[str, float]:
+    """合言葉 → 好感度（character.json の affection_cheats）。チャットにそのまま打つと、その値になる。"""
+    raw = meta.get("affection_cheats")
+    if raw is None and template_meta:
+        raw = template_meta.get("affection_cheats")
+    out = {}
+    for k, v in (raw or {}).items():
+        try:
+            out[str(k).strip()] = float(v)
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
+def parse_cheat(text: str) -> Optional[list[str]]:
+    """チャットの裏コードなら引数（空白区切り）を返す。違えば None。"""
+    m = CHEAT_RE.match(text or "")
+    return None if m is None else (m.group(1) or "").split()
+
+
+def parse_value(raw: str, lvls: list[dict[str, Any]], current: float) -> float:
+    v = raw.strip().lower()
+    if v == "max":
+        return 1.0
+    if v.startswith("lv") and v[2:].isdigit():
+        n = int(v[2:])
+        if not 1 <= n <= len(lvls):
+            raise ValueError(f"lv1〜lv{len(lvls)}")
+        return float(lvls[n - 1].get("min", 0.0))
+    try:
+        num = float(v)
+    except ValueError:
+        raise ValueError("0〜1 の数か lv1〜lv3 / max / +0.1") from None
+    if v[0] in "+-":
+        num = current + num
+    return max(0.0, min(1.0, num))
+
+
+def set_affection(state: dict[str, Any], lvls: list[dict[str, Any]], raw: str) -> dict[str, Any]:
+    """affection を直接書き換えて、段階の基本モードにも合わせる。前後を返す。"""
+    before = float(state.get("affection") or 0.0)
+    after = round(parse_value(raw, lvls, before), 4)
+    state["affection"] = after
+    follow_mode(state, lvls)
+    lv = level_for(lvls, after) or {}
+    return {"before": before, "after": after, "level": lv.get("label", ""), "mode": state.get("current_mode")}
+

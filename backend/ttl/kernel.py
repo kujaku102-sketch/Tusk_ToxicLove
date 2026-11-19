@@ -344,6 +344,12 @@ class Kernel:
             raise errors.TTLError("F280", "router", "post", f"room_not_found:{room_id}")
         if room_id in self.runs:
             await self.cancel(room_id)
+        if kind == "user" and not attachments:
+            res = self._affection_cheat(room, text)
+            if res is not False:  # 裏コード：好感度を直接動かす。履歴にもキャラにも渡さない
+                done: asyncio.Future = asyncio.get_running_loop().create_future()
+                done.set_result(res)
+                return done  # type: ignore[return-value]
         attachments = list(attachments or [])
         images = self._attachment_images(room, attachments)
         body = text
@@ -536,6 +542,53 @@ class Kernel:
         """蒸留の後など、記憶ファイルが書き換わった時に作り直させる。"""
         for key in [k for k in self.pipes if k[0] == char_id]:
             del self.pipes[key]
+
+    def _affection_cheat(self, room: Room, text: str) -> Any:
+        """裏コード。裏コードでなければ False、裏コードなら結果（失敗は None、issues.log に M040）。
+
+        * 合言葉：character.json の affection_cheats（例：「いろはだけのせんせー」→ 0.75）。その部屋のキャラのもの。
+        * /affection [キャラ] <値>（「/好感度」でも可）。個チャならキャラは省略できる。
+        """
+        said = (text or "").strip()
+        for cid in room.members:
+            char = self.registry.get(cid)
+            if char is None:
+                continue
+            value = affection.cheats(char.meta, self._template_meta(cid)).get(said)
+            if value is not None:
+                return self._try_set_affection(room, cid, str(value))
+        args = affection.parse_cheat(said)
+        if args is None:
+            return False
+        if len(args) == 1 and room.kind == "private" and room.members:
+            return self._try_set_affection(room, room.members[0], args[0])
+        if len(args) == 2:
+            char = self.registry.resolve(args[0])
+            if char is not None and char.character_id in room.members:
+                return self._try_set_affection(room, char.character_id, args[1])
+        errors.minor("M040", "router", "affection_cheat", room.room_id, "usage:/affection [キャラ] <値>")
+        return None
+
+    def _try_set_affection(self, room: Room, char_id: str, raw: str) -> Optional[dict[str, Any]]:
+        try:
+            return self.set_affection(char_id, raw)
+        except ValueError as exc:
+            errors.minor("M040", "router", "affection_cheat", room.room_id, str(exc))
+            return None
+
+    def set_affection(self, char_id: str, raw: str) -> dict[str, Any]:
+        """好感度を直接書き換える（裏コード）。段階の無いキャラは ValueError。"""
+        char = self.registry.get(char_id)
+        if char is None:
+            raise ValueError(f"not_found:{char_id}")
+        lvls = affection.levels(char.meta, self._template_meta(char_id))
+        if not lvls:
+            raise ValueError(f"no_affection_levels:{char_id}")
+        state = memory.load_state(char)
+        res = affection.set_affection(state, lvls, raw)
+        memory.save_state(char, state)
+        self.emit("character.affection", {"character_id": char_id, **res})
+        return res
 
     def _member_names(self, room: Room) -> list[str]:
         names = []
