@@ -112,6 +112,10 @@ def build_system_context(
     if model_kind == "work":
         parts.append("【作業モード】ワークスペースのファイルを読む・書く・コマンドを実行するツールを使える。"
                      "作業は確実に、話し方はいつものキャラのまま。")
+    else:
+        parts.append("【ツール】雑談中でも、ワークスペースのファイルを読む・書く・コマンドを実行するツールを使える。"
+                     "頼まれた時や話に必要な時だけ使って、ふだんは会話を優先する。")
+    parts.append("【絵】絵や画像を頼まれたら generate_image を呼ぶ（描くのは専用の画像モデルなので、自分で描けなくても断らない）。")
     if recent:
         lines = [f"{m.get('name', m.get('speaker'))}: {m.get('text', '')}" for m in recent]
         parts.append("# このルームの直近の会話\n" + "\n".join(lines))

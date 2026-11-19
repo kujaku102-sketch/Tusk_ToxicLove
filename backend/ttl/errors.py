@@ -58,6 +58,7 @@ CODES: dict[str, str] = {
     "M202": "context_cache_unavailable",
     "M300": "web_fetch_blocked",
     "M301": "web_search_failed",
+    "M302": "image_generate_failed",
     "M320": "reminder_fired_late",
     "M330": "voice_transcribe_failed",
 }

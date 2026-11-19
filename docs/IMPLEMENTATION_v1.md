@@ -64,7 +64,7 @@ backend/ttl/
 * **`web_search` / `web_fetch`**：検索は各社の検索付きモデルに頼む形。`tools.web.search = auto` なら Gemini のキーがあれば Google 検索、無ければ Claude の web_search（`web_search_20260209`）。まとめと出典 URL をキャラに返す。`web_fetch` は http(s) だけ、ローカル・社内向けのアドレス（127.0.0.1 のカーネル自身の API を含む）は読まない（M300、リダイレクト先も確かめる）。HTML は本文のテキストにして `tools.web.fetch_max_chars`（既定2万字）で切る。`tools.web.enabled = false` で両方消える。
 * **`view_image`**：ワークスペース内の png / jpg / gif / webp（5MB まで）。Claude はツール結果の中に画像を入れ、Gemini は関数の答えの後ろに画像を付けて渡す。
 * **`set_reminder`**：`at` は「30分後」「+2h」「1時間半後」「21:00」「明日 8:00」「明日 午後3時半」「2026-11-20 09:30」を読む（PC の時刻）。ユーザーデータの `reminders.json` に貯めて、カーネルが動いている間（`ttl serve` か `ttl chat`）に20秒ごとに見回り、時刻が来たらそのキャラがそのルームで話しかける。止まっていた間に過ぎた分は次の起動で「遅れた」と言って話す（M320）。`ttl reminder list | cancel <id>`、API は `reminder.list` / `reminder.cancel`、イベントは `reminder.fired`。
-* 対話モデルにも `view_image` / `set_reminder` を出す（読むだけ・話しかけるだけなので）。`web_search` / `web_fetch` は 2026-11-19 から作業モデルだけ。
+* 対話モデルにも全部のツールを出す（2026-11-19 後半から。違いはモデルの強さだけ）。
 
 ## Agent ループの切替（2026-11-19、たすこの追加設計メモ §1）
 
@@ -73,6 +73,9 @@ backend/ttl/
 * ツールの往復に上限（`agent.max_steps.chat` 3 / `.work` 24）。前は上限に着くと最後のツール結果への返事を読まずに抜けて、返事が消えていた。今は上限後の呼び出しに「上限」と返して言葉で答えさせる（2回まで、M282）。
 * `policy = ask` の時、読むだけのコマンドは聞かずに通す（`tools.run_cmd.read_only_auto`）。危ないコマンドの一覧で弾くのではなく、通していいものを決め打ちにしている（`;` `&&` `|` `>` `$()` などが入ったら聞く）。
 * ■（cancel）で run_cmd のコマンド自体も止める。前は待つのをやめるだけで、子プロセスは最後まで動いていた。POSIX はプロセスグループごと、Windows は `taskkill /T`。
+
+* **見直し（2026-11-19 後半、文豪）**：雑談と作業の違いはモデルの強さだけにした。対話モデルにも作業と同じツール（書き込み・コマンド・git・web・アーティファクト）を渡し、往復の上限もどちらも 24。雑談の初期文脈には「ツールは頼まれた時や必要な時だけ使う」と一言入れる。auto 部屋で書き込み・コマンドを使ったら作業モデルへ引き継ぐ動きはそのまま。確認ダイアログと ■ も変わらない。
+* **画像生成（`generate_image`）**：会話モデル（雑談でも作業でも、Gemini でも Claude でも）とは別に、Gemini の画像専用モデル（`tools.image.model`、既定 `gemini-3.1-flash-image`）をツールから呼ぶ。ワークスペースに保存して右の画面に開き、描いた画像はキャラにも返す。`source` に画像を渡すと描き直し。「〜描いて」「画像生成して」のような頼みは、対話モデルが口だけで断らないよう `generate_image` を必ず呼ばせる。GEMINI_API_KEY が無い・描けない時は M302。`tools.image.enabled = false` で消える。
 
 ## ToxicPipes（記憶パイプ）
 

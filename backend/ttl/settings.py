@@ -23,14 +23,16 @@ DEFAULTS: dict[str, Any] = {
         "recent_messages": 20,
         "rotate_ratio": 0.7,
     },
-    # 1回の発言でツールを呼べる往復の数。対話は記憶を引く往復だけ、作業はじっくり
-    "agent": {"max_steps": {"chat": 3, "work": 24}},
+    # 1回の発言でツールを呼べる往復の数。雑談も作業も同じ（違いはモデルの強さだけ）
+    "agent": {"max_steps": {"chat": 24, "work": 24}},
     "tools": {
         # read_only_auto：policy が ask の時、読むだけのコマンド（ls、cat、git status など）は聞かずに通す
         "run_cmd": {"policy": "allow_all", "allowlist": [], "read_only_auto": True, "timeout_sec": 120,
                     "ask_timeout_sec": 300},
         # search: auto（Gemini のキーがあれば Google 検索、無ければ Claude の web_search）/ gemini / anthropic / off
         "web": {"enabled": True, "search": "auto", "search_model": None, "fetch_max_chars": 20000},
+        # generate_image（Gemini の画像モデル。GEMINI_API_KEY が要る）
+        "image": {"enabled": True, "model": "gemini-3.1-flash-image"},
     },
     "reminders": {"enabled": True, "check_interval_sec": 20},
     # 放っておかれたキャラが個チャで自分から話しかける（backend/ttl/heartbeat.py）。
@@ -74,6 +76,10 @@ class Settings:
         if self.path.exists():
             raw = json.loads(self.path.read_text(encoding="utf-8") or "{}")
             self.data = _merge(DEFAULTS, raw)
+            # 前の既定（雑談3／作業24）のまま保存されていたら、今の既定（どちらも24）に読み替える
+            steps = (self.data.get("agent") or {}).get("max_steps") or {}
+            if steps.get("chat") == 3 and steps.get("work") == 24:
+                steps["chat"] = 24
         else:
             self.data = copy.deepcopy(DEFAULTS)
 

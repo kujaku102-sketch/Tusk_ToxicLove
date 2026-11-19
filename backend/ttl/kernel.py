@@ -619,8 +619,7 @@ class Kernel:
                         calls.append(d.tool_call)
                 return calls
 
-            auto_room = room.purpose == "custom" and room.model == "auto"
-            max_steps = self._max_steps("work" if auto_room else kind)  # auto 部屋は対話でも全ツールなので作業の上限
+            max_steps = self._max_steps(kind)
             steps = 0
             refused = 0
             calls = await consume(live.session.send(prompt, tools, force_tool=force_tool, images=images))
@@ -669,7 +668,7 @@ class Kernel:
         return said
 
     def _max_steps(self, kind: str) -> int:
-        default = MAX_TOOL_ROUNDS if kind == "work" else 3
+        default = MAX_TOOL_ROUNDS
         try:
             return max(1, int(self.settings.get(f"agent.max_steps.{kind}", default)))
         except (TypeError, ValueError):
@@ -721,6 +720,8 @@ class Kernel:
             web_search_backend=str(self.settings.get("tools.web.search", "auto")),
             web_search_model=self.settings.get("tools.web.search_model"),
             web_fetch_max_chars=int(self.settings.get("tools.web.fetch_max_chars", 20000)),
+            image_enabled=bool(self.settings.get("tools.image.enabled", True)),
+            image_model=str(self.settings.get("tools.image.model") or "gemini-3.1-flash-image"),
             reminders=self.reminders if self.settings.get("reminders.enabled", True) else None,
         )
         return Toolbox(ctx)
@@ -1042,6 +1043,10 @@ def _force_tool(tools: list[Any], new_msgs: list[dict[str, Any]], state: dict[st
         return "propose_nickname"
     if "set_reminder" in names and any(reminders_mod.looks_like_reminder_request(t) for t in texts):
         return "set_reminder"
+    from .tools import looks_like_image_request
+
+    if "generate_image" in names and any(looks_like_image_request(t) for t in texts):
+        return "generate_image"  # 対話モデルが「描けない」と断らないように（描くのは専用の画像モデル）
     if has_hints and "read_memory" in names and any(looks_like_recall_question(t) for t in texts):
         return "read_memory"
     return None
