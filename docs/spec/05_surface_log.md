@@ -72,7 +72,7 @@ flowchart LR
 | `turn_end` | 話し終えた時 | `turn_id`, `reason`（`done` / `cancel` / `error`） |
 | `cancel` | 割り込みで止めた時 `[B7]` | `room_id`, `turn_id`。ボイス拡張は再生中の音を止める |
 | `attachment` | コード・表・URL を抜いた時 | `turn_id`, `kind`（`code` / `table` / `link`）, `path?`, `preview` |
-| `room_change` | ユーザーが表示ルームを切り替えた時 | `room_id`, `members[]`。立ち絵の出し入れ用 |
+| `room_change` | ユーザーが表示ルームを切り替えた時（画面が `room.focus` を送る） | `room_id`, `members[]`。立ち絵の出し入れ用 |
 | `cut` | 蒸留でログを切る直前 | `reason: "distilled"` |
 
 ## 4. ログの寿命 `[E3]`

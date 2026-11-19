@@ -394,3 +394,34 @@ async def test_gemini_cache_used_and_rest_goes_first(kernel):
     s2 = gemini.GeminiSession(Client(), spec)
     await s2._ensure_chat([])
     assert "cache_si" not in seen and seen["config"].cached_content == "cachedContents/abc"
+
+
+# ---------------------------------------------------------------- 画面の配線
+
+
+def test_gui_scripts_and_ids_are_wired():
+    """index.html が読む script があり、JS が $("id") で触る要素が index.html にある。TypeScript・ES モジュールは使わない。"""
+    import re
+    from pathlib import Path
+
+    src = Path(__file__).resolve().parents[1] / "src"
+    html = (src / "index.html").read_text(encoding="utf-8")
+    scripts = re.findall(r'<script src="([^"]+)"', html)
+    assert "js/panels.js" in scripts and "js/voice.js" in scripts and "js/preview.js" in scripts
+    ids = set(re.findall(r'id="([^"]+)"', html))
+    for name in scripts:
+        js = (src / name).read_text(encoding="utf-8")
+        assert not re.search(r"^\s*(import|export)\s", js, re.M), name
+        for used in re.findall(r'\$\("([\w-]+)"\)', js):
+            assert used in ids, f"{name}: #{used}"
+    assert not list(src.rglob("*.ts"))
+
+
+def test_extension_set_over_ws(kernel, paths):
+    _ext(paths, "reader", "log_reader", sends_events=["touch"], capabilities=["post_ext_event"])
+    with TestClient(create_app(kernel)) as client:
+        with client.websocket_connect("/ws") as ws:
+            rows = _ws_call(ws, 1, "extension.set", extension_id="reader", enabled=True)["result"]
+            assert {r["extension_id"]: r["enabled"] for r in rows}["reader"] is True
+    assert kernel.ext.can_send("reader", "touch")
+    assert kernel.settings.get("extensions.enabled") == ["reader"]

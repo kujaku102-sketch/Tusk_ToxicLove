@@ -73,7 +73,10 @@ flowchart LR
 | `room.history` | `room_id`, `before?`, `limit?` | 表示用の履歴 |
 | `room.cancel` | `room_id` | 生成中の発言を止める `[B7]` |
 | `room.create` | `room_id`, `display_name?`, `members[]`, `purpose?`, `model?` | グループルームを作る（`purpose` は chat / work、`model` は chat / work / auto） |
-| `character.list` / `character.enable` / `character.create` | … | キャラの一覧・有効化・新規作成 `[F3]`（create は `aliases[]`, `model_chat?`, `model_work?`, `first_person?`, `call_user?`, `enable?` も取る） |
+| `room.update` | `room_id` ＋ 変える項目 | 作った後で部屋の設定を変える（03 §1.1）。グループは `display_name` / `members` / `purpose` / `model` / `order` / `a2a` / `talk_screen` / `workspace` / `icon`、個チャは `purpose` / `model` / `order` / `talk_screen` / `workspace`。`null` はキャラの初期値に戻す（個チャ） |
+| `room.delete` | `room_id` | グループを消す（会話履歴のファイルは残す。同じIDで作り直せば戻る）。個チャは消せない |
+| `room.focus` | `room_id` | 画面が表示ルームを切り替えた。表面ログに `room_change` を書く（05 §3） |
+| `character.list` / `character.enable` / `character.disable` / `character.create` | … | キャラの一覧・有効化・新規作成 `[F3]`（create は `aliases[]`, `model_chat?`, `model_work?`, `first_person?`, `call_user?`, `enable?` も取る） |
 | `character.import` | `path`, `character_id?`, `enable?` | 育成キットなどで作ったキャラフォルダを取り込む |
 | `memory.status` / `memory.init` / `memory.sync` | `remote?` / `create?` | 記憶の GitHub 同期（04 §4） |
 | `reminder.list` / `reminder.cancel` | `character_id?` / `reminder_id` | `set_reminder` で入ったリマインダー |
@@ -81,10 +84,15 @@ flowchart LR
 | `settings.get` / `settings.set` | `key`, `value` | 設定 |
 | `artifact.open` | `path`, `range?` | アーティファクト画面にファイルを開かせる |
 | `approval.respond` | `request_id`, `approved` | `approval.request` への答え（run_cmd の実行前確認） |
-| `workspace.list` | — | ワークスペースのファイル一覧（`.git` は除く、2000件まで）。アーティファクト画面のファイル一覧用 |
-| `workspace.read` | `path` | ファイルを読む（2MB まで、テキストだけ。改行はそのまま）。大きすぎ・バイナリは `text: null` と `reason` |
-| `workspace.write` | `path`, `text` | ファイルを書く（親フォルダも作る、改行はそのまま）。アーティファクト画面の保存 |
-| `gui.config` | — | 画面が最初に聞くこと（`monaco_base`：手元の Monaco の置き場、無ければ null。`workspace`：ワークスペースの絶対パス）。Tauri の殻はカーネルと別オリジンなので REST でなくこれを使う |
+| `workspace.list` | `workspace?` / `room_id?` | ワークスペースのファイル一覧（`.git` は除く、2000件まで）。アーティファクト画面のファイル一覧用 |
+| `workspace.read` | `path`, `workspace?` / `room_id?` | ファイルを読む（2MB まで、テキストだけ。改行はそのまま）。大きすぎ・バイナリは `text: null` と `reason`。画像（png / jpg / gif / webp / svg / bmp、8MB まで）は `reason: "image"` と `data_url`（プレビュー用） |
+| `workspace.write` | `path`, `text`, `workspace?` / `room_id?` | ファイルを書く（親フォルダも作る、改行はそのまま）。アーティファクト画面の保存 |
+| `workspace.roots` / `workspace.add` / `workspace.remove` | — / `name`, `path` / `name` | ワークスペースの一覧・登録・登録を外す（§4。外してもフォルダは消さない） |
+| `talk_screen.list` / `talk_screen.read` / `talk_screen.save` | — / `name` / `name`, `css` | トーク画面の一覧・中身・保存（09 §2。保存はユーザーデータにだけ） |
+| `keys.status` / `keys.set` | — / `name`, `value` | API キーが入っているか（値は返さない、末尾4文字だけ）・保存（`ttl setup` と同じ置き場。空で消す） |
+| `voice.transcribe` | `data`（data: URL か base64）, `mime` | 🎤 の音声を文字にする（Gemini、`voice.model`、失敗は M330）。文字は画面が入力欄に入れる |
+| `extension.list` / `extension.set` | — / `extension_id`, `enabled` | 拡張機能の一覧（宣言の問題も）と有効化（06 §3） |
+| `gui.config` | — | 画面が最初に聞くこと（`monaco_base`：手元の Monaco の置き場、無ければ null。`workspace`：既定のワークスペースの絶対パス。`workspaces`：名前 → 絶対パス）。Tauri の殻はカーネルと別オリジンなので REST でなくこれを使う |
 
 **カーネル → クライアント（イベント）**
 
@@ -93,13 +101,14 @@ flowchart LR
 | `turn.start` | `room_id`, `turn_id`, `speaker` |
 | `speech.chunk` | 表面ログの1レコードと同じ中身（整形済み） `[E4]` |
 | `turn.end` | `turn_id`, `reason`（`done` / `cancel` / `error`） |
-| `artifact.open` | キャラが `open_in_artifact` を呼んだ時 |
+| `artifact.open` | キャラが `open_in_artifact` を呼んだ時（`path`, `range?`, `room_id`, `workspace`） |
+| `room.updated` / `room.deleted` | `room.update` / `room.delete` の後（中身はルーム定義 / `room_id`） |
 | `approval.request` | `request_id`, `timeout_sec`, `command`, `cwd`, `character_id`, `room_id`（`tools.run_cmd.policy = ask` の時） |
 | `approval.done` | `request_id`, `approved`, `room_id`（答え・時間切れのどちらでも出る。画面は確認ダイアログを閉じる） |
 | `reminder.fired` | `reminder_id`, `room_id`, `character_id`, `text`, `late` |
 | `notice` | Tusk_core 書式の `[TUSK_MINOR_ISSUE]` / `[TUSK_FORCE_STOP]` を UI 向けに整えたもの |
 
-`workspace.*` のパスはワークスペースからの相対で、外（`../` や絶対パス）は断る（ツールの `safe_path` と同じ判定）。
+`workspace.*` のパスはワークスペースからの相対で、外（`../` や絶対パス）は断る（ツールの `safe_path` と同じ判定）。どのワークスペースかは `workspace`（名前）か `room_id`（そのルームのワークスペース）で選び、どちらも無ければ `default`。
 
 REST は `/api/health`・`/api/rooms`・`/api/rooms/{id}/history`・`/api/rooms/{id}/post`・`/api/gui/config`（`gui.config` と同じ中身）・`/api/talk_screens/{名前}`（トーク画面の CSS、09 §1）。画面（既定は仮 GUI の `gui/mock/`、`TTL_GUI` で本番の `src/` も配れる）は `/gui/` で配り、`/` はそこへ飛ばす。手元に Monaco があれば `/vendor/monaco/` で配る。
 
@@ -123,7 +132,10 @@ ttl gui                           # 仮 GUI をブラウザで開く（カーネ
 ttl chat --char iroha             # いろはと個チャ
 ttl chat --room dev-meeting       # グループルームに参加
 ttl distill --char iroha          # 手動蒸留
-ttl char list | enable <id> | new <id>
+ttl char list | enable <id> | disable <id> | new <id>
+ttl room set <id> key=value...    # 部屋の設定を変える（room.update と同じ）
+ttl room rm <id>                  # グループを消す
+ttl workspace list | add <名前> <絶対パス> | rm <名前>
 ttl config get <key> | set <key> <value>
 ```
 
@@ -141,6 +153,7 @@ ttl config get <key> | set <key> <value>
 | 配布物 | インストール先 | `templates/characters/`（初期キャラのいろは等）、本体 exe |
 
 * ワークスペースは設定から変更・追加できる。複数ある場合はルームごとに既定を1つ選べる。
+    * `settings.json` の `workspaces` に `名前: 絶対パス` で持つ（`default` を書けば既定の場所も変えられる）。ルームの `workspace` に名前を入れると、そのルームの Tools（読み書き・コマンド・検索）と画面のファイル一覧がそこを使う。知らない名前なら `default`（M040）。
 * 配布物のキャラはテンプレート扱いで、初回起動時にユーザーデータへコピーして、そこで育てる `[D6]`。
 * 対象 OS は Windows 11 優先、macOS/Linux は動けばよい扱い `[A1]`。パスは OS ごとの標準位置へ読み替える。
 

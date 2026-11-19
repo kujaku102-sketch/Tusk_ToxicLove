@@ -163,6 +163,13 @@ async def dispatch(kernel: Kernel, cmd: str, args: dict[str, Any]) -> Any:
         return {"text": text}
     if cmd == "extension.list":
         return kernel.ext.list()
+    if cmd == "extension.set":
+        enabled = [e for e in kernel.settings.get("extensions.enabled", []) if e != args["extension_id"]]
+        if args.get("enabled"):
+            enabled.append(args["extension_id"])
+        kernel.settings.set("extensions.enabled", enabled)
+        kernel.ext = type(kernel.ext).load(kernel.paths.extensions, enabled)
+        return kernel.ext.list()
     raise ValueError(f"unknown_command:{cmd}")
 
 

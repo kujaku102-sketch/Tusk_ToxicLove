@@ -19,6 +19,7 @@ Core.onOpen = async () => {
     const want = state.current || load("room");
     await selectRoom(roomOf(want) ? want : (state.rooms[0] || {}).room_id);
     refreshFiles();
+    refreshReminders();
   } catch (e) {
     console.warn("[TTL] 起動に失敗:", e);
   }
@@ -77,6 +78,7 @@ Core.onEvent = (ev, d) => {
     refreshRooms();
     refreshFilesSoon();
     reloadOpenFile();
+    refreshReminders();
   } else if (ev === "distill.start") {
     addSys(rid, "moon", el("span", "pending", charName(d.character_id)));
   } else if (ev === "distill.end") {
@@ -86,13 +88,18 @@ Core.onEvent = (ev, d) => {
   } else if (ev === "notice") {
     addSys(null, null, d.line);
   } else if (ev === "artifact.open") {
-    refreshFiles().then(() => openFile(d.path, d.range));
+    refreshFiles().then(() => openFile(d.path, d.range, d.workspace));
   } else if (ev === "approval.request") {
     requestApproval(d);
   } else if (ev === "approval.done") {
     approvalDone(d);
   } else if (ev === "reminder.fired") {
     addSys(rid, "bell", d.text);
+    refreshReminders();
+  } else if (ev === "room.updated" || ev === "room.deleted") {
+    refreshRooms().then(() => {
+      if (!roomOf(state.current) && state.rooms[0]) selectRoom(state.rooms[0].room_id);
+    });
   }
   renderBusy();
   renderRooms();

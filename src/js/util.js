@@ -16,6 +16,9 @@ const state = {
   files: [],
   wsRoot: "",
   talkScreen: null,
+  wsName: null,              // 右画面のファイル一覧が見ているワークスペース（ルームの workspace）
+  fileWs: null,              // 開いているファイルのワークスペース
+  preview: false,            // Markdown をプレビューで見る
 };
 
 function el(tag, cls, text) {

@@ -1,0 +1,659 @@
+// 設定まわりの画面：ルーム設定・キャラ・設定（キー／部屋の既定／コマンド実行／ワークスペース／記憶の保管庫／拡張／トーク画面）・リマインダー。
+// 文字は少なく、アイコン・色・形で見せる（説明はマウスを乗せると出る）。中身の判断はカーネル。
+"use strict";
+
+// ------------------------------------------------------------ トーク画面の色見本
+
+const screens = { list: [], vars: new Map() };  // name -> {var: value}
+
+function parseVars(css) {
+  const out = {};
+  const re = /(--[\w-]+)\s*:\s*([^;]+);/g;
+  let m;
+  while ((m = re.exec(css))) out[m[1]] = m[2].trim();
+  return out;
+}
+
+async function loadScreens(force) {
+  if (screens.list.length && !force) return screens.list;
+  screens.list = await Core.call("talk_screen.list");
+  await Promise.all(screens.list.map(async (t) => {
+    try { screens.vars.set(t.name, parseVars((await Core.call("talk_screen.read", { name: t.name })).css)); }
+    catch (_) { screens.vars.set(t.name, {}); }
+  }));
+  return screens.list;
+}
+
+function swatch(name, active, onPick) {
+  const v = { ...(screens.vars.get("vanilla") || {}), ...(screens.vars.get(name) || {}) };
+  const b = el("button", "swatch" + (active ? " on" : ""));
+  b.type = "button";
+  b.title = name;
+  b.style.setProperty("--sw-bg", v["--talk-bg"] || "#f5f6f8");
+  b.style.setProperty("--sw-accent", v["--talk-accent"] || "#4a7bd0");
+  b.style.setProperty("--sw-bubble", v["--talk-bubble-char-bg"] || "#fff");
+  b.append(el("i"), el("span", null, name));
+  b.onclick = () => onPick(name, b);
+  return b;
+}
+
+function pickOne(box, btn) {
+  for (const x of box.querySelectorAll(".swatch")) x.classList.toggle("on", x === btn);
+}
+
+// ------------------------------------------------------------ ルーム設定
+
+const rs = { room: null, screen: null, confirmDelete: false };
+
+async function openRoomSettings() {
+  const r = roomOf(state.current);
+  if (!r || !Core.ws) return;
+  rs.room = r;
+  rs.confirmDelete = false;
+  const f = $("form-rs");
+  f.reset();
+  $("rs-err").textContent = "";
+  const group = r.kind === "group";
+  for (const n of document.querySelectorAll("#dlg-rs .group-only")) n.hidden = !group;
+  $("rs-avatar").replaceChildren(roomAvatar(r));
+  const name = $("rs-name");
+  name.value = r.display_name;
+  name.readOnly = !group;
+  name.tabIndex = group ? 0 : -1;
+  // メンバー
+  const box = $("rs-members");
+  box.replaceChildren();
+  box.hidden = !group;
+  if (group) {
+    for (const c of state.chars.filter((x) => x.enabled || r.members.includes(x.character_id))) {
+      const b = el("button", "mtoggle" + (r.members.includes(c.character_id) ? " on" : ""));
+      b.type = "button";
+      b.dataset.id = c.character_id;
+      b.title = c.display_name;
+      b.append(avatar(c.character_id, charName(c.character_id)), el("span", null, charName(c.character_id)));
+      b.onclick = () => b.classList.toggle("on");
+      box.append(b);
+    }
+  }
+  f.elements.purpose.value = r.purpose || "chat";
+  f.elements.model.value = r.model || "chat";
+  $("rs-model").hidden = f.elements.purpose.value !== "custom";
+  f.elements.order.value = r.order || "";
+  const a2a = r.a2a || {};
+  let defaults = {};
+  try { defaults = (await Core.call("settings.get", { key: "router.a2a" })) || {}; } catch (_) { /* 既定値で */ }
+  f.elements.a2a.checked = a2a.enabled != null ? a2a.enabled : defaults.enabled !== false;
+  f.elements.max_hops.value = a2a.max_hops != null ? a2a.max_hops : (defaults.max_hops != null ? defaults.max_hops : 4);
+  // トーク画面
+  rs.screen = talkScreenName(r.talk_screen);
+  const sw = $("rs-screens");
+  sw.replaceChildren();
+  try {
+    await loadScreens(true);
+    for (const t of screens.list) sw.append(swatch(t.name, t.name === rs.screen, (n, b) => { rs.screen = n; pickOne(sw, b); }));
+  } catch (_) { /* 古いカーネル */ }
+  // ワークスペース
+  const sel = $("rs-ws");
+  sel.replaceChildren();
+  try {
+    const roots = await Core.call("workspace.roots");
+    for (const [n, p] of Object.entries(roots)) {
+      const o = el("option", null, n === "default" ? `— ${p}` : `${n}  ${p}`);
+      o.value = n;
+      sel.append(o);
+    }
+  } catch (_) { /* 古いカーネル */ }
+  sel.value = r.workspace || "default";
+  syncDelete();
+  $("dlg-rs").showModal();
+}
+
+function syncDelete() {
+  const b = $("rs-delete");
+  b.classList.toggle("armed", rs.confirmDelete);
+  b.replaceChildren(icon(rs.confirmDelete ? "check" : "trash"));
+  b.title = rs.confirmDelete ? "消す（もう一度）" : "消す";
+}
+
+async function saveRoomSettings(ev) {
+  ev.preventDefault();
+  const r = rs.room;
+  const f = $("form-rs").elements;
+  const changes = { purpose: f.purpose.value, talk_screen: rs.screen, workspace: f.workspace.value || "default" };
+  if (changes.purpose === "custom") changes.model = f.model.value;
+  if (r.kind === "group") {
+    changes.display_name = f.display_name.value.trim();
+    changes.members = [...$("rs-members").querySelectorAll(".mtoggle.on")].map((b) => b.dataset.id);
+    changes.order = f.order.value || null;
+    changes.a2a = { enabled: f.a2a.checked, max_hops: Number(f.max_hops.value) || 0 };
+  } else if (talkScreenName(r.talk_screen) === rs.screen) {
+    delete changes.talk_screen;
+  }
+  try {
+    await Core.call("room.update", { room_id: r.room_id, ...changes });
+    $("dlg-rs").close();
+    state.talkScreen = null;  // 同じ名前でも中身が変わっているかもしれない
+    await refreshRooms();
+    await selectRoom(r.room_id);
+  } catch (e) {
+    $("rs-err").textContent = e.message;
+  }
+}
+
+async function deleteRoom() {
+  if (!rs.confirmDelete) { rs.confirmDelete = true; syncDelete(); return; }
+  try {
+    await Core.call("room.delete", { room_id: rs.room.room_id });
+    $("dlg-rs").close();
+    await refreshRooms();
+    const first = state.rooms[0];
+    if (first) selectRoom(first.room_id);
+  } catch (e) { $("rs-err").textContent = e.message; }
+}
+
+// ------------------------------------------------------------ キャラ
+
+async function openChars() {
+  if (!Core.ws) return;
+  showCharForm(null);
+  await renderChars();
+  $("dlg-chars").showModal();
+}
+
+async function renderChars() {
+  state.chars = await Core.call("character.list");
+  const ul = $("char-list");
+  ul.replaceChildren(...state.chars.map((c) => {
+    const li = el("li", "char" + (c.enabled ? " on" : ""));
+    li.title = `${c.display_name} · ${c.character_id}`;
+    const info = el("div", "char-info");
+    info.append(el("b", null, c.display_name));
+    const meta = el("div", "char-meta");
+    const ad = { gemini: ["g", "G"], anthropic: ["c", "C"] }[c.adapter] || ["x", String(c.adapter || "?").slice(0, 1).toUpperCase()];
+    const badge = el("span", "brand-" + ad[0], ad[1]);
+    badge.title = c.adapter;
+    meta.append(badge);
+    meta.append(el("span", "mono", c.model_chat || ""));
+    if (c.model_work && c.model_work !== c.model_chat) meta.append(icon("work"), el("span", "mono", c.model_work));
+    info.append(meta);
+    const sw = el("label", "toggle");
+    sw.title = c.enabled ? "外す" : "使う";
+    const box = el("input");
+    box.type = "checkbox";
+    box.checked = c.enabled;
+    box.onchange = async () => {
+      sw.classList.add("busy");
+      try {
+        await Core.call(box.checked ? "character.enable" : "character.disable", { character_id: c.character_id });
+        await renderChars();
+        await refreshRooms();
+        if (!roomOf(state.current) && state.rooms[0]) selectRoom(state.rooms[0].room_id);
+        else renderRooms();
+      } catch (e) { box.checked = !box.checked; sw.title = e.message; }
+      sw.classList.remove("busy");
+    };
+    sw.append(box, el("i"));
+    li.append(avatar(c.character_id, charName(c.character_id)), info, sw);
+    return li;
+  }));
+}
+
+function showCharForm(which) {
+  $("form-char").hidden = which !== "new";
+  $("form-import").hidden = which !== "import";
+  $("char-list").hidden = !!which;
+  $("chars-btns").hidden = !!which;
+  if (which === "new") {
+    $("form-char").reset();
+    $("nc-err").textContent = "";
+    syncNewAvatar();
+    $("form-char").elements.display_name.focus();
+  }
+  if (which === "import") {
+    $("form-import").reset();
+    $("ni-err").textContent = "";
+    $("form-import").elements.path.focus();
+  }
+}
+
+function syncNewAvatar() {
+  const f = $("form-char").elements;
+  const id = f.character_id.value.trim() || "new";
+  $("nc-avatar").replaceWith(avatar(id, f.display_name.value.trim() || "?"));
+  const a = document.querySelector("#form-char .row .avatar");
+  a.id = "nc-avatar";
+}
+
+async function createChar(ev) {
+  ev.preventDefault();
+  const f = new FormData($("form-char"));
+  const args = {
+    character_id: f.get("character_id").trim(),
+    display_name: f.get("display_name").trim(),
+    adapter: f.get("adapter"),
+    aliases: f.get("aliases").split(/[,、\s]+/).map((x) => x.trim()).filter(Boolean),
+    first_person: f.get("first_person").trim() || null,
+    call_user: f.get("call_user").trim() || null,
+    enable: true,
+  };
+  if (state.chars.some((c) => c.character_id === args.character_id)) { $("nc-err").textContent = "ID 重複"; return; }
+  try {
+    const res = await Core.call("character.create", args);
+    showCharForm(null);
+    await renderChars();
+    await refreshRooms();
+    selectRoom(`dm:${res.character_id}`);
+  } catch (e) { $("nc-err").textContent = e.message.includes(args.character_id) ? "ID 重複" : e.message; }
+}
+
+async function importChar(ev) {
+  ev.preventDefault();
+  const path = new FormData($("form-import")).get("path").trim();
+  try {
+    const res = await Core.call("character.import", { path, enable: true });
+    showCharForm(null);
+    await renderChars();
+    await refreshRooms();
+    selectRoom(`dm:${res.character_id}`);
+  } catch (e) { $("ni-err").textContent = e.message; }
+}
+
+// ------------------------------------------------------------ 設定
+
+async function openSettings(tab) {
+  if (!Core.ws) return;
+  setTab(tab || load("setTab") || "keys");
+  $("dlg-settings").showModal();
+}
+
+function setTab(name) {
+  for (const b of document.querySelectorAll(".set-tabs [data-set]")) b.classList.toggle("active", b.dataset.set === name);
+  for (const p of document.querySelectorAll(".set-body [data-pane]")) p.hidden = p.dataset.pane !== name;
+  store("setTab", name);
+  const load = { keys: loadKeys, general: loadGeneral, cmd: loadCmd, ws: loadWs, memory: loadMemory, ext: loadExt, screens: loadScreenEditor }[name];
+  if (load) load().catch((e) => console.warn("[TTL]", e));
+}
+
+// 設定をすぐ書く（保存ボタンは置かない）。書けたら一瞬だけ印を出す
+async function setKey(key, value, node) {
+  try {
+    await Core.call("settings.set", { key, value });
+    if (node) flash(node, "ok");
+  } catch (e) {
+    if (node) { flash(node, "bad"); node.title = e.message; }
+  }
+}
+
+function flash(node, cls) {
+  node.classList.remove("ok", "bad");
+  void node.offsetWidth;
+  node.classList.add(cls);
+  setTimeout(() => node.classList.remove(cls), 1200);
+}
+
+// --- キー（環境変数。値は画面に返ってこない）
+
+async function loadKeys() {
+  const rows = await Core.call("keys.status");
+  $("set-keys").replaceChildren(...rows.map((k) => {
+    const row = el("form", "key-row" + (k.set ? " set" : ""));
+    row.title = k.name;
+    const dot = el("i", "dot");
+    dot.title = k.hint;
+    const name = el("b", null, k.label.replace(/（.*?）/, ""));
+    const input = el("input");
+    input.type = "password";
+    input.autocomplete = "off";
+    input.placeholder = k.set ? "••••" + (k.hint.match(/…(.{4})/) || ["", ""])[1] : k.name;
+    const ok = el("button", "icon");
+    ok.title = "保存";
+    ok.append(icon("check"));
+    const del = el("button", "icon");
+    del.type = "button";
+    del.title = "消す";
+    del.append(icon("trash"));
+    del.hidden = !k.set;
+    row.onsubmit = async (e) => {
+      e.preventDefault();
+      if (!input.value.trim()) return;
+      try { await Core.call("keys.set", { name: k.name, value: input.value.trim() }); input.value = ""; await loadKeys(); }
+      catch (err) { flash(row, "bad"); row.title = err.message; }
+    };
+    del.onclick = async () => {
+      try { await Core.call("keys.set", { name: k.name, value: "" }); await loadKeys(); }
+      catch (err) { flash(row, "bad"); row.title = err.message; }
+    };
+    row.append(dot, name, input, ok, del);
+    return row;
+  }));
+}
+
+// --- 部屋の既定（ルームで上書きしていない時に使う）
+
+async function loadGeneral() {
+  const s = await Core.call("settings.get");
+  const router = s.router || {};
+  for (const r of document.querySelectorAll('input[name="g-order"]')) {
+    r.checked = r.value === (router.order || "member_order");
+    r.onchange = () => setKey("router.order", r.value, r.closest(".seg"));
+  }
+  const a2a = router.a2a || {};
+  $("g-a2a").checked = a2a.enabled !== false;
+  $("g-a2a").onchange = () => setKey("router.a2a.enabled", $("g-a2a").checked, $("g-a2a").parentNode);
+  $("g-hops").value = a2a.max_hops != null ? a2a.max_hops : 4;
+  $("g-hops").onchange = () => setKey("router.a2a.max_hops", Number($("g-hops").value) || 0, $("g-hops").parentNode);
+  $("g-idle").value = (s.distill || {}).idle_hours || 24;
+  $("g-idle").onchange = () => setKey("distill.idle_hours", Number($("g-idle").value) || 24, $("g-idle").parentNode);
+  $("g-web").checked = ((s.tools || {}).web || {}).enabled !== false;
+  $("g-web").onchange = () => setKey("tools.web.enabled", $("g-web").checked, $("g-web").parentNode);
+  $("g-rem").checked = (s.reminders || {}).enabled !== false;
+  $("g-rem").onchange = () => setKey("reminders.enabled", $("g-rem").checked, $("g-rem").parentNode);
+}
+
+// --- コマンド実行（run_cmd）
+
+async function loadCmd() {
+  const rc = ((await Core.call("settings.get", { key: "tools" })) || {}).run_cmd || {};
+  const syncAllow = () => { $("c-allow").hidden = (document.querySelector('input[name="c-policy"]:checked') || {}).value === "allow_all"; };
+  for (const r of document.querySelectorAll('input[name="c-policy"]')) {
+    r.checked = r.value === (rc.policy || "allow_all");
+    r.onchange = () => { setKey("tools.run_cmd.policy", r.value, r.closest(".seg")); syncAllow(); };
+  }
+  syncAllow();
+  $("c-allow").value = (rc.allowlist || []).join("\n");
+  $("c-allow").onchange = () => setKey("tools.run_cmd.allowlist",
+    $("c-allow").value.split("\n").map((x) => x.trim()).filter(Boolean), $("c-allow"));
+  $("c-timeout").value = rc.timeout_sec || 120;
+  $("c-timeout").onchange = () => setKey("tools.run_cmd.timeout_sec", Number($("c-timeout").value) || 120, $("c-timeout").parentNode);
+  $("c-ask").value = rc.ask_timeout_sec || 300;
+  $("c-ask").onchange = () => setKey("tools.run_cmd.ask_timeout_sec", Number($("c-ask").value) || 300, $("c-ask").parentNode);
+}
+
+// --- ワークスペース
+
+async function loadWs() {
+  const roots = await Core.call("workspace.roots");
+  $("ws-list").replaceChildren(...Object.entries(roots).map(([n, p]) => {
+    const li = el("li");
+    li.append(icon("folder"), el("b", null, n === "default" ? "—" : n), el("span", "mono", p));
+    if (n !== "default") {
+      const x = el("button", "icon xs");
+      x.title = "外す（フォルダは消さない）";
+      x.append(icon("x"));
+      x.onclick = async () => { await Core.call("workspace.remove", { name: n }); loadWs(); };
+      li.append(x);
+    }
+    return li;
+  }));
+}
+
+async function addWs(ev) {
+  ev.preventDefault();
+  const f = new FormData($("form-ws"));
+  try {
+    await Core.call("workspace.add", { name: f.get("name").trim(), path: f.get("path").trim() });
+    $("form-ws").reset();
+    loadWs();
+  } catch (e) { flash($("form-ws"), "bad"); $("form-ws").title = e.message; }
+}
+
+// --- 記憶の保管庫（GitHub の非公開リポ、docs/spec/04 §4）
+
+async function loadMemory() {
+  const st = await Core.call("memory.status");
+  const box = $("mem-status");
+  box.replaceChildren();
+  const on = st.sync === "github" && st.remote;
+  const head = el("div", "mem-head" + (on ? " on" : ""));
+  head.append(icon(on ? "cloud" : "folder"));
+  head.append(el("span", "mono", on ? st.remote : st.path));
+  if (on && st.dirty) { const d = el("span", "badge", String(st.dirty)); d.title = "まだ送っていない変更"; head.append(d); }
+  box.append(head);
+  if (on) {
+    const sync = el("button", "icon");
+    sync.title = "今すぐ送る";
+    sync.append(icon("sync"));
+    sync.onclick = async () => {
+      sync.classList.add("spin");
+      try { await Core.call("memory.sync"); flash(head, "ok"); } catch (e) { $("mem-err").textContent = e.message; }
+      sync.classList.remove("spin");
+      loadMemory();
+    };
+    const off = el("button", "icon");
+    off.title = "ローカルだけにする";
+    off.append(icon("ban"));
+    off.onclick = async () => { await setKey("memory.sync", "local"); loadMemory(); };
+    head.append(sync, off);
+  }
+  $("form-mem").hidden = !!on;
+  $("mem-err").textContent = "";
+  const f = $("form-mem").elements;
+  const syncPh = () => { f.value.placeholder = f.how.value === "remote" ? "https://github.com/<you>/ttl-memory.git" : "ttl-memory"; };
+  for (const r of f.how) r.onchange = syncPh;
+  syncPh();
+}
+
+async function initMemory(ev) {
+  ev.preventDefault();
+  const f = new FormData($("form-mem"));
+  const value = f.get("value").trim();
+  const btn = $("form-mem").querySelector(".primary");
+  btn.disabled = true;
+  btn.classList.add("spin");
+  try {
+    await Core.call("memory.init", f.get("how") === "remote" ? { remote: value } : { create: value });
+    await loadMemory();
+  } catch (e) { $("mem-err").textContent = e.message; }
+  btn.disabled = false;
+  btn.classList.remove("spin");
+}
+
+// --- 拡張機能
+
+async function loadExt() {
+  const rows = await Core.call("extension.list");
+  const ul = $("ext-list");
+  if (!rows.length) { ul.replaceChildren(el("li", "empty", "—")); return; }
+  ul.replaceChildren(...rows.map((x) => {
+    const li = el("li");
+    li.append(icon(x.kind === "module" ? "puzzle" : "pulse"), el("b", null, x.extension_id));
+    if (x.problems.length) {
+      const a = el("span", "warn");
+      a.append(icon("alert"));
+      a.title = x.problems.join("\n");
+      li.append(a);
+    }
+    const sw = el("label", "toggle");
+    const box = el("input");
+    box.type = "checkbox";
+    box.checked = x.enabled;
+    box.onchange = async () => { await Core.call("extension.set", { extension_id: x.extension_id, enabled: box.checked }); loadExt(); };
+    sw.append(box, el("i"));
+    li.append(el("span", "grow"), sw);
+    return li;
+  }));
+}
+
+// --- トーク画面の編集（docs/spec/09）
+
+const TS_VARS = [
+  ["--talk-bg", "color"], ["--talk-bg-image", "text"], ["--talk-text", "color"], ["--talk-accent", "color"],
+  ["--talk-bubble-user-bg", "color"], ["--talk-bubble-user-text", "color"],
+  ["--talk-bubble-char-bg", "color"], ["--talk-bubble-char-text", "color"],
+  ["--talk-bubble-radius", "text"], ["--talk-bubble-shadow", "text"],
+  ["--talk-font-body", "text"], ["--talk-font-name", "text"],
+  ["--talk-name-color", "color"], ["--talk-time-color", "color"], ["--talk-chip-bg", "color"],
+];
+const tse = { name: null, base: {}, vars: {}, creating: false };
+
+async function loadScreenEditor() {
+  await loadScreens(true);
+  const box = $("ts-list");
+  const want = tse.name && screens.vars.has(tse.name) ? tse.name : talkScreenName((roomOf(state.current) || {}).talk_screen);
+  box.replaceChildren(...screens.list.map((t) => swatch(t.name, t.name === want, (n, b) => { pickOne(box, b); editScreen(n); })));
+  editScreen(screens.vars.has(want) ? want : "vanilla");
+}
+
+function editScreen(name, creating) {
+  tse.name = name;
+  tse.creating = !!creating;
+  tse.base = { ...(screens.vars.get(name) || {}) };
+  tse.vars = { ...(screens.vars.get("vanilla") || {}), ...tse.base };
+  document.querySelector(".ts-name").hidden = !creating;
+  $("ts-err").textContent = "";
+  const box = $("ts-vars");
+  box.replaceChildren(...TS_VARS.map(([key, kind]) => {
+    const row = el("label", "ts-var");
+    row.title = key;
+    const short = key.replace("--talk-", "");
+    row.append(el("span", "mono", short));
+    const val = tse.vars[key] || "";
+    if (kind === "color") {
+      const c = el("input");
+      c.type = "color";
+      c.value = toHex(val);
+      const t = el("input", "mono");
+      t.value = val;
+      c.oninput = () => { t.value = c.value; setVar(key, c.value); };
+      t.onchange = () => { c.value = toHex(t.value); setVar(key, t.value.trim()); };
+      row.append(c, t);
+    } else {
+      const t = el("input", "mono wide");
+      t.value = val;
+      t.onchange = () => setVar(key, t.value.trim());
+      row.append(t);
+    }
+    return row;
+  }));
+  preview();
+}
+
+function toHex(v) {
+  const s = String(v || "").trim();
+  if (/^#[0-9a-f]{6}$/i.test(s)) return s;
+  if (/^#[0-9a-f]{3}$/i.test(s)) return "#" + [...s.slice(1)].map((x) => x + x).join("");
+  const m = /rgba?\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)/i.exec(s);
+  if (m) return "#" + [m[1], m[2], m[3]].map((n) => Number(n).toString(16).padStart(2, "0")).join("");
+  return "#000000";
+}
+
+function setVar(key, value) {
+  if (value) tse.vars[key] = value; else delete tse.vars[key];
+  preview();
+}
+
+// 編集中は画面全体にそのまま当てて見せる（閉じたら元のトーク画面に戻す）
+function preview() {
+  let st = document.getElementById("ts-preview");
+  if (!st) { st = el("style"); st.id = "ts-preview"; document.head.append(st); }
+  st.textContent = ":root{" + Object.entries(tse.vars).map(([k, v]) => `${k}:${v.replace(/[;{}<]/g, "")};`).join("") + "}";
+}
+
+function endPreview() {
+  const st = document.getElementById("ts-preview");
+  if (st) st.remove();
+}
+
+function screenCss() {
+  const lines = TS_VARS.map(([k]) => k).filter((k) => tse.vars[k]).map((k) => `  ${k}: ${tse.vars[k]};`);
+  return `/* talk_screens/${tse.name}.css（設定 → トーク画面 で編集） */\n:root {\n${lines.join("\n")}\n}\n`;
+}
+
+async function saveScreen() {
+  let name = tse.name;
+  if (tse.creating) {
+    name = $("ts-newname").value.trim();
+    if (!/^[A-Za-z0-9_-]{1,40}$/.test(name)) { $("ts-newname").classList.add("bad"); return; }
+    $("ts-newname").classList.remove("bad");
+  }
+  tse.name = name;
+  try {
+    await Core.call("talk_screen.save", { name, css: screenCss() });
+    flash($("ts-save"), "ok");
+    tse.creating = false;
+    state.talkScreen = null;
+    const r = roomOf(state.current);
+    if (r) applyTalkScreen(r.talk_screen);
+    await loadScreenEditor();
+  } catch (e) { $("ts-err").textContent = e.message; }
+}
+
+// ------------------------------------------------------------ リマインダー（ヘッダーのベル）
+
+const reminders = { list: [] };
+
+async function refreshReminders() {
+  try { reminders.list = await Core.call("reminder.list"); } catch (_) { reminders.list = []; }
+  renderReminderBell();
+}
+
+function renderReminderBell() {
+  const mine = reminders.list.filter((x) => x.room_id === state.current);
+  $("btn-reminders").hidden = !mine.length;
+  $("reminder-count").textContent = mine.length > 1 ? String(mine.length) : "";
+  if (!$("reminder-pop").hidden) renderReminderPop();
+}
+
+function renderReminderPop() {
+  const pop = $("reminder-pop");
+  const mine = reminders.list.filter((x) => x.room_id === state.current).sort((a, b) => a.at - b.at);
+  if (!mine.length) { pop.hidden = true; return; }
+  pop.replaceChildren(...mine.map((r) => {
+    const row = el("div", "rem");
+    const d = new Date(r.at * 1000);
+    const today = new Date().toDateString() === d.toDateString();
+    row.append(avatar(r.character_id, charName(r.character_id), "xs"),
+      el("span", "when", (today ? "" : `${d.getMonth() + 1}/${d.getDate()} `) + fmtTime(r.at)),
+      el("span", "what", r.text));
+    const x = el("button", "icon xs");
+    x.title = "取り消す";
+    x.append(icon("x"));
+    x.onclick = async () => { await Core.call("reminder.cancel", { reminder_id: r.reminder_id }); refreshReminders(); };
+    row.append(x);
+    return row;
+  }));
+}
+
+function toggleReminderPop() {
+  const pop = $("reminder-pop");
+  pop.hidden = !pop.hidden;
+  if (!pop.hidden) renderReminderPop();
+}
+
+// ------------------------------------------------------------ つなぐ
+
+function setupPanels() {
+  $("btn-room-settings").onclick = openRoomSettings;
+  $("form-rs").onsubmit = saveRoomSettings;
+  $("rs-cancel").onclick = () => $("dlg-rs").close();
+  $("rs-delete").onclick = deleteRoom;
+  for (const r of $("form-rs").elements.purpose) r.onchange = () => { $("rs-model").hidden = $("form-rs").elements.purpose.value !== "custom"; };
+
+  $("btn-chars").onclick = openChars;
+  $("chars-close").onclick = () => $("dlg-chars").close();
+  $("btn-char-new").onclick = () => showCharForm("new");
+  $("btn-char-import").onclick = () => showCharForm("import");
+  $("nc-cancel").onclick = () => showCharForm(null);
+  $("ni-cancel").onclick = () => showCharForm(null);
+  $("form-char").onsubmit = createChar;
+  $("form-import").onsubmit = importChar;
+  $("form-char").elements.display_name.addEventListener("input", syncNewAvatar);
+  $("form-char").elements.character_id.addEventListener("input", syncNewAvatar);
+
+  $("btn-settings").onclick = () => openSettings();
+  $("set-close").onclick = () => $("dlg-settings").close();
+  $("dlg-settings").addEventListener("close", endPreview);
+  for (const b of document.querySelectorAll(".set-tabs [data-set]")) b.onclick = () => setTab(b.dataset.set);
+  $("form-ws").onsubmit = addWs;
+  $("form-mem").onsubmit = initMemory;
+  $("ts-save").onclick = saveScreen;
+  $("ts-reset").onclick = () => editScreen(tse.creating ? tse.name : tse.name, tse.creating);
+  $("ts-dup").onclick = () => { editScreen(tse.name || "vanilla", true); $("ts-newname").value = ""; $("ts-newname").focus(); };
+
+  $("btn-reminders").onclick = toggleReminderPop;
+  document.addEventListener("click", (e) => {
+    if (!$("reminder-pop").hidden && !e.target.closest("#reminder-pop, #btn-reminders")) $("reminder-pop").hidden = true;
+  });
+}
+
+setupPanels();

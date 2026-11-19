@@ -149,7 +149,7 @@ function setupDialogs() {
   $("btn-new-room").onclick = openRoomDialog;
   $("room-cancel").onclick = () => $("dlg-room").close();
   $("form-room").onsubmit = createRoom;
-  for (const r of document.querySelectorAll('input[name="purpose"]')) {
+  for (const r of document.querySelectorAll('#form-room input[name="purpose"]')) {
     r.onchange = () => { $("room-model").hidden = r.value !== "custom" || !r.checked; };
   }
   $("ap-yes").onclick = () => answerApproval(true);

@@ -55,9 +55,14 @@ const MODEL_NAME = { chat: "対話モデル", work: "作業モデル", auto: "�
 async function selectRoom(roomId) {
   const r = roomOf(roomId);
   if (!r) return;
+  const moved = state.current !== roomId;
   state.current = roomId;
   state.unread.delete(roomId);
   applyTalkScreen(r.talk_screen);
+  // 立ち絵の出し入れ用に、表示ルームが変わったことを表面ログへ（room_change）
+  if (moved) Core.call("room.focus", { room_id: roomId }).catch(() => {});
+  const ws = r.workspace || "default";
+  if (state.wsName !== ws) { state.wsName = ws; refreshFiles(); }
   $("room-avatar").replaceChildren(roomAvatar(r));
   $("room-title").textContent = r.display_name;
   const kind = $("room-kind");
@@ -68,6 +73,7 @@ async function selectRoom(roomId) {
     kind.title = `${label} · ${r.room_id}`;
   }
   $("btn-distill").hidden = r.kind !== "private";
+  renderReminderBell();
   renderMembers(r);
   renderRooms();
   renderBusy();
@@ -100,17 +106,23 @@ function mentionName(cid) {
 // ------------------------------------------------------------ 吹き出し
 
 // 履歴の本文には選択範囲メンションが「[📌 path:Ls-Le] + コード」の形で入っているので、見出しだけ取り出す
-const ATT_RE = /\n*\[📌 ([^\]\n]+)\][^\n]*\n```[^\n]*\n[\s\S]*?\n```/g;
+// ファイルの添付は「[📎 path]（…）」、画像は「[🖼 名前]」の1行
+const ATT_RE = /\n*\[📌 ([^\]\n]+)\][^\n]*\n```[^\n]*\n[\s\S]*?\n```|\n*\[(📎|🖼) ([^\]\n]+)\][^\n]*/g;
 function splitAttachments(text) {
   const atts = [];
-  const body = (text || "").replace(ATT_RE, (_, head) => { atts.push(head); return ""; }).trim();
+  const body = (text || "").replace(ATT_RE, (_, head, mark, name) => {
+    atts.push(head ? { kind: "selection", head } : { kind: mark === "📎" ? "file" : "image", head: name });
+    return "";
+  }).trim();
   return { body, atts };
 }
 
-function attLink(head) {
+function attLink(att) {
   const a = el("button", "att");
-  a.append(icon("pin"), el("span", null, head));
-  const m = /^(.*?)(?::L(\d+)-L(\d+))?$/.exec(head);
+  const head = att.head;
+  a.append(icon(att.kind === "file" ? "clip" : att.kind === "image" ? "image" : "pin"), el("span", null, head));
+  if (att.kind === "image" && !att.path) { a.disabled = true; return a; }  // 貼り付けた画像はファイルが無い
+  const m = /^(.*?)(?::L(\d+)-L(\d+))?$/.exec(att.path || head);
   a.onclick = () => openFile(m[1], m[2] ? { start_line: +m[2], end_line: +m[3] } : null);
   return a;
 }
@@ -213,10 +225,11 @@ async function send() {
   state.attachments = [];
   renderChips();
   // ユーザー発言はイベントで来ないので先に置く（turn.end で履歴から描き直す）
-  $("talk-list").append(userRow(text, attachments.map(chipLabel), Date.now() / 1000));
+  $("talk-list").append(userRow(text, attachments.map(chipAtt), Date.now() / 1000));
   scrollDown(true);
   try {
-    await Core.call("room.post", { room_id: roomId, text, attachments });
+    // 画面用の絵（preview）は送らない。ワークスペースの画像はカーネルが path から読む
+    await Core.call("room.post", { room_id: roomId, text, attachments: attachments.map(({ preview, ...x }) => x) });
     state.busy.add(roomId);
     renderBusy();
     renderRooms();
@@ -257,15 +270,31 @@ function autoGrow() {
 
 // ------------------------------------------------------------ 選択範囲メンション（docs/spec/07）
 
-function chipLabel(a) { return `${a.path}:L${a.start_line}-L${a.end_line}`; }
+function chipLabel(a) {
+  if (a.kind === "selection") return `${a.path}:L${a.start_line}-L${a.end_line}`;
+  return a.path || a.name || "";
+}
+
+function chipAtt(a) { return { kind: a.kind, head: chipLabel(a), path: a.kind === "image" ? a.path : null }; }
 
 function renderChips() {
   const box = $("chips");
   box.replaceChildren();
   state.attachments.forEach((a, i) => {
-    const c = el("span", "mchip");
-    c.title = a.text.length > 300 ? a.text.slice(0, 300) + "…" : a.text;
-    c.append(icon("pin"), el("span", null, chipLabel(a)));
+    const c = el("span", "mchip" + (a.kind === "image" ? " img" : ""));
+    if (a.kind === "selection") {
+      c.title = a.text.length > 300 ? a.text.slice(0, 300) + "…" : a.text;
+      c.append(icon("pin"), el("span", null, chipLabel(a)));
+    } else if (a.kind === "image") {
+      c.title = chipLabel(a);
+      const img = document.createElement("img");
+      img.src = a.data || a.preview || "";
+      img.alt = "";
+      c.append(img);
+    } else {
+      c.title = chipLabel(a);
+      c.append(icon("clip"), el("span", null, chipLabel(a)));
+    }
     const x = el("button", null);
     x.title = "外す";
     x.append(icon("x"));

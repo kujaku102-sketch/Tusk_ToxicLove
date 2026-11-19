@@ -25,7 +25,7 @@ class ProviderSession(Protocol):
 | 型 | 中身 |
 | :--- | :--- |
 | `SessionSpec` | `model`、`system_context`（ペルソナ等を結合した初期文脈）、`history`（引き継ぐ直近ターン）、`cache_key`（ペルソナのキャッシュ用） |
-| `UserTurn` | 送る本文、添付（選択範囲メンション・画像・音声） |
+| `UserTurn` | 送る本文、添付（選択範囲メンション・画像）。実装では `send(text, tools, force_tool?, images?)` |
 | `Delta` | `text`（生テキストの断片）/ `tool_call`（名前と引数）/ `usage` / `done` のどれか |
 
 * アダプタは **生テキストを返すだけ**。整形・20文字分割・感情付与はカーネルの表面ログ書き出しが行う（`05_surface_log.md`）。
@@ -100,6 +100,10 @@ class ProviderSession(Protocol):
 6. グループの場合：ルームの直近の会話（既定20発言）
 
 1〜3 は変化が少ないので、プロバイダーの文脈キャッシュに載せて使い回す。
+
+* `SessionSpec.cache_prefix` に 1〜3 を入れる（`system_context` の頭と同じ文字）。
+* Claude：`system` に `cache_control` を付ける（プロンプトキャッシュ）。
+* Gemini：1〜3 とツールの定義を `cachedContents` に載せ、同じキャラ・モデル・ツールのセッションで使い回す（`adapters.cache_ttl_sec`、既定1時間）。残り（4 以降）はセッション最初の発言の頭に「前提」として付ける。作れない時（短すぎる・対応していないモデル・期限切れ）は M202 を記録して今までどおり `system_instruction` で送る。キャッシュと `tool_config` は一緒に使えないので、ツールを必ず呼ばせる発言だけはキャッシュなしで送る。`adapters.context_cache = false` で切れる。
 
 ### 4.3 ターンごとの流れ
 
