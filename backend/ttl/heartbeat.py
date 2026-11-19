@@ -114,7 +114,20 @@ def rule_for(meta: dict[str, Any], force_enabled: bool = False,
                                   **(own.get("anxiety_directives") or {})}
     if force_enabled and "enabled" not in own:
         rule["enabled"] = True
+    # 好感度の段階ごとの上書き（character.json の affection_levels。evaluate で今の affection に合わせて使う）
+    from .affection import levels
+
+    rule["affection_levels"] = levels(meta, template_meta)
     return rule
+
+
+def directives_for(rule: dict[str, Any], affection: float) -> tuple[dict[str, str], dict[str, str]]:
+    """今の affection の段階で上書きした（連投の指示, 不安の指示）。段階が無ければ rule のまま。"""
+    from .affection import level_for
+
+    lv = level_for(rule.get("affection_levels") or [], affection) or {}
+    return ({**rule["directives"], **(lv.get("heartbeat_directives") or {})},
+            {**rule["anxiety_directives"], **(lv.get("heartbeat_anxiety_directives") or {})})
 
 
 def write_setting(char_root: Path, template_meta: Optional[dict[str, Any]], *, enabled: Optional[bool] = None,
@@ -234,10 +247,10 @@ def evaluate(rule: dict[str, Any], state: dict[str, Any], now: float, dt: float 
         return Verdict(False, "dice", prob=prob, dice=dice, mode=mode)
 
     n = pings + 1
+    dirs, anx_dirs = directives_for(rule, float(state.get("affection") or 0.0))
     if mode:
-        template = rule["anxiety_directives"].get(mode, "")
+        template = anx_dirs.get(mode, "")
     else:
-        dirs = rule["directives"]
         template = dirs.get(str(n)) or dirs.get(str(max(int(k) for k in dirs if str(k).isdigit())), "")
     directive = template.format(target=target or "相手", idle=_idle_text(idle), n=n)
     state["boredom"] = round(max(0.3, boredom - 0.15), 3)  # 鳴いたぶん少し下げる（たすこと同じ）

@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable, Optional
 
 from . import characters as chars_mod
-from . import bundles, context, errors, memory
+from . import affection, bundles, context, errors, memory
 from .extensions import ExtensionHost
 from . import reminders as reminders_mod
 from .adapters import AdapterRegistry, ProviderSession, SessionSpec, ToolResult
@@ -356,7 +356,7 @@ class Kernel:
             for cid in room.members:
                 c = self.registry.get(cid)
                 if c is not None:
-                    memory.on_user_input(c)
+                    memory.on_user_input(c, self._template_meta(cid))
         start = len(self.rooms.history(room_id))
         user_msg = self.rooms.append(room_id, speaker="user", name=name or self._user_name(room), text=shown, kind=kind,
                                      extra={"images": len(images)} if images else None)
@@ -593,7 +593,11 @@ class Kernel:
         toolbox = self._toolbox(turn, char)
         tools = toolbox.specs_for(kind, auto=room.purpose == "custom" and room.model == "auto")
         force_tool = _force_tool(tools, new_msgs, state, has_hints=bool(hints))
-        prompt = f"{hint_block}\n\n{heard}" if hint_block else heard
+        # 好感度の段階：いまの距離感を毎ターン発言の直前に添える（セッションの文脈はキャッシュされて、上がった好感度に追いつかないため）
+        first = not any(m.get("speaker") == char.character_id for m in self.rooms.history(room.room_id))
+        tone = affection.turn_note(char.meta, state, self._template_meta(char.character_id),
+                                   first=first and room.kind == "private")
+        prompt = "\n\n".join(p for p in (hint_block, tone, heard) if p)
         # ユーザーが添えた画像は、そのユーザー発言をまだ受け取っていないキャラにだけ付ける
         images = turn.images if turn.images and any(m.get("id") == turn.user_msg_id for m in new_msgs) else None
         ext_ctx = {"room_id": room.room_id, "speaker": char.character_id}

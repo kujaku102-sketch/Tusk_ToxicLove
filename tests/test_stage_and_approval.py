@@ -30,7 +30,8 @@ async def test_nickname_unlock_flow(kernel):
     assert sess.forced == ["propose_nickname", "confirm_nickname"]
     assert state["private_mode_unlocked"] is True
     assert state["active_target_person"] == "文ちゃん"
-    assert abs(state["affection"] - 0.45) < 1e-6
+    # 初期 0.12 ＋ 話しかけた2回ぶん（+0.01×2）＋ 解禁の +0.15
+    assert abs(state["affection"] - 0.29) < 1e-6
     assert "pending_nickname" not in state
     assert (iroha.root / "long_term_memory" / "people" / "文ちゃん" / "profile.md").exists()
     # 解禁後はセッションを作り直し、呼び方ツールはもう出ない

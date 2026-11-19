@@ -17,7 +17,8 @@ async def test_dm_turn_writes_surface_history_and_scratchpad(kernel, paths):
     assert types[0] == "turn_start" and types[-1] == "turn_end"
     speech = [r for r in recs if r["type"] == "speech"]
     assert "".join(r["text"] for r in speech) == "おはきば〜！今日も来てくれたんだ、えらいね♡"
-    assert speech[0]["voice_emotion"] == {"joy": 0.65, "anger": 0.0, "sorrow": 0.0, "fun": 0.85}
+    # いろはは好感度 Lv.1 の値踏みモード（cheeky_appraise）から始まる
+    assert speech[0]["voice_emotion"] == {"joy": 0.5, "anger": 0.05, "sorrow": 0.0, "fun": 0.65}
     assert [r["seq"] for r in recs] == list(range(1, len(recs) + 1))
     hist = kernel.rooms.history("dm:nanakiba_iroha")
     assert [m["kind"] for m in hist] == ["user", "char"]
