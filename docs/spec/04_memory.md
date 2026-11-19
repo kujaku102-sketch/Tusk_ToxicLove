@@ -30,7 +30,7 @@
 
 | 層 | ファイル | 読む | 書く |
 | :--- | :--- | :--- | :--- |
-| 第1層（短期） | `sessions/<room_key>.md` | セッション開始時（末尾3000字。それより前は `read_memory`） | **毎ターン**、受け取った発言と自分の発言を全文で機械追記（全メモ）。500行か64KBを超えたら蒸留する |
+| 第1層（短期） | `sessions/<room_key>.md` | セッション開始時（末尾3000字。それより前は `read_memory`） | **毎ターン**、受け取った発言と自分の発言を全文で機械追記（全メモ）。500行か64KBを超えたら蒸留する。蒸留できなければ `sessions/archive/<room_key>/` へ退避する |
 | 第2層（中期） | `current_focus.md` / `landmine.md` / `state.json` / `clipboard.md` | セッション開始時（クリップボードは新しい8件） | `state.json` は毎ターン。`clipboard.md` は `remember`。`current_focus.md` は蒸留時だけ |
 | 第3層（長期） | `diary_log.md` ほか | しおりで場所を出し、キャラが `read_memory` で読む | 蒸留時だけ |
 
@@ -55,7 +55,9 @@
 2. 感情が大きく動いた場面に `[EMO: …]` タグを付ける。
 3. `current_focus.md` を更新。クリップボードの項目は取りこぼさずに移す。
 4. `state.json` の `last_chat_time` を更新、`boredom` / `curiosity_wait` を 0 に。
-5. 手元メモを初期テンプレートへ戻す。移したクリップボードも空にする。
+5. 手元メモを初期テンプレートへ戻す（生ログは `sessions/archive/<room_key>/` に `status: distilled` で残す。`distill.keep_raw` が false なら捨てる）。移したクリップボードも空にする。
+
+退避したまま蒸留していない分（`status: pending`）があれば、Step 1 の前に古い順に1本ずつ同じ手順で蒸留する。
 6. **（追加）** そのルームの表面ログを切る `[E3]`（`05_surface_log.md`）。
 7. **（追加）** 裏の git が ON なら commit、`memory.sync = github` なら push（§4）。
 

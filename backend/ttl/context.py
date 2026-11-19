@@ -50,11 +50,20 @@ SCRATCH_TAIL_CHARS = 3000  # 初期文脈に入れる全メモの末尾。それ
 def _scratch_tail(char: Character, room_id: str) -> str:
     buf = memory.scratchpad_buffer(char, room_id)
     rel = f"focus_cache/sessions/{memory.room_key(room_id)}.md"
+    pending = memory.pending_archives(char, room_id)
+    note = ""
+    if pending:
+        # 退避したまま日記になっていない分。手元メモが短い時は、退避した最後の1本の末尾も足して話をつなぐ
+        last = pending[-1].relative_to(char.root).as_posix()
+        note = (f"（前の話は長くなったので退避してある。まだ日記になっていない。要る時は read_memory で {last} を読む"
+                + (f"。ほか {len(pending) - 1} 本" if len(pending) > 1 else "") + "）\n")
+        if len(buf) < SCRATCH_TAIL_CHARS:
+            buf = (memory.archive_buffer(pending[-1]) + "\n" + buf).strip()
     if not buf:
         return f"（まだ無い。このルームの全メモは {rel} に溜まる）"
     if len(buf) <= SCRATCH_TAIL_CHARS:
-        return buf
-    return (f"（長いので末尾だけ。前の話が要る時は read_memory で {rel} を読む）\n"
+        return note + buf
+    return (note + f"（長いので末尾だけ。前の話が要る時は read_memory で {rel} を読む）\n"
             + buf[-SCRATCH_TAIL_CHARS:])
 
 

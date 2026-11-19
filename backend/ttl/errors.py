@@ -44,6 +44,8 @@ CODES: dict[str, str] = {
     "M223": "pipe_memory_not_found",
     "M224": "pipe_bookmark_index_broken",
     "M225": "pipe_fulltext_unavailable",
+    "M226": "scratchpad_archived",
+    "M227": "scratchpad_archive_failed",
     "M228": "memory_auto_merged",
     "M229": "memory_git_unavailable",
     "M240": "filtered_text",

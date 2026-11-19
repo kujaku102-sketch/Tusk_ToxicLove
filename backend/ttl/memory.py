@@ -10,7 +10,7 @@ import re
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 
 from .characters import Character
 from .toxic_pipes import ClipboardPipe, resolve_session_filename
@@ -75,15 +75,118 @@ def reset_scratchpad(char: Character, room_id: str) -> None:
 
 
 def all_room_ids_with_buffer(char: Character) -> list[str]:
+    """未蒸留分（手元メモか、退避したまま蒸留していない分）があるルーム。"""
     out = []
     if not char.sessions_dir.is_dir():
         return out
     for p in sorted(char.sessions_dir.glob("*.md")):
         text = p.read_text(encoding="utf-8")
         rid = _room_id_from_scratchpad(text) or ("dm:" + char.character_id if p.stem == "dm" else p.stem)
-        if scratchpad_buffer(char, rid):
+        if scratchpad_buffer(char, rid) or pending_archives(char, rid):
             out.append(rid)
+    for d in sorted(archive_root(char).glob("*")) if archive_root(char).is_dir() else []:
+        for p in sorted(d.glob("*.md")):
+            text = p.read_text(encoding="utf-8")
+            rid = _room_id_from_scratchpad(text)
+            if rid and rid not in out and _archive_status(text) == ARCHIVE_PENDING:
+                out.append(rid)
+                break
     return out
+
+
+# ---------------------------------------------------------------- 第1層：退避（sessions/archive/）
+# 全メモが閾値を超えたのに蒸留できなかった時、未蒸留分をまるごと退避して手元メモを空に戻す
+# （status: pending）。次の蒸留で古い順に1本ずつ蒸留して status: distilled にする。
+# 蒸留できた手元メモも、捨てずに distilled として残す（distill.keep_raw が false なら捨てる）。
+
+ARCHIVE_PENDING = "pending"
+ARCHIVE_DISTILLED = "distilled"
+
+
+def archive_root(char: Character) -> Path:
+    return char.sessions_dir / "archive"
+
+
+def archive_dir(char: Character, room_id: str) -> Path:
+    return archive_root(char) / room_key(room_id)
+
+
+def _archive_status(text: str) -> str:
+    for line in text.splitlines():
+        line = line.strip()
+        if line.startswith("- status:"):
+            return line.split(":", 1)[1].strip().strip('"')
+        if line == BUFFER_MARK:
+            break
+    return ""
+
+
+def archive_status(path: Path) -> str:
+    return _archive_status(path.read_text(encoding="utf-8"))
+
+
+def pending_archives(char: Character, room_id: str) -> list[Path]:
+    """退避したまま蒸留していない分。古い順。"""
+    d = archive_dir(char, room_id)
+    if not d.is_dir():
+        return []
+    return [p for p in sorted(d.glob("*.md")) if archive_status(p) == ARCHIVE_PENDING]
+
+
+def archive_buffer(path: Path) -> str:
+    text = path.read_text(encoding="utf-8")
+    if BUFFER_MARK in text:
+        text = text.split(BUFFER_MARK, 1)[1]
+    return text.strip()
+
+
+def archive_scratchpad(char: Character, room_id: str, *, status: str = ARCHIVE_PENDING) -> Optional[Path]:
+    """手元メモの未蒸留分を sessions/archive/<room_key>/<日時>.md へ移して、手元メモを空に戻す。
+
+    未蒸留分が無ければ何もしない。書けなかったら手元メモは消さない（OSError をそのまま上げる）。
+    """
+    buffer = scratchpad_buffer(char, room_id)
+    if not buffer:
+        return None
+    now = datetime.now().astimezone()
+    d = archive_dir(char, room_id)
+    d.mkdir(parents=True, exist_ok=True)
+    stamp = now.strftime("%Y%m%d-%H%M%S")
+    n = 1
+    while (d / f"{stamp}-{n:02d}.md").exists():  # 同じ秒に2本できても名前順＝古い順になるように
+        n += 1
+    path = d / f"{stamp}-{n:02d}.md"
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(
+        f"# {char.display_name} 退避した全メモ（{room_id}）\n\n"
+        f"- room_id: \"{room_id}\"\n"
+        f"- status: {status}\n"
+        f"- archived_at: \"{now.isoformat(timespec='seconds')}\"\n\n"
+        f"{BUFFER_MARK}\n{buffer}\n",
+        encoding="utf-8",
+    )
+    tmp.replace(path)
+    reset_scratchpad(char, room_id)
+    return path
+
+
+def mark_archive_distilled(path: Path, *, keep: bool = True) -> None:
+    """退避分を蒸留し終えた。keep=False なら消す。"""
+    if not keep:
+        path.unlink(missing_ok=True)
+        return
+    text = path.read_text(encoding="utf-8")
+    text = text.replace(f"- status: {ARCHIVE_PENDING}\n", f"- status: {ARCHIVE_DISTILLED}\n", 1)
+    path.write_text(text, encoding="utf-8")
+
+
+def scratchpad_over_limit(char: Character, room_id: str, *, max_lines: int = 500, max_bytes: int = 65536) -> bool:
+    path = scratchpad_path(char, room_id)
+    if not path.exists():
+        return False
+    if path.stat().st_size >= max_bytes:
+        return True
+    return len(path.read_text(encoding="utf-8", errors="replace").splitlines()) >= max_lines
 
 
 def _room_id_from_scratchpad(text: str) -> str:
