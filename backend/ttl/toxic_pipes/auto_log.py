@@ -6,21 +6,24 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 import re
+from typing import Callable, Optional
 
 from .errors import PipeResult, WARN_LOG_WRITE_FAILED
 
-_SAFE_ROOM_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+_SAFE_ROOM_ID_RE = re.compile(r"^[\w-]{1,64}$")
 
 
 def resolve_session_filename(room_id: str) -> str:
     """04_memory.md 準拠のセッションファイル名を返す.
 
-    - 個チャ ("dm" または "dm_*"): "dm.md"（dm_<suffix> が明示された場合はそのまま）
-    - グループルーム: "room_<room_id>.md"
+    - 個チャ ("dm"、カーネルの "dm:<キャラID>"): "dm.md"（キャラごとのフォルダなので相手はユーザー1人）
+    - "dm_<suffix>" が明示された場合はそのまま
+    - グループルーム: "room_<room_id>.md"（":" や "/" は "_" に吸収する）
     """
     cleaned = room_id.strip()
-    if not cleaned or cleaned == "dm":
+    if not cleaned or cleaned == "dm" or cleaned.startswith("dm:"):
         return "dm.md"
+    cleaned = re.sub(r"[:/\\]", "_", cleaned)
     if not _SAFE_ROOM_ID_RE.match(cleaned):
         raise ValueError(f"Invalid room_id: {room_id!r}")
     if cleaned.startswith("dm_") or cleaned.startswith("room_"):
@@ -41,7 +44,8 @@ class AutoLogPipe:
     char_name: str = "assistant"
     max_lines_before_rotate_hint: int = 500
     max_bytes_before_rotate_hint: int = 65536
-    _turn_count: int = 0
+    header: Optional[Callable[[], str]] = None  # 新しく作る時の見出し（TTL カーネルは手元メモのテンプレートを渡す）
+    _turn_count: Optional[int] = None
 
     def __post_init__(self) -> None:
         self.char_dir = Path(self.char_dir).resolve()
@@ -51,6 +55,9 @@ class AutoLogPipe:
     def _ensure_log_file(self) -> None:
         self.sessions_dir.mkdir(parents=True, exist_ok=True)
         if not self.log_path.exists():
+            if self.header is not None:
+                self.log_path.write_text(self.header(), encoding="utf-8")
+                return
             now = datetime.now().astimezone().isoformat(timespec="seconds")
             header = (
                 f"---\n"
@@ -74,6 +81,9 @@ class AutoLogPipe:
         """1ターン分の入力と整形済み表面ログを追記する."""
         try:
             self._ensure_log_file()
+            if self._turn_count is None:  # 再起動しても turn 番号が続くよう、既存の見出しを数える
+                text = self.log_path.read_text(encoding="utf-8", errors="replace")
+                self._turn_count = sum(1 for ln in text.splitlines() if ln.startswith("### ["))
             self._turn_count += 1
             ts = (timestamp or datetime.now().astimezone()).strftime("%Y-%m-%d %H:%M:%S")
 

@@ -87,6 +87,9 @@ class TestToxicPipes(unittest.TestCase):
         self.assertEqual(resolve_session_filename("dm_user1"), "dm_user1.md")
         self.assertEqual(resolve_session_filename("work"), "room_work.md")
         self.assertEqual(resolve_session_filename("room_zatsudan"), "room_zatsudan.md")
+        # TTL カーネルのルームID：個チャは dm:<キャラID>、":" は吸収する
+        self.assertEqual(resolve_session_filename("dm:nanakiba_iroha"), "dm.md")
+        self.assertEqual(resolve_session_filename("team:dev"), "room_team_dev.md")
         with self.assertRaises(ValueError):
             resolve_session_filename("../escape")
 

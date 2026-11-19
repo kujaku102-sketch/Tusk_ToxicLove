@@ -23,7 +23,8 @@ backend/ttl/
 ├── rooms.py         ルーム定義と表示用の会話履歴
 ├── characters.py    キャラ定義の読み込み・検証・テンプレートからのコピー・雛形作成
 ├── memory.py        3層記憶の読み書き（手元メモ・状態値・フォーカス・日記）
-├── context.py       初期文脈の組み立てと連想ルーティング
+├── context.py       初期文脈の組み立て
+├── toxic_pipes/     記憶パイプ（全メモ・クリップボード・read_memory・しおり、docs/TOXICPIPES_SPEC.md）
 ├── distill.py       蒸留（オンデマンド）
 ├── tools.py         Tools（ワークスペースの中だけ）
 ├── errors.py        Tusk_core 準拠のエラーコードとマーカー
@@ -41,7 +42,7 @@ backend/ttl/
 
 * **モデルID**：対話「3.5 Flash-lite」は `gemini-3.5-flash-lite`、実作業「4-hydrogen」は `gemini-4-hydrogen` で確定（2026-11-18、文豪確認済み）。キャラごとの変更は `character.json` で。Claude キャラは `claude-opus-5-5`（対話は effort=low、作業は effort=high）。
 * **セッションと履歴**：アダプタには履歴を渡さず、「直近の会話」を初期文脈に入れ、以後はそのキャラがまだ受け取っていない発言をまとめて入力にする。グループでは前の人の発言が `名前: 本文` の形で次の人の入力に入る。
-* **ツールの出し分け**：作業モデル（と auto 部屋）は全 Tools。対話モデルは `read_artifact` / `list_files` / `search_files` / `open_in_artifact` / `remember` / `distill` だけ。
+* **ツールの出し分け**：作業モデル（と auto 部屋）は全 Tools。対話モデルは `read_artifact` / `list_files` / `search_files` / `open_in_artifact` / `remember` / `read_memory` / `distill` だけ。
 * **auto 部屋の作業モデル引き継ぎ**（02 §3.3 の3）：生成中のセッションをまたいでモデルを替えるのは各社で難しいので、`write_artifact` / `edit_artifact` / `run_cmd` を呼んだ次の発言から、その部屋は作業モデルになる。蒸留したら対話モデルに戻る。
 * **感情**：`[EMO: タグ]` で補正、`[MODE: モード名]` で `state.json` の `current_mode` をコード側で書き換える。モード別ベース値は各キャラの `character.json` の `emotion_modes`（いろはは `state_simulation_rule.md` §2 の表）。
 * **表面ログを切る**：ログは全ルームで1本なので、蒸留のたびにファイル全体を切る。
@@ -63,6 +64,16 @@ backend/ttl/
 * **`set_reminder`**：`at` は「30分後」「+2h」「1時間半後」「21:00」「明日 8:00」「明日 午後3時半」「2026-11-20 09:30」を読む（PC の時刻）。ユーザーデータの `reminders.json` に貯めて、カーネルが動いている間（`ttl serve` か `ttl chat`）に20秒ごとに見回り、時刻が来たらそのキャラがそのルームで話しかける。止まっていた間に過ぎた分は次の起動で「遅れた」と言って話す（M320）。`ttl reminder list | cancel <id>`、API は `reminder.list` / `reminder.cancel`、イベントは `reminder.fired`。
 * 対話モデルにも `web_search` / `web_fetch` / `view_image` / `set_reminder` を出す（読むだけ・話しかけるだけなので）。
 
+## ToxicPipes（記憶パイプ）
+
+main に入った ToxicPipes（`backend/ttl/toxic_pipes/`）をカーネルにつなぎ、前からあった仕組みと置き換えた。
+
+* 手元メモ → **全メモ**（AutoLogPipe）。受け取った発言と自分の発言を、要約せずに毎ターン追記する。置き場とファイル名（`dm.md` / `room_<id>.md`）と見出しは前と同じなので、蒸留はそのまま読める。初期文脈には末尾3000字だけ入れる。500行か64KBを超えたらそのターンの後に蒸留する。
+* `remember` → **クリップボード**（`focus_cache/clipboard.md`）。タグと優先度つき、1セッション20件・1件250字まで。初期文脈に新しい8件。蒸留で current_focus か日記へ移して空にする。
+* 連想ルーティング（ファイル丸ごと最大2本）→ **しおり＋`read_memory`**。発言の前に場所だけ最大3件添え、中身はキャラが `read_memory` で読む。
+* グループと解禁前の個チャでは `PRIVATE_CORE` をしおりにも `read_memory` にも出さない（前のルーティングと同じ線）。
+* 設定 `context.route_file_max_chars` は使わなくなったので消した。
+
 ## 仮 GUI（`gui/mock/`）
 
 本番 GUI（Tauri）は文豪の素材待ち。それまで使う画面として、モックGUI（momotalk-kai の見た目を流用した使い捨て）を土台に足した。詳しくは `gui/mock/README.md`。
@@ -78,7 +89,7 @@ backend/ttl/
 * 本番 GUI（Tauri の殻・素材を使った画面・設定画面・キャラ追加の画面）。仮 GUI にあるのは上の分だけ。
 * 記憶の同期でぶつかった時（2台で同じファイルを別々に育てた時）は止めるだけ。直すのは手で。
 * リマインダーは TTL が動いている間だけ届く（OS の通知やスリープ復帰はしない）。
-* 連想ルーティングはキーワード一致だけ。
+* しおり（連想ルーティング）はキーワードと別名の一致だけ（FTS5・埋め込みは ToxicPipes の Phase 3）。
 
 ## 動かし方
 

@@ -22,7 +22,6 @@ DEFAULTS: dict[str, Any] = {
     "context": {
         "recent_messages": 20,
         "rotate_ratio": 0.7,
-        "route_file_max_chars": 6000,
     },
     "tools": {
         "run_cmd": {"policy": "allow_all", "allowlist": [], "timeout_sec": 120, "ask_timeout_sec": 300},

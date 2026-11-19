@@ -12,23 +12,23 @@ from pathlib import Path
 from typing import Any
 
 from .characters import Character
+from .toxic_pipes import ClipboardPipe, resolve_session_filename
 
 BUFFER_MARK = "## バッファログ（未蒸留）"
 STATE_RANGE_KEYS = ("boredom", "affection", "combat_focus", "curiosity_wait", "anxiety")
 
 
 def room_key(room_id: str) -> str:
-    """ルームIDから手元メモのファイル名を作る。dm:<id> → dm、それ以外 → room_<id>。"""
-    if room_id.startswith("dm:"):
-        return "dm"
-    return "room_" + room_id.replace(":", "_").replace("/", "_")
+    """ルームIDから手元メモのファイル名を作る。dm:<id> → dm、それ以外 → room_<id>（決め方は ToxicPipes と同じ）。"""
+    return resolve_session_filename(room_id)[: -len(".md")]
 
 
 def clamp01(v: float) -> float:
     return max(0.0, min(1.0, float(v)))
 
 
-# ---------------------------------------------------------------- 第1層：手元メモ
+# ---------------------------------------------------------------- 第1層：手元メモ（全メモ）
+# 毎ターンの追記は ToxicPipes の AutoLogPipe（kernel._speak の後始末）。ここは見出し・読み出し・リセットだけ。
 
 def scratchpad_path(char: Character, room_id: str) -> Path:
     return char.sessions_dir / f"{room_key(room_id)}.md"
@@ -38,7 +38,7 @@ def scratchpad_template(char: Character, room_id: str) -> str:
     state = load_state(char)
     return (
         f"# {char.display_name} 手元メモ（{room_id}）\n\n"
-        "> 毎ターン追記され、蒸留したら長期記憶へ移して空に戻る。\n\n"
+        "> 毎ターン全文を追記（ToxicPipes 全メモ）。蒸留したら長期記憶へ移して空に戻る。\n\n"
         "## セッションメタデータ\n"
         f"- room_id: \"{room_id}\"\n"
         f"- target_person: \"{state.get('active_target_person', '')}\"\n"
@@ -69,16 +69,6 @@ def scratchpad_buffer(char: Character, room_id: str) -> str:
     return "\n".join(lines).strip()
 
 
-def append_turn(char: Character, room_id: str, heard: str, said: str, *, interrupted: bool = False) -> None:
-    """毎ターン、要点を追記する [D1]。heard はそのキャラが受け取った内容、said は本人の発言。"""
-    path = ensure_scratchpad(char, room_id)
-    stamp = datetime.now().astimezone().strftime("%Y-%m-%d %H:%M")
-    heard = _squash(heard, 400)
-    said = _squash(said, 400) + ("（途中で止まった）" if interrupted else "")
-    with path.open("a", encoding="utf-8") as fh:
-        fh.write(f"- [{stamp}] 聞いた: {heard}\n  言った: {said}\n")
-
-
 def reset_scratchpad(char: Character, room_id: str) -> None:
     scratchpad_path(char, room_id).write_text(scratchpad_template(char, room_id), encoding="utf-8")
 
@@ -101,11 +91,6 @@ def _room_id_from_scratchpad(text: str) -> str:
         if line.startswith("- room_id:"):
             return line.split(":", 1)[1].strip().strip('"')
     return ""
-
-
-def _squash(text: str, limit: int) -> str:
-    text = " ".join(text.split())
-    return text if len(text) <= limit else text[: limit - 1] + "…"
 
 
 # ---------------------------------------------------------------- 第2層：状態値
@@ -212,18 +197,14 @@ def current_focus_path(char: Character) -> Path:
     return char.focus / "current_focus.md"
 
 
-def remember(char: Character, text: str) -> None:
-    """「これ覚えて」を current_focus.md に即時記録する（remember Tool）。"""
-    path = current_focus_path(char)
-    body = path.read_text(encoding="utf-8") if path.exists() else "# 現在のフォーカス\n"
-    head = "## 覚えておくこと（remember）"
-    stamp = datetime.now().astimezone().strftime("%Y-%m-%d")
-    entry = f"- [{stamp}] {_squash(text, 500)}\n"
-    if head in body:
-        body = body.replace(head + "\n", head + "\n" + entry, 1)
-    else:
-        body = body.rstrip() + f"\n\n{head}\n{entry}"
-    path.write_text(body, encoding="utf-8")
+# 「これ覚えて」は ToxicPipes のクリップボード（focus_cache/clipboard.md）。蒸留で昇格して空に戻す。
+
+def clipboard_entries(char: Character) -> list[str]:
+    return ClipboardPipe(char_dir=char.root).read_recent_entries(limit=10_000)
+
+
+def clear_clipboard(char: Character) -> None:
+    ClipboardPipe(char_dir=char.root).clear()
 
 
 # ---------------------------------------------------------------- 第3層：日記

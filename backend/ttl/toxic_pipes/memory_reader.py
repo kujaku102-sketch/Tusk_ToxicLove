@@ -33,6 +33,7 @@ class MemoryReaderPipe:
     max_chars: int = 2500
     allowed_dirs: tuple[str, ...] = field(default_factory=lambda: DEFAULT_ALLOWED_DIRS)
     allowed_files: tuple[str, ...] = field(default_factory=lambda: DEFAULT_ALLOWED_FILES)
+    denied_files: set[str] = field(default_factory=set)  # キャラフォルダ基準。グループで隠すファイルなど
 
     def __post_init__(self) -> None:
         self.char_dir = Path(self.char_dir).resolve()
@@ -54,6 +55,13 @@ class MemoryReaderPipe:
                 ok=False,
                 code=ERR_PATH_OUT_OF_SCOPE,
                 message=f"キャラ記憶フォルダ外へのアクセスは禁止されています: {rel_path!r}",
+            )
+
+        if any(candidate == (self.char_dir / f).resolve() for f in self.denied_files):
+            return None, PipeResult(
+                ok=False,
+                code=ERR_PATH_OUT_OF_SCOPE,
+                message=f"この場所では読めない記憶です: {rel_path!r}",
             )
 
         in_allowed_dir = any(candidate.is_relative_to(d) for d in self._resolved_dirs)

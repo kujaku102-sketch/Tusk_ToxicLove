@@ -10,7 +10,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from .auto_log import AutoLogPipe, resolve_session_filename
 from .bookmark_hint import BookmarkHint, BookmarkHintPipe
@@ -60,15 +60,20 @@ class ToxicPipes:
         max_read_lines: int = 80,
         max_read_chars: int = 2500,
         max_clips_per_session: int = 20,
+        session_header: Callable[[], str] | None = None,
+        denied_scopes: set[str] | None = None,
     ) -> None:
         self.char_dir = Path(char_dir).resolve()
         self.room_id = room_id
         self.char_name = char_name
+        # ここに入れたスコープの記憶は、しおりにも read_memory にも出さない（例：グループでは {"PRIVATE_CORE"}）
+        self.denied_scopes: set[str] = set(denied_scopes or ())
 
         self.auto_log = AutoLogPipe(
             char_dir=self.char_dir,
             room_id=room_id,
             char_name=char_name,
+            header=session_header,
         )
         self.clipboard = ClipboardPipe(
             char_dir=self.char_dir,
@@ -94,7 +99,8 @@ class ToxicPipes:
         allowed_scopes: set[str] | None = None,
     ) -> list[BookmarkHint]:
         """ユーザー発言に対する関連記憶しおり候補を返す."""
-        return self.bookmark_hint.find_hints(user_text, allowed_scopes=allowed_scopes)
+        return self.bookmark_hint.find_hints(user_text, allowed_scopes=allowed_scopes,
+                                             denied_scopes=self.denied_scopes)
 
     def inject_bookmark_hints(
         self,
@@ -103,7 +109,8 @@ class ToxicPipes:
         allowed_scopes: set[str] | None = None,
     ) -> str:
         """ヒット時のみ発言直前にしおり候補ブロックを差し込んだ文字列を返す."""
-        return self.bookmark_hint.inject_into_prompt(user_text, allowed_scopes=allowed_scopes)
+        return self.bookmark_hint.inject_into_prompt(user_text, allowed_scopes=allowed_scopes,
+                                                     denied_scopes=self.denied_scopes)
 
     # --- LLM Function Calling 公開ツール (Pipe 2 & Pipe 3) ---
 
@@ -120,6 +127,9 @@ class ToxicPipes:
             start_line: 開始行（1始まり）。
             end_line: 終了行（1回の最大取得幅は80行に制限）。
         """
+        self.memory_reader.denied_files = (
+            self.bookmark_hint.files_in_scopes(self.denied_scopes) if self.denied_scopes else set()
+        )
         return self.memory_reader.read_memory(path, start_line=start_line, end_line=end_line).to_dict()
 
     def clip_remember(
@@ -156,6 +166,10 @@ class ToxicPipes:
             speaker=speaker,
             other_messages=other_messages,
         ).to_dict()
+
+    def clear_clipboard(self) -> None:
+        """distill で長期記憶へ昇格し終えたクリップボードを空に戻す."""
+        self.clipboard.clear()
 
     def recent_clipboard_block(self, limit: int = 8) -> str:
         """セッション先頭やシステム補助へ渡せる直近クリップボード一覧を返す."""

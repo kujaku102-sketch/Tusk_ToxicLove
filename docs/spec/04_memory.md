@@ -11,7 +11,8 @@
 │   ├── current_focus.md
 │   ├── state.json
 │   ├── associative_routes.json
-│   └── sessions\                 # 第1層：手元メモ（ルームごと） [D1]
+│   ├── clipboard.md              # 「これ覚えて」のピン留め（ToxicPipes）。蒸留で移して空に
+│   └── sessions\                 # 第1層：手元メモ＝全メモ（ルームごと） [D1]
 │       ├── dm.md                 # 個チャ
 │       └── room_<room_id>.md     # 各グループ
 └── long_term_memory\
@@ -22,14 +23,16 @@
 
 * 既存の `focus_cache/session_scratchpad.md` は `sessions/dm.md` に移す。
 * 個チャとグループの手元メモは分ける `[D1]`。同じキャラでも混ざらない。
+* ファイル名はルームIDから決める：個チャ（`dm:<キャラID>`）は `dm.md`、グループは `room_<room_id>.md`（`:` などは `_` に）。
+* 記憶の読み書きは ToxicPipes の4本（全メモ・クリップボード・read_memory・しおり）で行う。詳しくは `docs/TOXICPIPES_SPEC.md`。
 
 ## 2. 層ごとの読み書き
 
 | 層 | ファイル | 読む | 書く |
 | :--- | :--- | :--- | :--- |
-| 第1層（短期） | `sessions/<room_key>.md` | セッション開始時 | **毎ターン**、要点を追記 |
-| 第2層（中期） | `current_focus.md` / `landmine.md` / `state.json` | セッション開始時 | `state.json` は毎ターン。`current_focus.md` は蒸留時と `remember` |
-| 第3層（長期） | `diary_log.md` ほか | 連想ルーティングで当たった時 | 蒸留時だけ |
+| 第1層（短期） | `sessions/<room_key>.md` | セッション開始時（末尾3000字。それより前は `read_memory`） | **毎ターン**、受け取った発言と自分の発言を全文で機械追記（全メモ）。500行か64KBを超えたら蒸留する |
+| 第2層（中期） | `current_focus.md` / `landmine.md` / `state.json` / `clipboard.md` | セッション開始時（クリップボードは新しい8件） | `state.json` は毎ターン。`clipboard.md` は `remember`。`current_focus.md` は蒸留時だけ |
+| 第3層（長期） | `diary_log.md` ほか | しおりで場所を出し、キャラが `read_memory` で読む | 蒸留時だけ |
 
 * ARCHITECTURE.md の図には「蒸留 → 第2層」の矢印を足す `[D3]`（蒸留 Step 3 で `current_focus.md` を更新するため）。
 
@@ -50,9 +53,9 @@
 
 1. 対象ルームの手元メモの未蒸留分を、日付付きで `people/<対象者>/diary_log.md` へ追記。
 2. 感情が大きく動いた場面に `[EMO: …]` タグを付ける。
-3. `current_focus.md` を更新。
+3. `current_focus.md` を更新。クリップボードの項目は取りこぼさずに移す。
 4. `state.json` の `last_chat_time` を更新、`boredom` / `curiosity_wait` を 0 に。
-5. 手元メモを初期テンプレートへ戻す。
+5. 手元メモを初期テンプレートへ戻す。移したクリップボードも空にする。
 6. **（追加）** そのルームの表面ログを切る `[E3]`（`05_surface_log.md`）。
 7. **（追加）** `memory.sync = github` なら記憶フォルダを commit & push。
 

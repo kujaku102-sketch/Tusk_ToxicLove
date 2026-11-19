@@ -90,11 +90,20 @@ class BookmarkHintPipe:
             self._routes = []
             return False
 
+    def files_in_scopes(self, scopes: set[str]) -> set[str]:
+        """指定スコープの route が指すファイル（キャラフォルダ基準）."""
+        return {
+            str(r["file"]).replace("\\", "/")
+            for r in self._routes
+            if str(r.get("scope", "PUBLIC_SAFE")) in scopes
+        }
+
     def find_hints(
         self,
         user_text: str,
         *,
         allowed_scopes: set[str] | None = None,
+        denied_scopes: set[str] | None = None,
         max_hints: int | None = None,
     ) -> list[BookmarkHint]:
         """ユーザー発言に一致する記憶しおり候補を最大 max_hints 件返す."""
@@ -111,17 +120,27 @@ class BookmarkHintPipe:
             scope = str(route.get("scope", "PUBLIC_SAFE"))
             if effective_scopes is not None and scope not in effective_scopes:
                 continue
+            if denied_scopes and scope in denied_scopes:
+                continue
 
             keywords = route.get("keywords", [])
             if not isinstance(keywords, list):
                 continue
+            aliases = route.get("aliases", {}) if isinstance(route.get("aliases"), dict) else {}
 
-            matched = [kw for kw in keywords if isinstance(kw, str) and kw and kw.lower() in text_lower]
+            # キーワードそのものか、その別名（aliases）が発言に出ていれば当たり
+            matched: list[str] = []
+            for kw in keywords:
+                if not isinstance(kw, str) or not kw:
+                    continue
+                extra = aliases.get(kw, [])
+                names = [kw] + [str(x) for x in extra if x] if isinstance(extra, list) else [kw]
+                if any(n.lower() in text_lower for n in names):
+                    matched.append(kw)
             if not matched:
                 continue
 
             rel_file = str(route["file"]).replace("\\", "/")
-            aliases = route.get("aliases", {}) if isinstance(route.get("aliases"), dict) else {}
             search_terms: list[str] = list(matched)
             for kw in matched:
                 extra = aliases.get(kw, [])
@@ -164,10 +183,12 @@ class BookmarkHintPipe:
         user_text: str,
         *,
         allowed_scopes: set[str] | None = None,
+        denied_scopes: set[str] | None = None,
         max_hints: int | None = None,
     ) -> str:
         """ヒット時のみユーザー発言の直前にしおりブロックを差し込む（0件なら無変更）."""
-        hints = self.find_hints(user_text, allowed_scopes=allowed_scopes, max_hints=max_hints)
+        hints = self.find_hints(user_text, allowed_scopes=allowed_scopes, denied_scopes=denied_scopes,
+                                max_hints=max_hints)
         block = self.format_hint_block(hints)
         if not block:
             return user_text

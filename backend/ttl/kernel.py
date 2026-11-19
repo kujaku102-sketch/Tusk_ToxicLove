@@ -23,6 +23,7 @@ from .paths import Paths
 from .rooms import Room, RoomStore
 from .settings import Settings
 from .surface import Shaper, SurfaceLog
+from .toxic_pipes import ToxicPipes
 
 Listener = Callable[[str, dict[str, Any]], Any]
 MAX_TOOL_ROUNDS = 24
@@ -70,6 +71,7 @@ class Kernel:
         self.sessions: dict[tuple[str, str, str], LiveSession] = {}
         self.runs: dict[str, RoomRun] = {}
         self.work_sticky: dict[str, bool] = {}
+        self.pipes: dict[tuple[str, str], ToxicPipes] = {}  # (character_id, room_id) -> 記憶パイプ
         self._timer: Optional[asyncio.Task] = None
         self._reminder_timer: Optional[asyncio.Task] = None
         from .reminders import ReminderStore
@@ -346,18 +348,35 @@ class Kernel:
             if char:
                 await self.run_distill(char, room.room_id, reason="sleep_word")
 
-    def _input_for(self, room: Room, char: Character, live: LiveSession) -> str:
-        """このキャラがまだ受け取っていない発言をまとめて入力にする。"""
+    def _input_for(self, room: Room, char: Character, live: LiveSession) -> tuple[str, list[dict[str, Any]]]:
+        """このキャラがまだ受け取っていない発言をまとめて入力にする。全メモ用に元の発言も返す。"""
         hist = self.rooms.history(room.room_id)
         new = [m for m in hist[live.last_seen :] if m.get("speaker") != char.character_id]
         live.last_seen = len(hist)
         if room.kind == "private":
-            return "\n".join(m["text"] for m in new) or "（続けて）"
+            return "\n".join(m["text"] for m in new) or "（続けて）", new
         lines = []
         for m in new:
             tail = "（途中で止まった）" if m.get("interrupted") else ""
             lines.append(f"{m.get('name', m.get('speaker'))}: {m['text']}{tail}")
-        return "\n".join(lines) or "（続けて）"
+        return "\n".join(lines) or "（続けて）", new
+
+    def pipes_for(self, char: Character, room_id: str) -> ToxicPipes:
+        """キャラ × ルームの記憶パイプ（全メモ・クリップボード・read_memory・しおり）。"""
+        key = (char.character_id, room_id)
+        pipes = self.pipes.get(key)
+        if pipes is None:
+            pipes = ToxicPipes(char.root, room_id=room_id, char_name=char.short_name,
+                               session_header=lambda: memory.scratchpad_template(char, room_id))
+            if pipes.bookmark_hint.last_error_code:
+                errors.minor("M224", "pipes", "routes", char.character_id, "associative_routes.json")
+            self.pipes[key] = pipes
+        return pipes
+
+    def drop_pipes(self, char_id: str) -> None:
+        """蒸留の後など、記憶ファイルが書き換わった時に作り直させる。"""
+        for key in [k for k in self.pipes if k[0] == char_id]:
+            del self.pipes[key]
 
     def _member_names(self, room: Room) -> list[str]:
         names = []
@@ -401,13 +420,14 @@ class Kernel:
         run = self.runs.get(room.room_id)
         if run:
             run.speaking = live
-        heard = self._input_for(room, char, live)
+        heard, new_msgs = self._input_for(room, char, live)
         state = memory.on_user_input(char) if room.kind == "private" else memory.load_state(char)
-        materials = context.route_materials(
-            char, heard, private=room.kind == "private" and bool(state.get("private_mode_unlocked")),
-            max_chars=int(self.settings.get("context.route_file_max_chars", 6000)),
-        )
-        prompt = heard if not materials else f"{heard}\n\n（以下はあなたの記憶から思い出した参考資料。必要なら使う）\n{materials}"
+        # 記憶のしおり：当たった記憶ファイルの場所だけ発言の前に添える。中身は要る時に read_memory で読む
+        pipes = self.pipes_for(char, room.room_id)
+        private = room.kind == "private" and bool(state.get("private_mode_unlocked"))
+        pipes.denied_scopes = set() if private else {"PRIVATE_CORE"}
+        hint_block = pipes.bookmark_hint.format_hint_block(pipes.find_bookmark_hints(heard))
+        prompt = f"{hint_block}\n\n{heard}" if hint_block else heard
 
         turn_id = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:4]
         shaper = Shaper(
@@ -456,12 +476,27 @@ class Kernel:
                 self.rooms.append(room.room_id, speaker=char.character_id, name=char.short_name,
                                   text=said, kind="char", interrupted=interrupted, extra={"turn_id": turn_id})
             live.last_seen = len(self.rooms.history(room.room_id))
-            memory.append_turn(char, room.room_id, heard, said, interrupted=interrupted)
+            self._auto_log(turn, char, pipes, new_msgs, said, interrupted)
             self.surface.write({"type": "turn_end", "room_id": room.room_id, "turn_id": turn_id, "reason": reason})
             if run:
                 run.speaking = None
         await self._maybe_rotate(char, room.room_id, live)
         return said
+
+    def _auto_log(self, turn: Turn, char: Character, pipes: ToxicPipes, heard: list[dict[str, Any]],
+                  said: str, interrupted: bool) -> None:
+        """全メモ：受け取った発言と自分の発言を、整形済みのまま手元メモへ機械的に追記する。"""
+        others = [(str(m.get("name") or m.get("speaker")),
+                   str(m.get("text", "")) + ("（途中で止まった）" if m.get("interrupted") else "")) for m in heard]
+        reply = said + ("（途中で止まった）" if interrupted else "")
+        if not others and not reply:
+            return
+        res = pipes.append_auto_log(user_text="", reply_text=reply, other_messages=others)
+        if not res.get("ok"):
+            errors.minor("M221", "pipes", "auto_log", f"{char.character_id}@{turn.room.room_id}",
+                         str(res.get("message", "")))
+        elif res.get("needs_distill_hint"):
+            turn.distill_requests.add(char.character_id)  # 全メモが閾値を超えたので、このターンの後に蒸留する
 
     def _toolbox(self, turn: Turn, char: Character):
         from .tools import ToolContext, Toolbox
@@ -477,6 +512,7 @@ class Kernel:
             open_artifact=lambda payload: self.emit("artifact.open", payload),
             request_approval=self.request_approval,
             nickname_tools=self._nickname_tools(turn.room, char),
+            pipes=self.pipes_for(char, turn.room.room_id),
             on_unlock=lambda _name: turn.unlocked.add(char.character_id),
             web_enabled=bool(self.settings.get("tools.web.enabled", True)),
             web_search_backend=str(self.settings.get("tools.web.search", "auto")),

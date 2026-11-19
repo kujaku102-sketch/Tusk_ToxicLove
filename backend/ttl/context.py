@@ -1,8 +1,10 @@
-"""セッションの初期文脈と、ターンごとの追加資料（docs/spec/02 §4.2、連想ルーティング）。"""
+"""セッションの初期文脈（docs/spec/02 §4.2）。
+
+ターンごとの記憶の手がかりは ToxicPipes のしおり（kernel._speak）に任せ、ここでは丸ごと資料を入れない。
+"""
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Any
 
@@ -16,6 +18,12 @@ SURFACE_RULES = """\
 - 感情が大きく動いた時は、その文の頭に [EMO: タグ名] を付けてよい（例：[EMO: SWEET_COQUET]）。タグは画面にも声にも出ない。
 - 話し方のモードを切り替えた時は [MODE: モード名] を付けてよい（例：[MODE: gamer_rage]）。
 - ツールを使う前置きや英語の独り言は書かない。"""
+
+MEMORY_TOOLS_NOTE = """\
+【記憶の使い方】
+- 発言の前に「[記憶のしおり候補]」が付いていたら、詳しく要る時だけ read_memory でその行を読む。足りるなら読まずに答える。
+- 絶対に忘れたくない約束・好み・決めたことは remember でクリップボードにピン留めする（1〜2文）。
+- 長期記憶やペルソナは書き換えない。書き換えるのは蒸留だけ。"""
 
 GROUP_RULES = """\
 【グループのルール】
@@ -35,6 +43,20 @@ def _read(p: Path, limit: int | None = None) -> str:
     return text
 
 
+SCRATCH_TAIL_CHARS = 3000  # 初期文脈に入れる全メモの末尾。それより前は read_memory で読む
+
+
+def _scratch_tail(char: Character, room_id: str) -> str:
+    buf = memory.scratchpad_buffer(char, room_id)
+    rel = f"focus_cache/sessions/{memory.room_key(room_id)}.md"
+    if not buf:
+        return f"（まだ無い。このルームの全メモは {rel} に溜まる）"
+    if len(buf) <= SCRATCH_TAIL_CHARS:
+        return buf
+    return (f"（長いので末尾だけ。前の話が要る時は read_memory で {rel} を読む）\n"
+            + buf[-SCRATCH_TAIL_CHARS:])
+
+
 def build_system_context(
     char: Character,
     room: Any,
@@ -43,15 +65,19 @@ def build_system_context(
     recent: list[dict[str, Any]],
     model_kind: str,
 ) -> str:
-    """ペルソナ → 地雷 → フォーカス → 状態値 → 手元メモ → 直近の会話 の順で結合する。"""
+    """ペルソナ → 地雷 → フォーカス → クリップボード → 状態値 → 手元メモ（末尾） → 直近の会話 の順で結合する。"""
     parts: list[str] = []
     for p in char.persona_files():
         parts.append(_read(p))
     parts.append("# 地雷リスト（landmine.md）\n" + _read(char.focus / "landmine.md"))
     parts.append("# 現在のフォーカス（current_focus.md）\n" + _read(char.focus / "current_focus.md"))
+    clips = memory.clipboard_entries(char)[-8:]
+    if clips:
+        parts.append("# 絶対覚えておくこと（クリップボード、新しい8件）\n" + "\n".join(clips))
     state = memory.load_state(char)
     parts.append("# いまの状態値（state.json）\n" + memory.state_as_text(state))
-    parts.append("# 手元メモ（このルーム）\n" + memory.read_scratchpad(char, room.room_id))
+    parts.append("# 手元メモ（このルームの全メモ）\n" + _scratch_tail(char, room.room_id))
+    parts.append(MEMORY_TOOLS_NOTE)
     parts.append(SURFACE_RULES)
     if room.kind == "group":
         parts.append(GROUP_RULES.format(room_name=room.display_name, members="、".join(member_names)))
@@ -67,33 +93,3 @@ def build_system_context(
     return "\n\n---\n\n".join(p.strip() for p in parts if p and p.strip())
 
 
-def load_routes(char: Character) -> list[dict[str, Any]]:
-    try:
-        data = json.loads(char.routes_file.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return []
-    return list(data.get("routes", []))
-
-
-def route_materials(char: Character, text: str, *, private: bool, max_chars: int = 6000, max_files: int = 2) -> str:
-    """発言のキーワードで associative_routes.json を引き、当たったファイルを追加資料にする [D7]。"""
-    hits: list[tuple[int, dict[str, Any]]] = []
-    for route in load_routes(char):
-        if route.get("scope") == "PRIVATE_CORE" and not private:
-            continue
-        words = list(route.get("keywords", []))
-        for vals in (route.get("aliases") or {}).values():
-            words += list(vals)
-        score = sum(1 for w in set(words) if w and w in text)
-        if score:
-            hits.append((score, route))
-    hits.sort(key=lambda h: -h[0])
-    out: list[str] = []
-    for _, route in hits[:max_files]:
-        f = route.get("file")
-        if not f:
-            continue
-        body = _read(char.root / f, max_chars)
-        if body:
-            out.append(f"## 参考資料：{route.get('label', f)}\n{body}")
-    return "\n\n".join(out)

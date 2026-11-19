@@ -23,6 +23,9 @@ DISTILL_SYSTEM = """\
 
 {rule}
 
+クリップボード（ユーザーと「絶対覚える」と決めたピン留め）は、取りこぼさずに current_focus か日記へ移す。
+移したらクリップボードは空になる。
+
 出力は JSON だけ。前置きもコードブロックも付けない。形はこれ：
 {{"diary": "日記の本文（{name}の口調で。感情が大きく動いた場面には [EMO: タグ] を付ける）",
   "current_focus": "current_focus.md の新しい全文（Markdown。進行中の案件・次回の約束・関係のフェーズを残す）"}}
@@ -34,6 +37,9 @@ DISTILL_USER = """\
 
 # 今の current_focus.md
 {focus}
+
+# クリップボード（必ず残す）
+{clips}
 
 # 手元メモの未蒸留分
 {buffer}
@@ -63,6 +69,7 @@ async def distill(kernel: Any, char: Character, room_id: str, *, reason: str = "
     rule_text = rule.read_text(encoding="utf-8") if rule.exists() else "日記にまとめ、フォーカスを更新する。"
     focus_path = memory.current_focus_path(char)
     focus = focus_path.read_text(encoding="utf-8") if focus_path.exists() else ""
+    clips = memory.clipboard_entries(char)
 
     try:
         adapter = kernel.adapters.get(char.adapter_id)
@@ -72,7 +79,8 @@ async def distill(kernel: Any, char: Character, room_id: str, *, reason: str = "
             system_context=DISTILL_SYSTEM.format(name=char.display_name, rule=rule_text),
             options=dict(char.provider.get("options", {})),
         )
-        raw = await one_shot(adapter, spec, DISTILL_USER.format(room_id=room_id, focus=focus, buffer=buffer))
+        raw = await one_shot(adapter, spec, DISTILL_USER.format(room_id=room_id, focus=focus, buffer=buffer,
+                                                                 clips="\n".join(clips) or "（なし）"))
         data = _parse_json(raw)
     except errors.TTLError as exc:
         raise errors.TTLError("F221", "distill", "generate", f"{exc.code}:{exc.reason}") from exc
@@ -94,15 +102,18 @@ async def distill(kernel: Any, char: Character, room_id: str, *, reason: str = "
         state["boredom"] = 0.0
         state["curiosity_wait"] = 0.0
         memory.save_state(char, state)
-        # Step 5：手元メモを初期テンプレートへ
+        # Step 5：手元メモを初期テンプレートへ。昇格したクリップボードも空に戻す（ToxicPipes Phase 2）
         memory.reset_scratchpad(char, room_id)
+        if clips:
+            memory.clear_clipboard(char)
     except OSError as exc:
         raise errors.TTLError("F221", "distill", "write", str(exc)) from exc
 
     # Step 6：表面ログを切る [E3]
     kernel.surface.cut()
-    # セッションは蒸留したら作り直す [C4]
+    # セッションは蒸留したら作り直す [C4]。記憶パイプも（しおりの索引・クリップの数を数え直す）
     await kernel.drop_sessions(char.character_id, room_id)
+    kernel.drop_pipes(char.character_id)
     # Step 7：記憶の同期 [D5]
     if kernel.settings.get("memory.sync") == "github":
         try:

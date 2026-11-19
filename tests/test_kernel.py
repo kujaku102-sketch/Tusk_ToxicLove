@@ -148,7 +148,8 @@ async def test_remember_tool(kernel):
     await kernel.post("dm:nanakiba_iroha", "金曜は配信って覚えといて")
     await kernel.wait("dm:nanakiba_iroha")
     iroha = kernel.registry.get("nanakiba_iroha")
-    assert "金曜は配信" in memory.current_focus_path(iroha).read_text(encoding="utf-8")
+    # remember は ToxicPipes のクリップボードへ（current_focus は蒸留だけが書く）
+    assert any("金曜は配信" in e for e in memory.clipboard_entries(iroha))
 
 
 async def test_ext_touch_requires_enabled_extension(kernel):

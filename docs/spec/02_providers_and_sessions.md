@@ -112,8 +112,8 @@ sequenceDiagram
     participant L as 表面ログ書き出し
     U->>R: room.post
     R->>S: 応答するキャラを順に依頼
-    S->>S: 連想ルーティングで追加資料を引く
-    S->>A: send(本文 + 追加資料)
+    S->>S: 記憶のしおり候補を引く（ToxicPipes）
+    S->>A: send(しおり + 本文)
     loop 生成中
         A-->>S: Delta(text)
         S->>L: 生テキスト
@@ -121,12 +121,12 @@ sequenceDiagram
         A-->>S: Delta(tool_call)
         S->>S: Tools を実行して結果を返す
     end
-    S->>S: 手元メモへ要点を追記・state.json 更新
+    S->>S: 全メモ（手元メモ）へ機械追記・state.json 更新
     S->>R: 完了
     R->>R: 掛け合いが続くなら次のキャラへ
 ```
 
-* 連想ルーティング：発言のキーワードで `associative_routes.json` のルートを引き、当たったファイルをそのターンだけ追加資料として足す。ベクトル検索は後から差し替え可能なモジュールとして入れる余地を残す `[D7]`。
+* 連想ルーティング（しおり）：発言のキーワード・別名で `associative_routes.json` のルートを引き、当たったファイルの**場所（パスと行範囲）だけ**を最大3件、発言の前に添える。中身はキャラが要ると判断した時に `read_memory` で読む。ファイルを丸ごと入れるのはやめた（ToxicPipes、`docs/TOXICPIPES_SPEC.md`）。グループと解禁前の個チャでは `PRIVATE_CORE` のルートを出さない。検索は後から FTS5 や埋め込みに差し替えられる `[D7]`。
 
 ## 5. Tools
 
@@ -144,7 +144,8 @@ sequenceDiagram
 | `web_search` / `web_fetch` | 確定（v1.1） | `query` / `url` | 調べ物。検索は Gemini（Google 検索）か Claude（web_search）に頼む。web_fetch はローカル・社内向けのアドレスを読まない |
 | `view_image` | 確定（v1.1） | `path` | ワークスペース内の画像を見る |
 | `open_in_artifact` | 確定 | `path`, `range?` | ユーザーにファイルを見せる |
-| `remember` | 確定 | `text` | 「これ覚えて」を `current_focus.md` に即時記録 |
+| `remember` | 確定 | `text`, `tag?`, `priority?` | 「これ覚えて」をクリップボード（`focus_cache/clipboard.md`）にピン留め。次の蒸留で長期記憶へ移して空にする（ToxicPipes の `clip_remember`） |
+| `read_memory` | 確定（ToxicPipes） | `path`, `start_line?`, `end_line?` | 自分の記憶ファイルの指定行を読む（読むだけ、1回80行・2500字まで）。キャラフォルダの外とペルソナは F042 |
 | `set_reminder` | 確定（v1.1） | `at`, `text` | 時間でキャラから話しかける（カーネルが動いている間） |
 
 * v1.0 で後回しにした3つ（`web_search` / `web_fetch`、`view_image`、`set_reminder`）は v1.1 で入れた `[C5]`。

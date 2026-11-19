@@ -99,6 +99,13 @@ class ClipboardPipe:
                 message=f"クリップボードの書き込みに失敗しました: {exc}",
             )
 
+    def clear(self) -> None:
+        """distill で長期記憶へ昇格し終えたら空に戻す（見出しだけ残す）."""
+        if self.clipboard_path.exists():
+            self.clipboard_path.unlink()
+        self._ensure_clipboard_file()
+        self._session_clip_count = 0
+
     def read_recent_entries(self, limit: int = 8) -> list[str]:
         """プロンプト先頭への軽量注入用に、直近のピン留め項目を返す."""
         if not self.clipboard_path.exists() or limit <= 0:

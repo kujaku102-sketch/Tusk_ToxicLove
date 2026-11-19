@@ -3,9 +3,11 @@
 確定：read_artifact / write_artifact / edit_artifact / run_cmd / distill / git_commit
 追加採用：list_files / search_files / open_in_artifact / remember
 v1.1：web_search / web_fetch / view_image / set_reminder
+ToxicPipes：read_memory（記憶を読むだけ）、remember はクリップボードへのピン留め（docs/TOXICPIPES_SPEC.md）
 
 ファイル操作はワークスペースの中だけ。外へ出るパスは F042 で止める。
-キャラ自身の記憶フォルダは Tools からは触らせない。Diff は出さない [C8]。
+キャラ自身の記憶フォルダは read_memory（読むだけ）と remember（clipboard.md に足すだけ）からしか触らせない。
+長期記憶を書き換えるのは蒸留だけ。Diff は出さない [C8]。
 """
 
 from __future__ import annotations
@@ -29,8 +31,8 @@ MAX_SEARCH_HITS = 100
 MAX_IMAGE_BYTES = 5_000_000
 IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif",
                ".webp": "image/webp"}
-CHAT_TOOLS = {"read_artifact", "list_files", "search_files", "open_in_artifact", "remember", "distill",
-              "web_search", "web_fetch", "view_image", "set_reminder"}
+CHAT_TOOLS = {"read_artifact", "list_files", "search_files", "open_in_artifact", "remember", "read_memory",
+              "distill", "web_search", "web_fetch", "view_image", "set_reminder"}
 WEB_TOOLS = {"web_search", "web_fetch"}
 WRITE_TOOLS = {"write_artifact", "edit_artifact", "run_cmd"}  # auto 部屋で作業モデルへ切り替えるきっかけ
 
@@ -125,8 +127,31 @@ SPECS: list[ToolSpec] = [
     ),
     ToolSpec(
         "remember",
-        "ユーザーに「これ覚えて」と言われたことを、すぐ中期記憶（current_focus.md）に書く。",
-        {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]},
+        "絶対に忘れたくない約束・好み・決めたこと（「これ覚えて」など）を、クリップボードにピン留めする。"
+        "1〜2文で。次の蒸留で長期記憶へ移る。",
+        {
+            "type": "object",
+            "properties": {
+                "text": {"type": "string", "description": "覚えておくこと（1〜2文、250文字まで）"},
+                "tag": {"type": "string", "description": "promise / preference / project / emotion / general"},
+                "priority": {"type": "string", "enum": ["normal", "high"]},
+            },
+            "required": ["text"],
+        },
+    ),
+    ToolSpec(
+        "read_memory",
+        "自分の記憶ファイル（long_term_memory / 20_INTERPRETATION / 10_SOURCE / 手元メモ / クリップボード）の"
+        "指定した行を読む。読むだけ。発言の前に付く「記憶のしおり候補」の場所をそのまま渡せる。1回80行まで。",
+        {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "キャラフォルダからの相対パス（例: long_term_memory/projects/x.md）"},
+                "start_line": {"type": "integer"},
+                "end_line": {"type": "integer"},
+            },
+            "required": ["path"],
+        },
     ),
     ToolSpec(
         "web_search",
@@ -191,6 +216,7 @@ class ToolContext:
     web_search_model: Optional[str] = None
     web_fetch_max_chars: int = 20_000
     reminders: Any = None  # reminders.ReminderStore（無ければ set_reminder は出さない）
+    pipes: Any = None  # toxic_pipes.ToxicPipes（remember / read_memory）
 
 
 class ToolError(Exception):
@@ -477,6 +503,24 @@ class Toolbox:
             self.ctx.on_unlock(state["nickname"])
         return f"解禁した。これからユーザーを「{state['nickname']}」と呼ぶ（個チャのプライベートモード）。"
 
-    def _t_remember(self, text: str) -> str:
-        memory.remember(self.ctx.character, text)
-        return "覚えた（current_focus.md に書いた）"
+    def _t_remember(self, text: str, tag: str = "general", priority: str = "normal") -> str:
+        res = self.ctx.pipes.clip_remember(note=text, tag=tag, priority=priority)
+        if not res.get("ok"):
+            code = res.get("code")
+            if code:
+                errors.minor(code, "tools", "remember", self.ctx.character.character_id, str(res.get("message", "")))
+            raise ToolError(f"{code or ''} {res.get('message', '覚えられなかった')}".strip())
+        return "覚えた（クリップボードにピン留めした）" + ("。長かったので後ろを切った" if res.get("truncated") else "")
+
+    def _t_read_memory(self, path: str, start_line: int = 1, end_line: int = 40) -> str:
+        res = self.ctx.pipes.read_memory(path, start_line=start_line, end_line=end_line)
+        if not res.get("ok"):
+            code = str(res.get("code") or "")
+            if code == "F042":
+                errors.minor("M040", "tools", "read_memory", path, "outside_memory")
+            elif code:
+                errors.minor(code, "tools", "read_memory", path, "not_found")
+            raise ToolError(f"{code} {res.get('message', '')}".strip())
+        head = f"{res['path']}（L{res['start_line']}-L{res['end_line']} / 全{res['total_lines']}行）"
+        tail = f"\n…続きは start_line={res['next_start_line']}" if res.get("has_more") else ""
+        return f"{head}\n{res['content']}{tail}"

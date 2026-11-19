@@ -90,9 +90,9 @@ flowchart TD
 
 - **目的**: 「言った・言われた」の取りこぼしをゼロにするため、LLMの判断を挟まずにPython側で機械的に全発言を書き残す。
 - **実行タイミング**: 1ターン完了時（**表面ログ整形後**、システム側フックで自動実行）。
-- **書き込み先**: `characters/<char_id>/focus_cache/sessions/<room_id>.md`
-  - 個チャ: `sessions/dm_<user_id>.md`
-  - グループルーム: `sessions/room_<room_id>.md`
+- **書き込み先**: `characters/<char_id>/focus_cache/sessions/<room_id>.md`（`docs/spec/04_memory.md` と同じ）
+  - 個チャ: `sessions/dm.md`（TTL のルームID `dm:<キャラID>` もここ。`dm_<suffix>` を明示した時はそのまま）
+  - グループルーム: `sessions/room_<room_id>.md`（ルームIDの `:` `/` は `_` に吸収する）
 - **記録対象**:
   - 入力: ユーザー発言、および同ルーム内の他エージェント発言
   - 出力: キャラの**整形済み表面ログ**（生トークンや内部思考は混ぜない）
@@ -144,8 +144,11 @@ flowchart TD
 - **許可ディレクトリ（ホワイトリスト）**:
   - `characters/<char_id>/long_term_memory/`
   - `characters/<char_id>/20_INTERPRETATION/`
+  - `characters/<char_id>/10_SOURCE/`（読むだけ）
   - `characters/<char_id>/focus_cache/clipboard.md`
+  - `characters/<char_id>/focus_cache/current_focus.md`
   - `characters/<char_id>/focus_cache/sessions/`（直近ログ振り返り用）
+  - 呼び出し側が隠すと決めたスコープ（`denied_scopes`、例：グループの `PRIVATE_CORE`）の route が指すファイルは読ませない
 - **Pythonインターフェース**:
   ```python
   def read_memory(
@@ -162,7 +165,7 @@ flowchart TD
       """
   ```
 - **安全制約**:
-  - `Path.resolve()` でキャラディレクトリ外へのパストラバーサル（`../` 等）を完全遮断（違反時はエラーコード `F222`）。
+  - `Path.resolve()` でキャラディレクトリ外へのパストラバーサル（`../` 等）を完全遮断（違反時はエラーコード `F042`）。
   - 1回の読み込み上限を **80行（または 2,500文字）** にクランプし、`Flash-lite` のコンテキスト溢れを防ぐ。
   - 他キャラのフォルダや `00_AGENT/` 以外のワークスペースファイルにはアクセスさせない（ワークスペース実作業は上位モデル＋別ツール群の責務）。
 
@@ -274,13 +277,28 @@ def handle_turn(user_text: str) -> str:
 
 ---
 
-## 8. 実装ロードマップ
+## 8. TTL カーネルへの接続（2026-11-19）
+
+前からあった仕組みと**置き換えた**（二重に書かない）。
+
+| ToxicPipes | 置き換えたもの | カーネルでの使い方 |
+| :--- | :--- | :--- |
+| `AutoLogPipe` | 手元メモの要点追記 | `kernel._speak` の後始末で毎ターン追記。見出しは手元メモのテンプレート（蒸留が未蒸留分を読める）。閾値を超えたらそのターンの後に蒸留 |
+| `ClipboardPipe` | `remember` ツール（current_focus.md へ追記） | ツール名は `remember` のまま（`text`, `tag?`, `priority?`）。初期文脈に新しい8件。蒸留で current_focus か日記へ移し、`clear()` で空に |
+| `MemoryReaderPipe` | （新規） | ツール `read_memory`。対話モデルにも出す |
+| `BookmarkHintPipe` | 連想ルーティング（ファイル丸ごと最大2本を追加資料に） | 発言の前にしおりブロックを添える。別名（aliases）でも当てる |
+
+* `ToxicPipes` はキャラ × ルームごとに1つ持つ（`kernel.pipes_for`）。蒸留したら作り直す（索引とクリップ数を数え直す）。
+* グループと解禁前の個チャでは `denied_scopes = {"PRIVATE_CORE"}`。
+* `format_surface_output` と `load_static_persona`（§5）は TTL では `surface.py` と `context.py` が受け持つので、ToxicPipes には持たせない。Context Caching はアダプタ側の話（未着手）。
+
+## 9. 実装ロードマップ
 
 1. **Phase 1 (CUI MVP / `ttl chat --char iroha` 同時実装)**
    - `backend/ttl/toxic_pipes/` パッケージ作成（`import ttl.toxic_pipes`）（`auto_log.py`, `clipboard.py`, `memory_reader.py`, `bookmark_hint.py`, `__init__.py`）
    - `associative_routes.json`＋見出し行番号スキャンによる `BookmarkHintPipe`
    - 単体テスト（パストラバーサル防御、Read-Only保証、上限クランプ、日本語キーワード一致）
-2. **Phase 2 (グループルーム & Distill連携)**
+2. **Phase 2 (グループルーム & Distill連携)** — 済（§8）
    - `sessions/room_<room_id>.md` の複数キャラ発言者タグ対応
    - `distill` 実行時の `clipboard.md` 優先昇格＋クリア処理
 3. **Phase 3 (検索精度強化 / 任意プラグイン)**
