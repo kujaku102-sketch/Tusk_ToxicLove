@@ -196,7 +196,82 @@ function inputFiles(input) {
     .filter((x) => !IMPORT_SKIP.test(x.path));
 }
 
-const KIND_ICON = { character: "users", extension: "puzzle", talk_screen: "palette", ui_icon: "shapes" };
+const KIND_ICON = { character: "users", extension: "puzzle", talk_screen: "palette", talk_screens: "palette", ui_icon: "shapes", ui_icons: "shapes", many: "box" };
+
+// 取り込めるフォルダの形（4種類）。印のファイル名と、説明書つきの雛形
+const KITS = [
+  { kind: "character", icon: "users", mark: "character.json", title: "キャラ" },
+  { kind: "extension", icon: "puzzle", mark: "extension.json", title: "拡張" },
+  { kind: "talk_screens", icon: "palette", mark: "*.css", title: "トーク画面" },
+  { kind: "ui_icons", icon: "shapes", mark: "*.svg", title: "アイコン" },
+];
+
+function renderKits(want) {
+  $("kits").replaceChildren(...KITS.map((k) => {
+    const b = el("button", "kit" + (want ? " want" : ""));
+    b.type = "button";
+    b.title = `${k.title}の雛形（説明書つき）`;
+    b.append(icon(k.icon), el("span", "mono", k.mark), icon("box", "dl"));
+    b.onclick = () => downloadKit(k.kind, b);
+    return b;
+  }));
+}
+
+// 画面のアイコンの雛形は、今の形（差し替え後も）を SVG にして同封する
+function currentIconSvgs() {
+  const out = {};
+  for (const sym of document.querySelectorAll("svg symbol[id^='i-']")) {
+    out[sym.id.slice(2)] = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${sym.getAttribute("viewBox") || "0 0 24 24"}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${sym.innerHTML.trim()}</svg>\n`;
+  }
+  return out;
+}
+
+async function downloadKit(kind, btn) {
+  btn.classList.add("busy");
+  try {
+    const res = await Core.call("bundle.kit", { kind, icons: kind === "ui_icons" ? currentIconSvgs() : undefined });
+    const bin = atob(res.data);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const url = URL.createObjectURL(new Blob([bytes], { type: "application/zip" }));
+    const a = el("a");
+    a.href = url;
+    a.download = res.name;
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+    flash(btn, "ok");
+  } catch (e) { $("ni-err").textContent = e.message; }
+  btn.classList.remove("busy");
+}
+
+// 取り込めなかった時：何として見たか・何が足りないかを ✓ ✕ で並べる（何も入れていない）
+async function showImportCheck(check) {
+  if (!$("dlg-chars").open) await openChars();
+  showCharForm("import");
+  const box = $("ni-check");
+  box.hidden = false;
+  if (!check.kind) {  // 何のフォルダか分からない：4つの形を光らせる
+    box.replaceChildren(el("div", "ic-head unknown", "?"));
+    renderKits(true);
+    return;
+  }
+  const groups = check.children || [check];
+  box.replaceChildren(...groups.map((c) => {
+    const g = el("div", "ic-group" + (c.ok ? " ok" : ""));
+    const head = el("div", "ic-head");
+    head.append(icon(KIND_ICON[c.kind] || "box"), el("b", "mono", c.id || ""));
+    g.append(head);
+    for (const it of c.items) {
+      const row = el("div", "ic-row " + (it.ok ? "ok" : it.optional ? "opt" : "ng"));
+      row.append(icon(it.ok ? "check" : it.optional ? "dot" : "x"), el("span", "mono", it.path));
+      if (!it.ok && it.why) row.append(el("small", null, it.why));
+      g.append(row);
+    }
+    return g;
+  }));
+}
 
 async function importBundle(list, errNode) {
   if (!list.length) return [];
@@ -207,6 +282,7 @@ async function importBundle(list, errNode) {
     const files = [];
     for (const x of list) files.push({ path: x.path, data: await blobToDataUrl(x.file) });
     const res = await Core.call("bundle.import", { files });
+    if (res.check) { showImportCheck(res.check); return []; }
     await afterImport(res.added);
     return res.added;
   } catch (e) {
@@ -220,6 +296,7 @@ async function importBundle(list, errNode) {
 async function importPath(path, errNode) {
   try {
     const res = await Core.call("bundle.import", { path });
+    if (res.check) { showImportCheck(res.check); return []; }
     await afterImport(res.added);
     return res.added;
   } catch (e) { importFailed(e.message, errNode); return []; }

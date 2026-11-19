@@ -26,6 +26,7 @@ UI_ICON_MAX = 32_000
 UI_ICON_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,39}$")
 _SVG_BAD = re.compile(r"<\s*(script|foreignObject|iframe|image|use|style)\b|\bon\w+\s*=|(?:xlink:)?href\s*=|javascript:",
                       re.IGNORECASE)
+SURFACE_SCHEMA_V = 1
 UPLOAD_MAX_FILES = 2000
 UPLOAD_MAX_BYTES = 50_000_000
 SKIP_PARTS = {".git", "__pycache__", ".DS_Store", "node_modules"}
@@ -184,6 +185,29 @@ def stage_upload(files: list[dict[str, Any]], dest: Path) -> Path:
     return dest
 
 
+FORMATS = {
+    "character": "<キャラID>/character.json + 00_AGENT/00_PERSONA_*.md（icon.png は任意）",
+    "extension": "<拡張ID>/extension.json（module なら entry の .py も）",
+    "talk_screens": "<名前>.css（:root に CSS 変数だけ）",
+    "ui_icons": "<アイコン名>.svg（線と形だけ）",
+}
+TALK_SCREEN_BAD = re.compile(r"</|@import|url\(\s*['\"]?\s*(javascript|https?):", re.IGNORECASE)
+
+
+class ImportCheckError(ValueError):
+    """取り込む前の確認で足りない物があった。check に何が足りないかが入る。"""
+
+    def __init__(self, check: dict[str, Any]):
+        self.check = check
+        bad = [i for c in _flat(check) for i in c["items"] if not i["ok"] and not i.get("optional")]
+        msg = "; ".join(f"{i['path']}: {i.get('why') or '無い'}" for i in bad) or "何のフォルダか分からない"
+        super().__init__(msg)
+
+
+def _flat(check: dict[str, Any]) -> list[dict[str, Any]]:
+    return check.get("children") or [check]
+
+
 def _top(root: Path) -> Path:
     """中身がフォルダ1つだけなら、その中を見る（「フォルダを落とした」時はたいていこれ）。"""
     items = [p for p in root.iterdir() if p.name not in SKIP_PARTS]
@@ -192,8 +216,8 @@ def _top(root: Path) -> Path:
     return root
 
 
-def detect(root: Path) -> tuple[str, Path]:
-    """フォルダの種類を見る。character / extension / talk_screens / ui_icons。"""
+def guess(root: Path) -> tuple[Optional[str], Path]:
+    """フォルダの種類を見る。character / extension / many / talk_screens / ui_icons、分からなければ None。"""
     root = _top(root)
     if (root / "character.json").is_file():
         return "character", root
@@ -208,7 +232,114 @@ def detect(root: Path) -> tuple[str, Path]:
         return "talk_screens", root
     if svg and not css:
         return "ui_icons", root
-    raise ValueError("何のフォルダか分からない（character.json / extension.json / *.css / *.svg のどれも無い）")
+    # それらしい名前のフォルダなら、足りない物を出せるようにその種類で見る
+    low = root.name.lower()
+    if "ext" in low:
+        return "extension", root
+    if any((root / d).is_dir() for d in ("00_AGENT", "focus_cache", "long_term_memory")):
+        return "character", root
+    return None, root
+
+
+def detect(root: Path) -> tuple[str, Path]:
+    kind, root = guess(root)
+    if kind is None:
+        raise ImportCheckError(check_folder(root))
+    return kind, root
+
+
+def _item(path: str, ok: bool, why: Optional[str] = None, optional: bool = False) -> dict[str, Any]:
+    return {"path": path, "ok": bool(ok), "why": None if ok else why, "optional": optional}
+
+
+def check_folder(src: Path, characters: Optional[Path] = None, extensions: Optional[Path] = None) -> dict[str, Any]:
+    """取り込む前に形を確かめる。{kind, id, ok, items:[{path, ok, why, optional}]}（many は children）。"""
+    from .characters import CHAR_ID_RE, DEFAULT_MODELS
+
+    kind, root = guess(src)
+    out: dict[str, Any] = {"kind": kind, "id": root.name, "ok": False, "items": []}
+    items = out["items"]
+    if kind is None:
+        out["formats"] = FORMATS
+        return out
+    if kind == "many":
+        out["children"] = [check_folder(p, characters, extensions)
+                           for p in sorted(x for x in root.iterdir() if x.is_dir() and x.name not in SKIP_PARTS)]
+        out["ok"] = all(c["ok"] for c in out["children"])
+        return out
+    if kind == "character":
+        meta: dict[str, Any] = {}
+        p = root / "character.json"
+        try:
+            meta = json.loads(p.read_text(encoding="utf-8")) if p.is_file() else {}
+            good = isinstance(meta, dict) and p.is_file()
+            items.append(_item("character.json", good, "無い" if not p.is_file() else "JSON のオブジェクトでない"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            items.append(_item("character.json", False, f"JSON が読めない（{exc.__class__.__name__}）"))
+        meta = meta if isinstance(meta, dict) else {}
+        cid = str(meta.get("character_id") or root.name)
+        out["id"] = cid
+        items.append(_item("character.json › character_id", CHAR_ID_RE.match(cid), f"英小文字・数字・_・- だけ: {cid}"))
+        if characters is not None and CHAR_ID_RE.match(cid) and (characters / cid).exists():
+            items.append(_item("character.json › character_id", False, f"同じIDのキャラがもういる: {cid}"))
+        items.append(_item("character.json › display_name", str(meta.get("display_name") or "").strip(), "名前が無い"))
+        adapter = (meta.get("provider") or {}).get("adapter") if isinstance(meta.get("provider"), dict) else None
+        known = (*DEFAULT_MODELS, "mock")
+        items.append(_item("character.json › provider.adapter", adapter in known, "gemini / anthropic のどれか"))
+        personas = sorted((root / "00_AGENT").glob("00_PERSONA_*.md")) if (root / "00_AGENT").is_dir() else []
+        items.append(_item("00_AGENT/00_PERSONA_*.md", personas, "ペルソナが無い"))
+        icon = next((root / f"icon{e}" for e in IMAGE_EXTS if (root / f"icon{e}").is_file()), None)
+        items.append(_item(icon.name if icon else "icon.png", icon, "無ければ頭文字", optional=True))
+        for name in ("landmine.md", "current_focus.md"):
+            items.append(_item(f"focus_cache/{name}", (root / "focus_cache" / name).is_file(), "無ければ空で作る",
+                               optional=True))
+    elif kind == "extension":
+        from .extensions import validate as validate_ext
+
+        items.append(_item("extension.json", (root / "extension.json").is_file(), "無い"))
+        if (root / "extension.json").is_file():
+            m, problems = validate_ext(root) if root.name else (None, [])
+            try:
+                data = json.loads((root / "extension.json").read_text(encoding="utf-8"))
+                ext_id = str(data.get("extension_id") or "") if isinstance(data, dict) else ""
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+                ext_id = ""
+            out["id"] = ext_id or root.name
+            # 取り込み先ではフォルダ名を extension_id にそろえるので、名前の食い違いは問題にしない
+            problems = [x for x in problems if not x.startswith("extension_id がフォルダ名と違う")]
+            if not re.match(r"^[A-Za-z0-9_][A-Za-z0-9_-]{0,63}$", ext_id):
+                problems.insert(0, f"extension_id がおかしい: {ext_id or '（無い）'}")
+            if extensions is not None and ext_id and (extensions / ext_id).exists():
+                problems.append(f"同じIDの拡張がもうある: {ext_id}")
+            for x in problems:
+                items.append(_item("extension.json", False, x))
+            if not problems:
+                items.append(_item("extension.json › kind", True))
+    elif kind == "talk_screens":
+        for p in sorted(root.glob("*.css")):
+            why = None
+            if not re.match(r"^[A-Za-z0-9_-]{1,40}$", p.stem):
+                why = "名前は英数字・_・- だけ"
+            else:
+                try:
+                    if TALK_SCREEN_BAD.search(p.read_text(encoding="utf-8")):
+                        why = "@import と外部の url() は使えない"
+                except (OSError, UnicodeDecodeError):
+                    why = "UTF-8 で読めない"
+            items.append(_item(p.name, why is None, why))
+    else:
+        for p in sorted(root.glob("*.svg")):
+            why = None
+            if not UI_ICON_RE.match(p.stem.lower()):
+                why = "名前は英小文字・数字・_・-"
+            else:
+                try:
+                    check_ui_icon(p.read_text(encoding="utf-8"))
+                except (OSError, UnicodeDecodeError, ValueError) as exc:
+                    why = str(exc)
+            items.append(_item(p.name, why is None, why))
+    out["ok"] = all(i["ok"] or i["optional"] for i in items) and bool(items)
+    return out
 
 
 def import_folder(kernel: Any, src: Path, enable: bool = True, staged: bool = False) -> list[dict[str, Any]]:
@@ -218,6 +349,9 @@ def import_folder(kernel: Any, src: Path, enable: bool = True, staged: bool = Fa
     from .extensions import validate as validate_ext
 
     kind, root = detect(src)
+    check = check_folder(root if kind != "many" else src, kernel.paths.characters, kernel.paths.extensions)
+    if not check["ok"]:
+        raise ImportCheckError(check)  # 足りない物があれば何も入れない（まとめて入れる時も全部そろってから）
     if kind == "many":
         out = []
         for p in sorted(x for x in root.iterdir() if x.is_dir() and x.name not in SKIP_PARTS):
@@ -268,3 +402,95 @@ def import_upload(kernel: Any, files: list[dict[str, Any]], enable: bool = True)
     with tempfile.TemporaryDirectory(prefix="ttl-import-") as tmp:
         root = stage_upload(files, Path(tmp))
         return import_folder(kernel, root, enable, staged=True)
+
+
+# ---------------------------------------------------------------- 雛形（説明書つき）
+
+KIT_KINDS = ("character", "extension", "talk_screens", "ui_icons")
+SAMPLE_MODULE = """\"\"\"TTL の拡張（module）の見本。要らない関数は消していい。docs/spec/06 §2.3\"\"\"
+
+
+def on_raw_text(ctx, text):
+    \"\"\"キャラの返事を整形する前。文字を返すと差し替わる（None なら何もしない）。\"\"\"
+    return None
+
+
+def on_speech_chunk(ctx, record):
+    \"\"\"表面ログに書く前の1かたまり。dict を返すと差し替わる。\"\"\"
+    return record
+
+
+def on_room_change(ctx, room_id, members):
+    \"\"\"ユーザーが見ているルームを変えた。\"\"\"
+"""
+
+
+def build_kit(kernel: Any, kind: str, icons: Optional[dict[str, str]] = None) -> tuple[str, bytes]:
+    """取り込み用の雛形を zip にする。中に説明書（README.md、キャラは INSTRUCTIONS.md も）を入れる。"""
+    import io
+    import zipfile
+
+    from .characters import scaffold
+    from .paths import default_import_kits
+
+    if kind not in KIT_KINDS:
+        raise ValueError(f"雛形は {' / '.join(KIT_KINDS)} のどれか: {kind}")
+    docs = default_import_kits() / kind
+    with tempfile.TemporaryDirectory(prefix="ttl-kit-") as tmp:
+        top = Path(tmp) / f"ttl_{kind}_kit"
+        top.mkdir()
+        if kind == "character":
+            scaffold(top, "new_char", "新しい キャラ", "gemini")
+            meta_p = top / "new_char" / "character.json"
+            meta = json.loads(meta_p.read_text(encoding="utf-8"))
+            meta["aliases"] = ["キャラ"]
+            meta_p.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+            for d in (top / "new_char").rglob("*"):
+                if d.is_dir() and not any(d.iterdir()):
+                    (d / ".keep").write_text("", encoding="utf-8")  # 空のフォルダも zip に残す
+            readme_dir = top
+        elif kind == "extension":
+            ext = top / "sample_ext"
+            ext.mkdir()
+            (ext / "extension.json").write_text(json.dumps({
+                "extension_id": "sample_ext", "kind": "module", "entry": "main.py",
+                "speakers": [], "sends_events": [], "capabilities": [],
+                "core_compatibility": {"ttl_surface_schema": SURFACE_SCHEMA_V},
+            }, ensure_ascii=False, indent=2), encoding="utf-8")
+            (ext / "main.py").write_text(SAMPLE_MODULE, encoding="utf-8")
+            readme_dir = top
+        elif kind == "talk_screens":
+            top = top.parent / "my_screens"
+            top.mkdir()
+            from .server import talk_screen_file
+
+            src = talk_screen_file(kernel.paths, "vanilla")
+            css = src.read_text(encoding="utf-8") if src else ":root {\n}\n"
+            (top / "my_screen.css").write_text(css.replace("vanilla", "my_screen", 1), encoding="utf-8")
+            readme_dir = top
+        else:
+            top = top.parent / "my_icons"
+            top.mkdir()
+            wrote = 0
+            for name, svg in sorted((icons or {}).items()):
+                if UI_ICON_RE.match(name):
+                    try:
+                        check_ui_icon(svg)
+                    except ValueError:
+                        continue
+                    (top / f"{name}.svg").write_text(svg, encoding="utf-8")
+                    wrote += 1
+            if not wrote:
+                (top / "send.svg").write_text(
+                    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" '
+                    'stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">'
+                    '<path d="M4.5 4.5 20 12 4.5 19.5 7 12z"/><path d="M7 12h6"/></svg>\n', encoding="utf-8")
+            readme_dir = top
+        for md in sorted(docs.glob("*.md")) if docs.is_dir() else []:
+            shutil.copy(md, readme_dir / md.name)
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+            for p in sorted(top.rglob("*")):
+                if p.is_file():
+                    z.write(p, str(p.relative_to(top.parent)).replace("\\", "/"))
+        return f"{top.name}.zip", buf.getvalue()

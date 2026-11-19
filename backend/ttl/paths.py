@@ -62,6 +62,14 @@ def _default_gui() -> Path:
     return Path(__file__).resolve().parents[2] / "gui" / "mock"
 
 
+def default_import_kits() -> Path:
+    # 取り込み用の雛形につける説明書（import_kits/<種類>/*.md）
+    bundle = getattr(sys, "_MEIPASS", None)
+    if bundle:
+        return Path(bundle) / "templates" / "import_kits"
+    return Path(__file__).resolve().parents[2] / "import_kits"
+
+
 def _default_talk_screens() -> Path:
     # 配布するトーク画面（vanilla.css と初期キャラ分）。docs/spec/09
     bundle = getattr(sys, "_MEIPASS", None)

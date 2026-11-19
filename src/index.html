@@ -57,6 +57,8 @@
   <symbol id="i-branch" viewBox="0 0 24 24"><circle cx="7" cy="5.5" r="2"/><circle cx="7" cy="18.5" r="2"/><circle cx="17" cy="8.5" r="2"/><path d="M7 7.5v9M17 10.5c0 4-10 2.5-10 6"/></symbol>
   <symbol id="i-pen" viewBox="0 0 24 24"><path d="M15.5 5.5l3 3L8 19H5v-3z"/><path d="M13.5 7.5l3 3"/></symbol>
   <symbol id="i-shapes" viewBox="0 0 24 24"><circle cx="7.5" cy="7.5" r="3.5"/><rect x="13" y="13" width="7" height="7" rx="1"/><path d="M17 3.5l3.5 6h-7z"/><path d="M4 20l6-6"/></symbol>
+  <symbol id="i-dot" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2.5"/></symbol>
+  <symbol id="i-box" viewBox="0 0 24 24"><path d="M3.5 7.5 12 3.5l8.5 4v9L12 20.5l-8.5-4z"/><path d="M3.5 7.5 12 11.5l8.5-4M12 11.5v9"/></symbol>
   <symbol id="i-import" viewBox="0 0 24 24"><path d="M12 4v11M7.5 10.5 12 15l4.5-4.5M5 19.5h14"/></symbol>
   <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5.5A1.5 1.5 0 0 0 14.5 4h-9A1.5 1.5 0 0 0 4 5.5v9A1.5 1.5 0 0 0 5.5 16H8"/></symbol>
   <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/></symbol>
@@ -253,9 +255,11 @@
     </div>
   </form>
   <form id="form-import" class="char-new" method="dialog" hidden>
+    <div id="kits" class="kits"></div>
     <label class="drop-zone pick-dir" title="フォルダを選ぶ・落とす"><svg class="ic"><use href="#i-folder"/></svg><input type="file" hidden></label>
     <label class="pick"><svg class="ic"><use href="#i-import"/></svg><input name="path" required placeholder="フォルダのパス" autocomplete="off"></label>
     <div class="err" id="ni-err"></div>
+    <div id="ni-check" class="import-check" hidden></div>
     <div class="dlg-btns">
       <button type="button" id="ni-cancel" class="plain">キャンセル</button>
       <button type="submit" class="primary">取り込む</button>

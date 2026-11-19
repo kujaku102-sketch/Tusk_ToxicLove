@@ -52,25 +52,31 @@ Core.onEvent = (ev, d) => {
     state.busy.add(rid);
     const name = charName(d.speaker);
     const { row, col } = msgRow(d.speaker, name, "char live");
-    state.live.set(d.turn_id, { room_id: rid, el: row, col, name, speaker: d.speaker });
+    // 返事は1本にまとまるまで見せない（表面ログの細切れが並ばないように）。それまでは「入力中」の点
+    const dots = el("div", "bubble typing-bubble");
+    dots.append(el("i"), el("i"), el("i"));
+    col.append(dots);
+    state.live.set(d.turn_id, { room_id: rid, el: row, col, dots, name, speaker: d.speaker, chunks: [] });
     if (rid === state.current) { $("talk-list").append(row); scrollDown(); }
   } else if (ev === "speech.chunk") {
     const t = state.live.get(d.turn_id);
-    if (t && d.text) {
-      // 表面ログのチャンクごとに吹き出しを足す（終わったら履歴から1つにまとめて描き直す）
-      t.col.append(el("div", "bubble", d.text));
-      if (rid === state.current) scrollDown();
-    }
+    if (t && d.text) t.chunks.push(d.text);  // 溜めるだけ。turn.end で履歴から1本で描く
     if (rid !== state.current && d.text) state.unread.set(rid, (state.unread.get(rid) || 0) + 1);
   } else if (ev === "surface.cancel") {
     const t = state.live.get(d.turn_id);
-    if (t) { t.el.classList.add("cut"); t.col.append(cutMark()); }
+    if (t) {
+      // 止めた時は、そこまでに話した分を1本で出す
+      const said = t.chunks.join("");
+      if (said) t.dots.replaceWith(el("div", "bubble", said)); else t.dots.remove();
+      t.el.classList.add("cut");
+      t.col.append(cutMark());
+    }
   } else if (ev === "surface.attachment") {
     const t = state.live.get(d.turn_id);
     if (t) {
       const chip = el("div", "chip");
       chip.append(icon("clip"), el("span", null, `${d.kind}: ${d.preview}`));
-      t.col.append(chip);
+      t.dots.before(chip);
     }
   } else if (ev === "turn.end") {
     state.live.delete(d.turn_id);
