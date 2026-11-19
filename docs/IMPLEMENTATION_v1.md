@@ -138,6 +138,22 @@ cd src-tauri && cargo tauri dev         # 殻を起動（ttl-core も一緒に�
 * アイコン：キャラ一覧・ルーム設定のアバターを押す（か画像を落とす）と絵を変えられる、× で頭文字に戻る。設定 > アイコンで画面の線画を1つずつ .svg に差し替え（× で戻す）。素材が届いたら、キャラフォルダに `icon.png`、ユーザーデータの `ui_icons/` に `<名前>.svg` を置くだけでも入る。
 * フォルダごと取り込み：画面のどこに落としても、キャラ画面・設定（拡張・トーク画面・アイコン）のボタンで選んでも、中身を見てキャラ・拡張・トーク画面・アイコンに振り分ける（`bundle.import`、CUI は `ttl import`）。拡張は入れるだけで、有効にするのは自分。Tauri の殻は `dragDropEnabled: false` にして、画面がファイルの落とし込みを受け取れるようにした。
 
+## Heartbeat（2026-11-19、たすこの追加設計メモ §2）
+
+Nanakiba-Tasko の `scripts/common/tasko_heartbeat.py`（退屈度の確率ダイス＋連投 ping）を土台にして、TTL 向けに詰め直した。
+
+* **時計は1本**：前はリマインダー（20秒）と蒸留チェック（1時間）を別々のタスクで回していた。`Kernel._clock_loop` にまとめて、20秒ごとにリマインダー、`distill.check_interval_sec` ごとに蒸留チェック、`heartbeat.tick_sec`（60秒）ごとに Heartbeat を配る。
+* **判定はキャラごとのルールで、API は叩かない**：`heartbeat.evaluate()` は純粋な計算。character.json の `heartbeat`（`minutes_to_max`、`per_minutes`、`min_idle_min`、`min_gap_min`、`max_pings`、`anxiety_per_hour`、段階ごとの `directives`）を既定値に重ねて使う。無いキャラは既定値。ON にするのは character.json の `heartbeat.enabled` か settings の `heartbeat.characters`（既定はいろはだけ。Claude は OFF）。
+* **鳴る時だけ LLM**：発火したら個チャへ `kind=heartbeat` の `[HEARTBEAT_PING]（ユーザーの発言ではない。<指示>）` を投げ、そのキャラに1回だけ話してもらう。部屋の設定どおり対話モデルで話す。
+* **たすこ版から変えたところ**
+  * 確率を Tick の長さで割り戻す（`1-(1-boredom)^(dt/10分)`）。たすこ版は「10分 Tick ごとに boredom% のダイス」なので、Tick を短くするとそのぶん多く鳴いていた。
+  * 放置が `min_idle_min`（20分）未満なら鳴らない。前の ping から `min_gap_min`（15分）は空ける。`max_pings`（3回）連投したら、返事が来るまで黙る。
+  * 指示のサンプル文を選んで渡すのはやめて、段階ごとの指示だけ渡す。言い回しはキャラの文脈に任せる。
+  * 「おやすみ」の後も黙らない（文豪の決定）。
+* **割り込み禁止と同時発火防止**：どこかの部屋で生成中、またはどの部屋でもユーザーが `recent_input_guard_sec`（3分）以内に打っていたら保留にする。1回の Tick で鳴るのは1人だけで、鳴った後 `global_cooldown_sec`（5分）は誰も鳴らさない。保留の間も boredom は高いまま残るので、ガードが外れたら鳴りやすい。
+* **ping は入力にも記憶にも数えない**：退屈と連投のリセットは `post()` で `kind` が user / action の時だけやる（リマインダーと ping は数えない）。グループで話しかけてもリセットされる。ping の文は全メモに入れず、キャラの返事だけ残す。本番 GUI の履歴にも ping は出さない。
+* いろはの `state_simulation_rule.md` に §4 を足した（コピーした時に落ちていた）。**既に入っている家PCのいろは**には、テンプレートの変更はコピーされない（既にあるキャラは触らない [D6]）。既定値でも鳴るけど、いろは用の指示を使いたい時は `characters/nanakiba_iroha/character.json` の `heartbeat` をユーザーデータ側にもコピーする。
+
 ## 積み残し
 
 * 本番 GUI の素材を使った見た目とキャラの立ち絵アイコン（素材待ち）。画面の部品は上の分までそろった。

@@ -119,6 +119,8 @@ def on_user_input(char: Character) -> dict[str, Any]:
     state["boredom"] = 0.0
     state["curiosity_wait"] = 0.0
     state["last_chat_time"] = int(time.time())
+    state["consecutive_pings"] = 0  # Heartbeat の連投も返事が来たら数え直し
+    state.pop("last_ping_time", None)
     save_state(char, state)
     return state
 

@@ -29,6 +29,9 @@ DEFAULTS: dict[str, Any] = {
         "web": {"enabled": True, "search": "auto", "search_model": None, "fetch_max_chars": 20000},
     },
     "reminders": {"enabled": True, "check_interval_sec": 20},
+    # 放っておかれたキャラが個チャで自分から話しかける（backend/ttl/heartbeat.py）。characters は ON にするキャラ
+    "heartbeat": {"enabled": True, "tick_sec": 60, "characters": ["nanakiba_iroha"],
+                  "recent_input_guard_sec": 180, "global_cooldown_sec": 300},
     "memory": {"sync": "local"},
     "distill": {"idle_hours": 24, "check_interval_sec": 3600},
     "server": {"host": "127.0.0.1", "port": 8765},

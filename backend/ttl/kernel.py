@@ -77,8 +77,9 @@ class Kernel:
         self.runs: dict[str, RoomRun] = {}
         self.work_sticky: dict[str, bool] = {}
         self.pipes: dict[tuple[str, str], ToxicPipes] = {}  # (character_id, room_id) -> 記憶パイプ
-        self._timer: Optional[asyncio.Task] = None
-        self._reminder_timer: Optional[asyncio.Task] = None
+        self._clock: Optional[asyncio.Task] = None
+        self.last_user_input = 0.0  # どこかの部屋でユーザーが最後に打った時刻（Heartbeat の割り込み禁止に使う）
+        self._last_ping_at = 0.0    # どのキャラでも、最後に Heartbeat が鳴った時刻
         from .reminders import ReminderStore
 
         self.reminders = ReminderStore(self.paths.user_data / "reminders.json")
@@ -98,18 +99,13 @@ class Kernel:
         self.ext = ExtensionHost.load(self.paths.extensions, list(self.settings.get("extensions.enabled", [])))
 
     async def start(self) -> None:
-        if self._timer is None:
-            self._timer = asyncio.create_task(self._distill_timer())
-        if self._reminder_timer is None and self.settings.get("reminders.enabled", True):
-            self._reminder_timer = asyncio.create_task(self._reminder_loop())
+        if self._clock is None:
+            self._clock = asyncio.create_task(self._clock_loop())
 
     async def stop(self) -> None:
-        if self._timer:
-            self._timer.cancel()
-            self._timer = None
-        if self._reminder_timer:
-            self._reminder_timer.cancel()
-            self._reminder_timer = None
+        if self._clock:
+            self._clock.cancel()
+            self._clock = None
         for rid in list(self.runs):
             await self.cancel(rid)
         for live in list(self.sessions.values()):
@@ -347,6 +343,13 @@ class Kernel:
         if body.lstrip().startswith("/work"):
             body = body.lstrip()[5:].lstrip()
         shown = body + "".join(_format_attachment(a) for a in attachments)
+        if kind in ("user", "action"):
+            # ユーザーからの入力：その部屋のキャラ全員の退屈・連投を戻す（ping とリマインダーは入力に数えない）
+            self.last_user_input = time.time()
+            for cid in room.members:
+                c = self.registry.get(cid)
+                if c is not None:
+                    memory.on_user_input(c)
         start = len(self.rooms.history(room_id))
         user_msg = self.rooms.append(room_id, speaker="user", name=name or self._user_name(room), text=shown, kind=kind,
                                      extra={"images": len(images)} if images else None)
@@ -569,7 +572,7 @@ class Kernel:
         if run:
             run.speaking = live
         heard, new_msgs = self._input_for(room, char, live)
-        state = memory.on_user_input(char) if room.kind == "private" else memory.load_state(char)
+        state = memory.load_state(char)
         # 記憶のしおり：当たった記憶ファイルの場所だけ発言の前に添える。中身は要る時に read_memory で読む
         pipes = self.pipes_for(char, room.room_id)
         private = room.kind == "private" and bool(state.get("private_mode_unlocked"))
@@ -644,8 +647,10 @@ class Kernel:
     def _auto_log(self, turn: Turn, char: Character, pipes: ToxicPipes, heard: list[dict[str, Any]],
                   said: str, interrupted: bool) -> None:
         """全メモ：受け取った発言と自分の発言を、整形済みのまま手元メモへ機械的に追記する。"""
+        # Heartbeat の ping は記憶の入力にしない（キャラの返事だけ残す）
         others = [(str(m.get("name") or m.get("speaker")),
-                   str(m.get("text", "")) + ("（途中で止まった）" if m.get("interrupted") else "")) for m in heard]
+                   str(m.get("text", "")) + ("（途中で止まった）" if m.get("interrupted") else ""))
+                  for m in heard if m.get("kind") != "heartbeat"]
         reply = said + ("（途中で止まった）" if interrupted else "")
         if not others and not reply:
             return
@@ -725,13 +730,71 @@ class Kernel:
 
     # ------------------------------------------------------------------ リマインダー
 
-    async def _reminder_loop(self) -> None:
+    async def _clock_loop(self) -> None:
+        """常駐の時計は1本だけ。リマインダーは毎 Tick、蒸留チェックと Heartbeat はそれぞれの間隔で配る。"""
+        last_distill = 0.0
+        last_hb = time.time()
         while True:
-            try:
-                await self.fire_due_reminders()
-            except Exception as exc:
-                errors.minor("M000", "kernel", "reminder_timer", "-", repr(exc))
+            now = time.time()
+            jobs = []
+            if self.settings.get("reminders.enabled", True):
+                jobs.append(("reminder_timer", self.fire_due_reminders))
+            if now - last_distill >= float(self.settings.get("distill.check_interval_sec", 3600)):
+                last_distill = now
+                jobs.append(("distill_timer", self.check_idle_distill))
+            if now - last_hb >= float(self.settings.get("heartbeat.tick_sec", 60)):
+                dt, last_hb = now - last_hb, now
+                jobs.append(("heartbeat", lambda dt=dt: self.heartbeat_tick(dt=dt)))
+            for name, job in jobs:
+                try:
+                    await job()
+                except Exception as exc:  # 時計は止めない
+                    errors.minor("M000", "kernel", name, "-", repr(exc))
             await asyncio.sleep(float(self.settings.get("reminders.check_interval_sec", 20)))
+
+    # ------------------------------------------------------------------ Heartbeat
+
+    async def heartbeat_tick(self, now: Optional[float] = None, dt: Optional[float] = None,
+                             rng: Optional[random.Random] = None) -> list[str]:
+        """有効なキャラの state を進めて、鳴るキャラがいたら個チャで1回話してもらう（API を叩くのはその時だけ）。
+
+        割り込み禁止：どこかの部屋が話し中、またはユーザーが直近 recent_input_guard_sec 以内に打っていたら鳴らさない。
+        同時発火防止：1 Tick で鳴るのは1人だけ。誰かが鳴ったら global_cooldown_sec は誰も鳴らさない。
+        """
+        if not self.settings.get("heartbeat.enabled", True):
+            return []
+        hb = importlib.import_module("ttl.heartbeat")  # 呼ばれた時だけ読み込む
+        now = now or time.time()
+        dt = float(dt if dt is not None else self.settings.get("heartbeat.tick_sec", 60))
+        rng = rng or random.Random()
+        held = bool(self.runs) or now - self.last_user_input < float(
+            self.settings.get("heartbeat.recent_input_guard_sec", 180))
+        cooling = now - self._last_ping_at < float(self.settings.get("heartbeat.global_cooldown_sec", 300))
+        forced = set(self.settings.get("heartbeat.characters", []) or [])
+        chars = list(self.registry)
+        rng.shuffle(chars)  # 毎回同じキャラが先に鳴らないように
+        fired: list[str] = []
+        for char in chars:
+            rule = hb.rule_for(char.meta, char.character_id in forced)
+            room = self.rooms.get(f"dm:{char.character_id}")
+            if not rule.get("enabled") or room is None:
+                continue
+            state = memory.load_state(char)
+            v = hb.evaluate(rule, state, now, dt, rng, target=str(state.get("active_target_person") or ""))
+            if v.fire and (held or cooling or fired):
+                v.fire = False  # 保留。boredom はそのまま高いので、ガードが外れた次の Tick で鳴りやすい
+            if v.fire:
+                hb.mark_fired(state, v, now)
+            memory.save_state(char, state)
+            if not v.fire:
+                continue
+            self._last_ping_at = now
+            self.emit("heartbeat.fired", {"character_id": char.character_id, "room_id": room.room_id,
+                                          "ping": v.ping, "prob": round(v.prob, 4)})
+            await self.post(room.room_id, hb.ping_text(v), kind="heartbeat", target=char.character_id,
+                            name="heartbeat")
+            fired.append(char.character_id)
+        return fired
 
     async def fire_due_reminders(self, now: Optional[float] = None) -> list[str]:
         """時刻が来たリマインダーを、そのキャラに話してもらう。話し中のルームは次の見回りで。"""
@@ -776,15 +839,6 @@ class Kernel:
                 self.emit("distill.end", {"character_id": char.character_id, "room_id": rid, "ok": True,
                                           "diary": str(path) if path else None})
         return done
-
-    async def _distill_timer(self) -> None:
-        """起動時と1時間ごとに、最後の蒸留から idle_hours 経ったキャラを蒸留する [D4]。"""
-        while True:
-            try:
-                await self.check_idle_distill()
-            except Exception as exc:
-                errors.minor("M000", "kernel", "distill_timer", "-", repr(exc))
-            await asyncio.sleep(float(self.settings.get("distill.check_interval_sec", 3600)))
 
     async def check_idle_distill(self, now: Optional[float] = None) -> list[str]:
         now = now or time.time()

@@ -166,6 +166,7 @@ function sysLine(ic, text, cls) {
 }
 
 function historyRow(m) {
+  if (m.kind === "heartbeat") return null;  // 自発発話のきっかけ（ping）は見せない。キャラの返事だけ出す
   if (m.kind === "user") {
     const { body, atts } = splitAttachments(m.text);
     return userRow(body, atts, m.ts);
@@ -186,7 +187,7 @@ async function renderHistory() {
   const items = await Core.call("room.history", { room_id: roomId, limit: 100 });
   if (roomId !== state.current) return;
   const list = $("talk-list");
-  const rows = items.map((m) => ({ ts: m.ts || 0, node: historyRow(m) }));
+  const rows = items.map((m) => ({ ts: m.ts || 0, node: historyRow(m) })).filter((r) => r.node);
   for (const mk of state.marks.get(roomId) || []) {
     const i = rows.findIndex((r) => r.ts > mk.ts);
     rows.splice(i < 0 ? rows.length : i, 0, mk);
