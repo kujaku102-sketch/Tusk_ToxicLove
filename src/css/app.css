@@ -402,6 +402,9 @@ input.narrow { flex: 0 0 120px; }
 .char-meta .mgit { width: 20px; height: 20px; margin-left: auto; padding: 2px; border-radius: 6px; opacity: .35; color: var(--ui-dim); }
 .char-meta .mgit.on { opacity: 1; color: var(--ui-ok); }
 .char-meta .mgit.busy { opacity: .5; pointer-events: none; }
+.char-meta .hbeat { width: 20px; height: 20px; padding: 2px; border-radius: 6px; opacity: .35; color: var(--ui-dim); }
+.char-meta .hbeat.on { opacity: 1; color: var(--ui-focus); }
+.char-meta .hbeat.busy { opacity: .5; pointer-events: none; }
 .mono { font-family: var(--ui-mono); }
 .toggle { position: relative; width: 40px; height: 22px; flex: none; cursor: pointer; }
 .toggle input { display: none; }

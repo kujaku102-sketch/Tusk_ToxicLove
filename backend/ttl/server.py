@@ -100,6 +100,11 @@ async def dispatch(kernel: Kernel, cmd: str, args: dict[str, Any]) -> Any:
 
         return {"result": await asyncio.to_thread(memsync.sync, kernel.paths.characters, "memory(manual): memory.sync",
                                                   remote=kernel.settings.get("memory.remote"))}
+    if cmd == "character.heartbeat":
+        # キャラごとの Heartbeat：enabled（ON/OFF）と preset（clingy / normal / shy / quiet）。片方だけでもいい
+        on = args.get("enabled")
+        return kernel.set_heartbeat(args["character_id"], enabled=None if on is None else bool(on),
+                                    preset=args.get("preset"))
     if cmd == "character.memory_git":
         return await _memory_git(kernel, args["character_id"], bool(args.get("on")))
     if cmd == "reminder.list":

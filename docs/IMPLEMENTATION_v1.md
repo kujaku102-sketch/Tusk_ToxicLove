@@ -155,7 +155,7 @@ cd src-tauri && cargo tauri dev         # 殻を起動（ttl-core も一緒に�
 Nanakiba-Tasko の `scripts/common/tasko_heartbeat.py`（退屈度の確率ダイス＋連投 ping）を土台にして、TTL 向けに詰め直した。
 
 * **時計は1本**：前はリマインダー（20秒）と蒸留チェック（1時間）を別々のタスクで回していた。`Kernel._clock_loop` にまとめて、20秒ごとにリマインダー、`distill.check_interval_sec` ごとに蒸留チェック、`heartbeat.tick_sec`（60秒）ごとに Heartbeat を配る。
-* **判定はキャラごとのルールで、API は叩かない**：`heartbeat.evaluate()` は純粋な計算。character.json の `heartbeat`（`minutes_to_max`、`per_minutes`、`min_idle_min`、`min_gap_min`、`max_pings`、`anxiety_per_hour`、段階ごとの `directives`）を既定値に重ねて使う。無いキャラは既定値。ON にするのは character.json の `heartbeat.enabled` か settings の `heartbeat.characters`（既定はいろはだけ。Claude は OFF）。
+* **判定はキャラごとのルールで、API は叩かない**：`heartbeat.evaluate()` は純粋な計算。character.json の `heartbeat`（`minutes_to_max`、`per_minutes`、`min_idle_min`、`min_gap_min`、`max_pings`、`anxiety_per_hour`、段階ごとの `directives`）を既定値に重ねて使う。無いキャラは既定値。ON/OFF と性格はキャラごと（下の「キャラごとの ON/OFF と性格」）。
 * **鳴る時だけ LLM**：発火したら個チャへ `kind=heartbeat` の `[HEARTBEAT_PING]（ユーザーの発言ではない。<指示>）` を投げ、そのキャラに1回だけ話してもらう。部屋の設定どおり対話モデルで話す。
 * **たすこ版から変えたところ**
   * 確率を Tick の長さで割り戻す（`1-(1-boredom)^(dt/10分)`）。たすこ版は「10分 Tick ごとに boredom% のダイス」なので、Tick を短くするとそのぶん多く鳴いていた。
@@ -174,6 +174,21 @@ Nanakiba-Tasko の `scripts/common/tasko_heartbeat.py`（退屈度の確率ダ�
 * **会話はつながる**：退避した直後に作るセッションの初期文脈には、退避した最後の1本の末尾と、その場所が入る。前の話は `read_memory` で `focus_cache/sessions/archive/...` を読める。
 * `sessions/` は記憶の同期（Git）に乗らない（端末ごとの短期記憶）ので、退避も同期しない。
 * sleep_words や distill Tool で頼まれた蒸留は、失敗しても退避しない（閾値前なので手元メモは小さい）。
+
+### キャラごとの ON/OFF と性格（2026-11-19 追加）
+
+* **初期値**：新しく作ったキャラ（character.json に `heartbeat` が無い）は ON。Claude は配布テンプレートで OFF（文豪の決定）。いろはは ON。
+* **性格**：`heartbeat.preset` で土台を選んで、違うところだけ数値や `directives` で上書きする。
+
+  | preset | 退屈が満タン | 鳴き始め | ping の間隔 | 連投 | 感じ |
+  | :--- | :--- | :--- | :--- | :--- | :--- |
+  | `clingy`（甘えん坊） | 60分 | 10分 | 10分 | 4回 | 早く寂しくなる。anxiety も溜まる |
+  | `normal`（普通） | 120分 | 20分 | 15分 | 3回 | 既定 |
+  | `shy`（控えめ） | 240分 | 45分 | 30分 | 2回 | 遠慮がち |
+  | `quiet`（静か） | 480分 | 90分 | 60分 | 1回 | 放置1回につき一言だけ。Claude の既定 |
+* **切り替え**：キャラ一覧の波形アイコン（押すと ON/OFF、右クリックで性格を順に変える）、`ttl heartbeat <キャラ> on|off`、`ttl heartbeat <キャラ> preset <名前>`、`ttl heartbeat`（一覧）、API `character.heartbeat`（`enabled` / `preset`）。どれも character.json の `heartbeat` に書く。カーネルは Tick ごとに character.json を読み直すので、`ttl serve` を止めずに効く。
+* **前から入っているキャラ**：ユーザーデータ側の character.json に `heartbeat` が無ければ、配布テンプレートの `heartbeat` を使う（いろはは ON、Claude は OFF）。切り替えた時は、テンプレートのルールを写してから書き換える。
+* settings の `heartbeat.characters` は「character.json で enabled を書いていなければ ON にする」キャラ（既定は空）。
 
 ## 積み残し
 

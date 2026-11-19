@@ -35,12 +35,32 @@ def test_short_idle_never_fires():
     assert not v.fire and v.reason == "idle_short"
 
 
-def test_off_by_default():
-    v = hb.evaluate(hb.rule_for({}), idle_state(300), time.time(), 60, Always())
+def test_new_characters_on_and_claude_off_by_default():
+    # 新しいキャラ（heartbeat を書いていない）は ON、Claude はテンプレートで OFF（2026-11-19 文豪の決定）
+    assert hb.rule_for({})["enabled"]
+    v = hb.evaluate(hb.rule_for({"heartbeat": {"enabled": False}}), idle_state(300), time.time(), 60, Always())
     assert not v.fire and v.reason == "off"
-    assert hb.rule_for({}, force_enabled=True)["enabled"]
     # character.json で明示的に OFF にしたら、settings で ON にしても鳴らない
     assert not hb.rule_for({"heartbeat": {"enabled": False}}, force_enabled=True)["enabled"]
+
+
+def test_presets_change_personality():
+    quiet = hb.rule_for({"heartbeat": {"preset": "quiet"}})
+    clingy = hb.rule_for({"heartbeat": {"preset": "clingy", "max_pings": 5}})
+    assert quiet["max_pings"] == 1 and quiet["minutes_to_max"] == 480 and "一言だけ" in quiet["directives"]["1"]
+    assert clingy["minutes_to_max"] == 60 and clingy["max_pings"] == 5  # 数値は preset の上に重なる
+    assert hb.rule_for({"heartbeat": {"preset": "???"}})["preset"] == "normal"
+    # 同じ放置時間でも、甘えん坊のほうが鳴りやすい
+    st = idle_state(60)
+    pc = hb.evaluate(clingy, dict(st), time.time(), 600, Never()).prob
+    pn = hb.evaluate(hb.rule_for({}), dict(st), time.time(), 600, Never()).prob
+    assert pc > pn
+
+
+def test_template_rule_used_when_user_copy_has_none():
+    tmpl = {"heartbeat": {"enabled": False, "preset": "quiet"}}
+    assert not hb.rule_for({}, template_meta=tmpl)["enabled"]
+    assert hb.rule_for({"heartbeat": {"enabled": True}}, template_meta=tmpl)["preset"] == "normal"
 
 
 def test_probability_does_not_depend_on_tick_length():
@@ -117,7 +137,7 @@ async def test_guards_hold_fire(kernel):
 async def test_only_one_character_per_tick(kernel):
     _make_idle(kernel, "nanakiba_iroha", 180)
     _make_idle(kernel, "claude", 180)
-    kernel.settings.set("heartbeat.characters", ["nanakiba_iroha", "claude"])
+    kernel.set_heartbeat("claude", enabled=True)
     mock.SCRIPT.extend(["ねぇ〜"])
     fired = await kernel.heartbeat_tick(dt=600, rng=Always())
     assert len(fired) == 1
@@ -141,3 +161,32 @@ async def test_clock_starts_and_stops(kernel):
     assert kernel._clock is not None and not kernel._clock.done()
     await kernel.stop()
     assert kernel._clock is None
+
+
+
+async def test_set_heartbeat_writes_character_json(kernel, paths):
+    import json
+
+    f = paths.characters / "claude" / "character.json"
+    meta = json.loads(f.read_text(encoding="utf-8"))
+    meta.pop("heartbeat", None)  # 前の版で入れた（heartbeat を持っていない）Claude
+    f.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+    kernel.registry.get("claude").meta.pop("heartbeat", None)
+    brief = {c["character_id"]: c["heartbeat"] for c in kernel.character_list()}
+    assert brief["claude"] == {"enabled": False, "preset": "quiet"}  # テンプレートのルールが効く
+    assert brief["nanakiba_iroha"]["enabled"]
+    assert kernel.set_heartbeat("claude", enabled=True) == {"enabled": True, "preset": "quiet"}
+    assert json.loads(f.read_text(encoding="utf-8"))["heartbeat"] == {"enabled": True, "preset": "quiet"}
+    assert kernel.set_heartbeat("claude", preset="shy")["preset"] == "shy"
+    import pytest
+
+    with pytest.raises(ValueError):
+        kernel.set_heartbeat("claude", preset="loud")
+    with pytest.raises(ValueError):
+        kernel.set_heartbeat("../x", enabled=True)
+
+
+async def test_claude_off_never_fires(kernel):
+    _make_idle(kernel, "claude", 600)
+    kernel.set_heartbeat("nanakiba_iroha", enabled=False)
+    assert await kernel.heartbeat_tick(dt=600, rng=Always()) == []

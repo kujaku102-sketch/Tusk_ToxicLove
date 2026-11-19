@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import importlib
+import json
 import random
 import re
 import time
@@ -160,6 +161,7 @@ class Kernel:
                                 "model_chat": c.model_for("chat"), "model_work": c.model_for("work"),
                                 "aliases": c.aliases, "talk_screen": c.meta.get("talk_screen"),
                                 "icon": c.meta.get("icon"), "memory_git": c.meta.get("memory_git", True),
+                                "heartbeat": self._heartbeat_brief(c),
                                 "icon_v": bundles.icon_version(bundles.char_icon_file(c.root, c.meta))})
         return out
 
@@ -833,6 +835,47 @@ class Kernel:
 
     # ------------------------------------------------------------------ Heartbeat
 
+    def _template_meta(self, char_id: str) -> Optional[dict[str, Any]]:
+        from .heartbeat import template_meta
+
+        return template_meta(self.paths.templates, char_id)
+
+    def heartbeat_rule(self, char: Character, hb: Any = None, forced: Optional[set[str]] = None) -> dict[str, Any]:
+        """そのキャラの Heartbeat のルール（既定値 → preset → character.json、無ければ配布テンプレート）。"""
+        hb = hb or importlib.import_module("ttl.heartbeat")
+        if forced is None:
+            forced = set(self.settings.get("heartbeat.characters", []) or [])
+        # heartbeat は毎回 character.json から読み直す（ttl heartbeat で切り替えたのが、動いているカーネルにもすぐ効く）
+        meta = char.meta
+        try:
+            fresh = json.loads((char.root / "character.json").read_text(encoding="utf-8"))
+            meta = {**char.meta, "heartbeat": fresh.get("heartbeat")} if fresh.get("heartbeat") is not None \
+                else {k: v for k, v in char.meta.items() if k != "heartbeat"}
+        except (OSError, ValueError):  # 読めなければ手元の値で続ける
+            pass
+        return hb.rule_for(meta, char.character_id in forced, self._template_meta(char.character_id))
+
+    def _heartbeat_brief(self, char: Character) -> dict[str, Any]:
+        rule = self.heartbeat_rule(char)
+        return {"enabled": bool(rule.get("enabled")), "preset": rule.get("preset")}
+
+    def set_heartbeat(self, char_id: str, *, enabled: Optional[bool] = None,
+                      preset: Optional[str] = None) -> dict[str, Any]:
+        """キャラごとの Heartbeat の ON/OFF と性格（character.json の heartbeat）を変える。"""
+        hb = importlib.import_module("ttl.heartbeat")
+        root = self.paths.characters / char_id
+        if not re.match(r"^[A-Za-z0-9_-]+$", char_id) or not (root / "character.json").is_file():
+            raise ValueError(f"not_found:{char_id}")
+        tmpl = self._template_meta(char_id)
+        meta = hb.write_setting(root, tmpl, enabled=enabled, preset=preset)
+        live = self.registry.get(char_id)
+        if live is not None:
+            live.meta["heartbeat"] = meta["heartbeat"]
+        rule = hb.rule_for(meta, char_id in set(self.settings.get("heartbeat.characters", []) or []), tmpl)
+        brief = {"enabled": bool(rule.get("enabled")), "preset": rule.get("preset")}
+        self.emit("character.updated", {"character_id": char_id, "heartbeat": brief})
+        return brief
+
     async def heartbeat_tick(self, now: Optional[float] = None, dt: Optional[float] = None,
                              rng: Optional[random.Random] = None) -> list[str]:
         """有効なキャラの state を進めて、鳴るキャラがいたら個チャで1回話してもらう（API を叩くのはその時だけ）。
@@ -850,11 +893,12 @@ class Kernel:
             self.settings.get("heartbeat.recent_input_guard_sec", 180))
         cooling = now - self._last_ping_at < float(self.settings.get("heartbeat.global_cooldown_sec", 300))
         forced = set(self.settings.get("heartbeat.characters", []) or [])
+
         chars = list(self.registry)
         rng.shuffle(chars)  # 毎回同じキャラが先に鳴らないように
         fired: list[str] = []
         for char in chars:
-            rule = hb.rule_for(char.meta, char.character_id in forced)
+            rule = self.heartbeat_rule(char, hb, forced)
             room = self.rooms.get(f"dm:{char.character_id}")
             if not rule.get("enabled") or room is None:
                 continue

@@ -189,6 +189,27 @@ async function renderChars() {
       } catch (e) { mg.title = e.message; mg.classList.remove("busy"); }
     };
     meta.append(mg);
+    // Heartbeat（放っておかれたら自分から話しかける）。押すと ON/OFF、右クリックで性格を順に変える
+    const hbs = c.heartbeat || { enabled: false, preset: "normal" };
+    const presets = ["clingy", "normal", "shy", "quiet"];
+    const words = { clingy: "甘えん坊", normal: "普通", shy: "控えめ", quiet: "静か" };
+    const hbBtn = el("button", "icon hbeat" + (hbs.enabled ? " on" : ""));
+    hbBtn.type = "button";
+    hbBtn.title = `話しかけ ${hbs.enabled ? "ON" : "OFF"}・${words[hbs.preset] || hbs.preset}`;
+    hbBtn.append(icon("pulse"));
+    const setHb = async (args) => {
+      hbBtn.classList.add("busy");
+      try {
+        await Core.call("character.heartbeat", { character_id: c.character_id, ...args });
+        await renderChars();
+      } catch (e) { hbBtn.title = e.message; hbBtn.classList.remove("busy"); }
+    };
+    hbBtn.onclick = () => setHb({ enabled: !hbs.enabled });
+    hbBtn.oncontextmenu = (ev) => {
+      ev.preventDefault();
+      setHb({ preset: presets[(presets.indexOf(hbs.preset) + 1) % presets.length] });
+    };
+    meta.append(hbBtn);
     info.append(meta);
     const sw = el("label", "toggle");
     sw.title = c.enabled ? "外す" : "使う";

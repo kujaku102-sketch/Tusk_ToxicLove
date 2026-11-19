@@ -23,6 +23,7 @@
   "routes_file": "focus_cache/associative_routes.json",
   "heartbeat": {
     "enabled": true,
+    "preset": "normal",
     "minutes_to_max": 120,
     "per_minutes": 10,
     "min_idle_min": 20,

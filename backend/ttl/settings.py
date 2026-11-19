@@ -33,8 +33,9 @@ DEFAULTS: dict[str, Any] = {
         "web": {"enabled": True, "search": "auto", "search_model": None, "fetch_max_chars": 20000},
     },
     "reminders": {"enabled": True, "check_interval_sec": 20},
-    # 放っておかれたキャラが個チャで自分から話しかける（backend/ttl/heartbeat.py）。characters は ON にするキャラ
-    "heartbeat": {"enabled": True, "tick_sec": 60, "characters": ["nanakiba_iroha"],
+    # 放っておかれたキャラが個チャで自分から話しかける（backend/ttl/heartbeat.py）。
+    # キャラごとの ON/OFF と性格は character.json の heartbeat。characters は「書いてなければ ON にする」キャラ
+    "heartbeat": {"enabled": True, "tick_sec": 60, "characters": [],
                   "recent_input_guard_sec": 180, "global_cooldown_sec": 300},
     "memory": {"sync": "local", "remote": None, "git_interval_sec": 600},
     # keep_raw：蒸留し終えた全メモの生ログを sessions/archive/ に残す（false なら捨てる）

@@ -18,15 +18,18 @@ Nanakiba-Tasko の tasko_heartbeat.py（退屈度の確率ダイス＋連投 pin
 
 from __future__ import annotations
 
+import json
 import math
 import random
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Optional
 
 PING_TAG = "[HEARTBEAT_PING]"
 
 DEFAULT_RULE: dict[str, Any] = {
-    "enabled": False,          # キャラごとに ON にする（settings の heartbeat.characters でも ON にできる）
+    "enabled": True,           # 新しいキャラは ON（2026-11-19 文豪の決定）。character.json の heartbeat.enabled で切る
+    "preset": "normal",        # 性格の土台（PRESETS）。数値はこの上に character.json の値を重ねる
     "minutes_to_max": 120,     # 最後の入力からこの分数で boredom が 1.0
     "per_minutes": 10,         # boredom がそのまま「この分数あたりの発火確率」になる
     "min_idle_min": 20,        # 放置がこれより短いうちは鳴かない
@@ -41,15 +44,83 @@ DEFAULT_RULE: dict[str, Any] = {
     },
 }
 
+# 性格の土台。キャラは preset を選んで、違うところだけ数値や directives で上書きする
+PRESETS: dict[str, dict[str, Any]] = {
+    "clingy": {  # 甘えん坊：早く寂しくなって、よく鳴く
+        "minutes_to_max": 60, "min_idle_min": 10, "min_gap_min": 10, "max_pings": 4, "anxiety_per_hour": 0.15,
+        "directives": {
+            "4": "ずっと放置（{n}回目、これで最後）。寂しさを隠さず甘えて、戻ってきたら構ってと約束させて静かにする。",
+        },
+    },
+    "normal": {},
+    "shy": {  # 控えめ：なかなか鳴かない、2回まで
+        "minutes_to_max": 240, "min_idle_min": 45, "min_gap_min": 30, "max_pings": 2,
+        "directives": {
+            "1": "{target}から{idle}何もない。邪魔にならないよう、遠慮がちに短く声をかけて。",
+            "2": "まだ返事がない（{n}回目、これで最後）。気にしてないふりをして、待ってると一言だけ。",
+        },
+    },
+    "quiet": {  # 静か：放置1回につき1回だけ、押し付けない
+        "minutes_to_max": 480, "min_idle_min": 90, "min_gap_min": 60, "max_pings": 1,
+        "directives": {
+            "1": "{target}から{idle}何もない。作業の区切りを気づかうように、返事を求めず短く一言だけ声をかけて。",
+        },
+    },
+}
 
-def rule_for(meta: dict[str, Any], force_enabled: bool = False) -> dict[str, Any]:
-    """character.json の heartbeat を既定値に重ねる。directives は段階ごとに上書き。"""
-    own = meta.get("heartbeat") or {}
-    rule = {**DEFAULT_RULE, **{k: v for k, v in own.items() if k != "directives"}}
-    rule["directives"] = {**DEFAULT_RULE["directives"], **(own.get("directives") or {})}
+
+def rule_for(meta: dict[str, Any], force_enabled: bool = False,
+             template_meta: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+    """既定値 → preset → character.json の heartbeat の順に重ねる。directives は段階ごとに上書き。
+
+    ユーザーデータのキャラに heartbeat が無い時は、配布テンプレートの heartbeat を使う
+    （既に入っているキャラはテンプレートの変更がコピーされないため）。
+    settings の heartbeat.characters に入っているキャラは、character.json で enabled を書いていなければ ON。
+    """
+    own = meta.get("heartbeat")
+    if own is None and template_meta:
+        own = template_meta.get("heartbeat")
+    own = own or {}
+    preset_name = str(own.get("preset") or DEFAULT_RULE["preset"])
+    preset = PRESETS.get(preset_name, {})
+    rule = {**DEFAULT_RULE, **{k: v for k, v in preset.items() if k != "directives"},
+            **{k: v for k, v in own.items() if k != "directives"}}
+    rule["preset"] = preset_name if preset_name in PRESETS else "normal"
+    rule["directives"] = {**DEFAULT_RULE["directives"], **(preset.get("directives") or {}),
+                          **(own.get("directives") or {})}
     if force_enabled and "enabled" not in own:
         rule["enabled"] = True
     return rule
+
+
+def write_setting(char_root: Path, template_meta: Optional[dict[str, Any]], *, enabled: Optional[bool] = None,
+                  preset: Optional[str] = None) -> dict[str, Any]:
+    """character.json の heartbeat に ON/OFF と性格を書く。数値の上書きはそのまま残す。書いた後の meta を返す。
+
+    ユーザーデータ側に heartbeat が無ければ、テンプレートのルールを写してから変える。
+    """
+    if preset is not None and preset not in PRESETS:
+        raise ValueError(f"preset は {' / '.join(PRESETS)} のどれか")
+    f = char_root / "character.json"
+    meta = json.loads(f.read_text(encoding="utf-8"))
+    own = meta.get("heartbeat")
+    if own is None:
+        own = dict((template_meta or {}).get("heartbeat") or {})
+    if enabled is not None:
+        own["enabled"] = bool(enabled)
+    if preset is not None:
+        own["preset"] = preset
+    meta["heartbeat"] = own
+    f.write_text(json.dumps(meta, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return meta
+
+
+def template_meta(templates: Path, char_id: str) -> Optional[dict[str, Any]]:
+    f = templates / char_id / "character.json"
+    try:
+        return json.loads(f.read_text(encoding="utf-8")) if f.is_file() else None
+    except (OSError, ValueError):
+        return None
 
 
 @dataclass

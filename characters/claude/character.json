@@ -3,7 +3,10 @@
   "character_id": "claude",
   "display_name": "Claude",
   "short_name": "Claude",
-  "aliases": ["claude", "クロード"],
+  "aliases": [
+    "claude",
+    "クロード"
+  ],
   "provider": {
     "adapter": "anthropic",
     "model_chat": "claude-opus-5-5",
@@ -12,9 +15,20 @@
     "effort_work": "high"
   },
   "talk_screen": "vanilla",
-  "sleep_words": ["おやすみ"],
+  "sleep_words": [
+    "おやすみ"
+  ],
   "routes_file": "focus_cache/associative_routes.json",
+  "heartbeat": {
+    "enabled": false,
+    "preset": "quiet"
+  },
   "emotion_modes": {
-    "default": {"joy": 0.4, "anger": 0.0, "sorrow": 0.0, "fun": 0.3}
+    "default": {
+      "joy": 0.4,
+      "anger": 0.0,
+      "sorrow": 0.0,
+      "fun": 0.3
+    }
   }
 }
