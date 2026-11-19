@@ -62,7 +62,15 @@ backend/ttl/
 * **`web_search` / `web_fetch`**：検索は各社の検索付きモデルに頼む形。`tools.web.search = auto` なら Gemini のキーがあれば Google 検索、無ければ Claude の web_search（`web_search_20260209`）。まとめと出典 URL をキャラに返す。`web_fetch` は http(s) だけ、ローカル・社内向けのアドレス（127.0.0.1 のカーネル自身の API を含む）は読まない（M300、リダイレクト先も確かめる）。HTML は本文のテキストにして `tools.web.fetch_max_chars`（既定2万字）で切る。`tools.web.enabled = false` で両方消える。
 * **`view_image`**：ワークスペース内の png / jpg / gif / webp（5MB まで）。Claude はツール結果の中に画像を入れ、Gemini は関数の答えの後ろに画像を付けて渡す。
 * **`set_reminder`**：`at` は「30分後」「+2h」「1時間半後」「21:00」「明日 8:00」「明日 午後3時半」「2026-11-20 09:30」を読む（PC の時刻）。ユーザーデータの `reminders.json` に貯めて、カーネルが動いている間（`ttl serve` か `ttl chat`）に20秒ごとに見回り、時刻が来たらそのキャラがそのルームで話しかける。止まっていた間に過ぎた分は次の起動で「遅れた」と言って話す（M320）。`ttl reminder list | cancel <id>`、API は `reminder.list` / `reminder.cancel`、イベントは `reminder.fired`。
-* 対話モデルにも `web_search` / `web_fetch` / `view_image` / `set_reminder` を出す（読むだけ・話しかけるだけなので）。
+* 対話モデルにも `view_image` / `set_reminder` を出す（読むだけ・話しかけるだけなので）。`web_search` / `web_fetch` は 2026-11-19 から作業モデルだけ。
+
+## Agent ループの切替（2026-11-19、たすこの追加設計メモ §1）
+
+* `/work` は雑談部屋・個チャ・グループでも、その発言だけ作業モデル＋全ツール。
+* 対話モデルのツールから web を外した（書き込み・コマンドは元から無い）。リマインダー・蒸留・呼び方・添付を読む read 系は残す。
+* ツールの往復に上限（`agent.max_steps.chat` 3 / `.work` 24）。前は上限に着くと最後のツール結果への返事を読まずに抜けて、返事が消えていた。今は上限後の呼び出しに「上限」と返して言葉で答えさせる（2回まで、M282）。
+* `policy = ask` の時、読むだけのコマンドは聞かずに通す（`tools.run_cmd.read_only_auto`）。危ないコマンドの一覧で弾くのではなく、通していいものを決め打ちにしている（`;` `&&` `|` `>` `$()` などが入ったら聞く）。
+* ■（cancel）で run_cmd のコマンド自体も止める。前は待つのをやめるだけで、子プロセスは最後まで動いていた。POSIX はプロセスグループごと、Windows は `taskkill /T`。
 
 ## ToxicPipes（記憶パイプ）
 

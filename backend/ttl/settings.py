@@ -23,8 +23,12 @@ DEFAULTS: dict[str, Any] = {
         "recent_messages": 20,
         "rotate_ratio": 0.7,
     },
+    # 1回の発言でツールを呼べる往復の数。対話は記憶を引く往復だけ、作業はじっくり
+    "agent": {"max_steps": {"chat": 3, "work": 24}},
     "tools": {
-        "run_cmd": {"policy": "allow_all", "allowlist": [], "timeout_sec": 120, "ask_timeout_sec": 300},
+        # read_only_auto：policy が ask の時、読むだけのコマンド（ls、cat、git status など）は聞かずに通す
+        "run_cmd": {"policy": "allow_all", "allowlist": [], "read_only_auto": True, "timeout_sec": 120,
+                    "ask_timeout_sec": 300},
         # search: auto（Gemini のキーがあれば Google 検索、無ければ Claude の web_search）/ gemini / anthropic / off
         "web": {"enabled": True, "search": "auto", "search_model": None, "fetch_max_chars": 20000},
     },

@@ -311,6 +311,9 @@ class Kernel:
         return bool(cfg.get("enabled", True)), int(cfg.get("max_hops", 4))
 
     def _model_kind(self, room: Room, text: str, attachments: list[dict[str, Any]]) -> str:
+        # /work はどの部屋でも、その発言だけ作業モデル（雑談部屋・個チャでも）
+        if text.lstrip().startswith("/work"):
+            return "work"
         if room.purpose == "work":
             return "work"
         if room.purpose == "chat":
@@ -318,7 +321,7 @@ class Kernel:
         if room.model in ("chat", "work"):
             return room.model
         # auto
-        if attachments or text.lstrip().startswith("/work") or self.work_sticky.get(room.room_id):
+        if attachments or self.work_sticky.get(room.room_id):
             return "work"
         return "chat"
 
@@ -594,8 +597,7 @@ class Kernel:
                             "speaker": char.character_id, "speaker_name": char.display_name})
         reason = "done"
         try:
-            stream = live.session.send(prompt, tools, force_tool=force_tool, images=images)
-            for _ in range(MAX_TOOL_ROUNDS):
+            async def consume(stream) -> list:
                 calls = []
                 async for d in stream:
                     if d.kind == "text":
@@ -603,12 +605,31 @@ class Kernel:
                             self._write_speech(ext_ctx, rec)
                     elif d.kind == "tool_call" and d.tool_call:
                         calls.append(d.tool_call)
-                if not calls:
-                    break
-                results: list[ToolResult] = [await toolbox.run(c) for c in calls]
-                if toolbox.used_write_tool and room.purpose == "custom" and room.model == "auto":
-                    self.work_sticky[room.room_id] = True
-                stream = live.session.send_tool_results(results, tools)
+                return calls
+
+            auto_room = room.purpose == "custom" and room.model == "auto"
+            max_steps = self._max_steps("work" if auto_room else kind)  # auto 部屋は対話でも全ツールなので作業の上限
+            steps = 0
+            refused = 0
+            calls = await consume(live.session.send(prompt, tools, force_tool=force_tool, images=images))
+            while calls:
+                if steps >= max_steps:
+                    # 上限：もう実行せず、ここまでの結果で言葉にさせる（呼び出しには必ず答えを返して履歴を壊さない）
+                    if refused == 0:
+                        errors.minor("M282", "router", "max_steps", f"{char.character_id}@{room.room_id}",
+                                     f"{kind}={max_steps}")
+                    if refused >= 2:
+                        break
+                    refused += 1
+                    results: list[ToolResult] = [
+                        ToolResult(c.call_id, c.name, "ツールを呼べる回数の上限。もう呼ばずに、ここまでの結果で答えて。", True)
+                        for c in calls]
+                else:
+                    steps += 1
+                    results = [await toolbox.run(c) for c in calls]
+                    if toolbox.used_write_tool and room.purpose == "custom" and room.model == "auto":
+                        self.work_sticky[room.room_id] = True
+                calls = await consume(live.session.send_tool_results(results, tools))
             for rec in shaper.finish():
                 self._write_speech(ext_ctx, rec)
         except asyncio.CancelledError:
@@ -634,6 +655,13 @@ class Kernel:
                 run.speaking = None
         await self._maybe_rotate(char, room.room_id, live)
         return said
+
+    def _max_steps(self, kind: str) -> int:
+        default = MAX_TOOL_ROUNDS if kind == "work" else 3
+        try:
+            return max(1, int(self.settings.get(f"agent.max_steps.{kind}", default)))
+        except (TypeError, ValueError):
+            return default
 
     def _write_speech(self, ctx: dict[str, Any], rec: dict[str, Any]) -> None:
         """表面ログへ書く前に、モジュール型拡張の on_speech_chunk を通す（06 §2.3）。"""
@@ -665,6 +693,7 @@ class Kernel:
             workspace=self.workspace_for(turn.room),
             run_cmd_policy=self.settings.get("tools.run_cmd.policy", "allow_all"),
             run_cmd_allowlist=list(self.settings.get("tools.run_cmd.allowlist", [])),
+            run_cmd_read_only_auto=bool(self.settings.get("tools.run_cmd.read_only_auto", True)),
             run_cmd_timeout=int(self.settings.get("tools.run_cmd.timeout_sec", 120)),
             request_distill=lambda: turn.distill_requests.add(char.character_id),
             open_artifact=lambda payload: self.emit("artifact.open", {**payload, "room_id": turn.room.room_id,

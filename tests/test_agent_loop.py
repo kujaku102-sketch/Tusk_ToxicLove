@@ -1,0 +1,85 @@
+"""Agent ループの切替（2026-11-19）：/work・ツールの範囲・往復の上限・読むだけコマンド・■ でコマンドも止める。"""
+
+import asyncio
+import sys
+
+from ttl import errors
+from ttl.adapters import mock
+from ttl.tools import Toolbox
+
+
+async def test_work_command_in_chat_room_is_one_shot(kernel):
+    mock.SCRIPT.extend(["作業するね。", "うん、雑談ね。"])
+    await kernel.post("dm:nanakiba_iroha", "/work これ直して")
+    await kernel.wait("dm:nanakiba_iroha")
+    assert ("dm:nanakiba_iroha", "nanakiba_iroha", "work") in kernel.sessions
+    assert kernel.rooms.history("dm:nanakiba_iroha")[0]["text"] == "これ直して"
+    await kernel.post("dm:nanakiba_iroha", "ねえ")
+    await kernel.wait("dm:nanakiba_iroha")
+    assert ("dm:nanakiba_iroha", "nanakiba_iroha", "chat") in kernel.sessions  # 次の発言は対話に戻る
+
+
+def test_chat_tools_have_no_write_or_web(kernel):
+    room = kernel.rooms.get("dm:nanakiba_iroha")
+    from ttl.kernel import Turn
+
+    box = kernel._toolbox(Turn(room=room, start_index=0), kernel.registry.get("nanakiba_iroha"))
+    chat = {s.name for s in box.specs_for("chat")}
+    assert not chat & {"write_artifact", "edit_artifact", "run_cmd", "git_commit", "web_search", "web_fetch"}
+    assert {"read_memory", "remember", "set_reminder", "distill", "read_artifact"} <= chat
+
+
+async def test_chat_step_limit_still_answers(kernel):
+    kernel.settings.set("agent.max_steps.chat", 2)
+    call = {"tool": "read_memory", "args": {"file_path": "focus_cache/current_focus.md"}}
+    mock.SCRIPT.extend([call, call, call, "思い出したよ。"])
+    await kernel.post("dm:nanakiba_iroha", "前の話覚えてる？")
+    await kernel.wait("dm:nanakiba_iroha")
+    hist = kernel.rooms.history("dm:nanakiba_iroha")
+    assert hist[-1]["text"] == "思い出したよ。"  # 上限に着いても返事は消えない
+    sess = kernel.sessions[("dm:nanakiba_iroha", "nanakiba_iroha", "chat")].session
+    assert "上限" in sess.received[-1]
+    assert sum("上限" in r for r in sess.received) == 1
+
+
+async def test_step_limit_gives_up_if_model_keeps_calling(kernel):
+    kernel.settings.set("agent.max_steps.chat", 1)
+    call = {"tool": "read_memory", "args": {"file_path": "focus_cache/current_focus.md"}}
+    mock.SCRIPT.extend([call] * 5)
+    await kernel.post("dm:nanakiba_iroha", "ねえ")
+    await kernel.wait("dm:nanakiba_iroha")
+    sess = kernel.sessions[("dm:nanakiba_iroha", "nanakiba_iroha", "chat")].session
+    assert sum("上限" in r for r in sess.received) == 2
+    mock.SCRIPT.clear()
+
+
+def test_read_only_commands():
+    ok = ["ls -la", "cat README.md", "git status", "git diff HEAD~1", "git log --oneline -5", "grep -n foo a.py",
+          "type src\\a.txt", "dir"]
+    ng = ["rm -rf x", "cat a; rm b", "ls && rm b", "cat a > b", "echo $(rm b)", "git push", "git branch -D x",
+          "git diff --output=x", "python -c 'print(1)'", "ls | sh", ""]
+    assert all(Toolbox.is_read_only(c) for c in ok), [c for c in ok if not Toolbox.is_read_only(c)]
+    assert not any(Toolbox.is_read_only(c) for c in ng), [c for c in ng if Toolbox.is_read_only(c)]
+
+
+async def test_ask_lets_read_only_through(kernel, paths):
+    kernel.settings.set("tools.run_cmd.policy", "ask")
+    asked = []
+    kernel.subscribe(lambda ev, d: asked.append(d) if ev == "approval.request" else None)
+    (paths.workspace / "a.txt").write_text("hi", encoding="utf-8")
+    mock.SCRIPT.extend([{"tool": "run_cmd", "args": {"command": "ls"}}, "見たよ。"])
+    await kernel.post("dm:nanakiba_iroha", "/work 中身見て")
+    await kernel.wait("dm:nanakiba_iroha")
+    sess = kernel.sessions[("dm:nanakiba_iroha", "nanakiba_iroha", "work")].session
+    assert asked == [] and "a.txt" in sess.received[-1]
+
+
+async def test_cancel_kills_running_command(kernel, paths):
+    marker = paths.workspace / "done.txt"
+    cmd = f'"{sys.executable}" -c "import time,pathlib; time.sleep(3); pathlib.Path(\\"done.txt\\").write_text(\\"x\\")"'
+    mock.SCRIPT.extend([{"tool": "run_cmd", "args": {"command": cmd}}])
+    await kernel.post("dm:nanakiba_iroha", "/work 長いの回して")
+    await asyncio.sleep(0.5)
+    assert await kernel.cancel("dm:nanakiba_iroha")
+    await asyncio.sleep(3.5)
+    assert not marker.exists()  # ■ で待つのをやめただけでなく、コマンドも止まっている
