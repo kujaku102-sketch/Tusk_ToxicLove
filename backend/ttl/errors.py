@@ -49,6 +49,7 @@ CODES: dict[str, str] = {
     "M261": "api_origin_refused",
     "M280": "a2a_hop_limit",
     "M281": "turn_cancelled",
+    "M282": "tool_step_limit",
     "M202": "context_cache_unavailable",
     "M300": "web_fetch_blocked",
     "M301": "web_search_failed",

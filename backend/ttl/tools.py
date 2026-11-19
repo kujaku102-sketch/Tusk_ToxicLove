@@ -31,9 +31,15 @@ MAX_SEARCH_HITS = 100
 MAX_IMAGE_BYTES = 5_000_000
 IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif",
                ".webp": "image/webp"}
+# 対話モデル：読む・覚える・見せる・蒸留・リマインダーだけ。書き込み・コマンド・web は作業モデル（/work・作業部屋）
 CHAT_TOOLS = {"read_artifact", "list_files", "search_files", "open_in_artifact", "remember", "read_memory",
-              "distill", "web_search", "web_fetch", "view_image", "set_reminder"}
+              "distill", "view_image", "set_reminder"}
 WEB_TOOLS = {"web_search", "web_fetch"}
+# policy=ask の時に聞かずに通す「読むだけ」のコマンド（read_only_auto）。つなぎ・リダイレクトが入ったら通さない
+READ_ONLY_COMMANDS = {"ls", "dir", "cat", "type", "head", "tail", "wc", "pwd", "tree", "grep", "findstr",
+                      "where", "which"}
+READ_ONLY_GIT = {"status", "diff", "log", "show"}
+SHELL_META = set(";&|<>`$()\n\r^")
 WRITE_TOOLS = {"write_artifact", "edit_artifact", "run_cmd"}  # auto 部屋で作業モデルへ切り替えるきっかけ
 
 SPECS: list[ToolSpec] = [
@@ -205,6 +211,7 @@ class ToolContext:
     workspace: Path
     run_cmd_policy: str = "allow_all"
     run_cmd_allowlist: list[str] = field(default_factory=list)
+    run_cmd_read_only_auto: bool = True
     run_cmd_timeout: int = 120
     request_distill: Optional[Callable[[], None]] = None
     open_artifact: Optional[Callable[[dict[str, Any]], Awaitable[None] | None]] = None
@@ -260,7 +267,7 @@ class Toolbox:
         return SPECS
 
     def specs_for(self, kind: str, *, auto: bool = False) -> list[ToolSpec]:
-        """作業モデル（と auto 部屋）は全部。対話モデルは読む・覚える・見せる・蒸留だけ。"""
+        """作業モデル（と auto 部屋）は全部。対話モデルは CHAT_TOOLS だけ。"""
         specs = SPECS if kind == "work" or auto else [s for s in SPECS if s.name in CHAT_TOOLS]
         if not self.ctx.web_enabled:
             specs = [s for s in specs if s.name not in WEB_TOOLS]
@@ -419,12 +426,31 @@ class Toolbox:
             return False
         return any(fnmatch.fnmatch(head, pat) or fnmatch.fnmatch(command, pat) for pat in self.ctx.run_cmd_allowlist)
 
+    @staticmethod
+    def is_read_only(command: str) -> bool:
+        """読むだけのコマンドか。つなぎ（; && |）・リダイレクト・展開が1文字でもあれば違う扱い。"""
+        if not command.strip() or any(ch in SHELL_META for ch in command):
+            return False
+        try:
+            parts = shlex.split(command)
+        except ValueError:
+            return False
+        head = parts[0].lower()
+        if head.endswith(".exe"):
+            head = head[:-4]
+        if head == "git":
+            return (len(parts) >= 2 and parts[1] in READ_ONLY_GIT
+                    and not any(a.startswith(("--output", "--ext-diff", "--textconv")) for a in parts[2:]))
+        return head in READ_ONLY_COMMANDS
+
     async def _cmd_allowed(self, command: str, cwd: str) -> bool:
         """allow_all：全部通す / allowlist：一覧だけ / ask：一覧にあれば通し、ほかはユーザーに聞く。"""
         policy = self.ctx.run_cmd_policy
         if policy == "allow_all":
             return True
         if self._in_allowlist(command):
+            return True
+        if policy == "ask" and self.ctx.run_cmd_read_only_auto and self.is_read_only(command):
             return True
         if policy == "ask" and self.ctx.request_approval is not None:
             return await self.ctx.request_approval({
@@ -442,17 +468,25 @@ class Toolbox:
             raise ToolError(f"run_cmd は今の設定（{self.ctx.run_cmd_policy}）では実行できない: {command}")
         timeout = int(timeout_sec or self.ctx.run_cmd_timeout)
 
-        def _run() -> subprocess.CompletedProcess:
-            return subprocess.run(
-                command, shell=True, cwd=str(wd), capture_output=True, timeout=timeout,
-                text=True, encoding="utf-8", errors="replace", env={**os.environ},
-            )
-
+        popen_kw: dict[str, Any] = {}
+        if os.name == "nt":
+            popen_kw["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
+        else:
+            popen_kw["start_new_session"] = True  # ■ で子・孫プロセスごと止められるように
+        proc = subprocess.Popen(
+            command, shell=True, cwd=str(wd), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            stdin=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace", env={**os.environ}, **popen_kw,
+        )
         try:
-            proc = await asyncio.to_thread(_run)
+            stdout, stderr = await asyncio.to_thread(proc.communicate, timeout=timeout)
         except subprocess.TimeoutExpired:
+            _kill_tree(proc)
+            await asyncio.to_thread(proc.communicate)
             raise ToolError(f"{timeout} 秒で止めた: {command}")
-        out = f"exit={proc.returncode}\n--- stdout ---\n{proc.stdout}\n--- stderr ---\n{proc.stderr}"
+        except asyncio.CancelledError:
+            _kill_tree(proc)  # ■（cancel）：待つのをやめるだけでなく、コマンド自体も止める
+            raise
+        out = f"exit={proc.returncode}\n--- stdout ---\n{stdout}\n--- stderr ---\n{stderr}"
         return _truncate(out, MAX_OUTPUT_CHARS)
 
     async def _t_git_commit(self, message: str, paths: list[str] | None = None) -> str:
@@ -524,3 +558,21 @@ class Toolbox:
         head = f"{res['path']}（L{res['start_line']}-L{res['end_line']} / 全{res['total_lines']}行）"
         tail = f"\n…続きは start_line={res['next_start_line']}" if res.get("has_more") else ""
         return f"{head}\n{res['content']}{tail}"
+
+
+def _kill_tree(proc: subprocess.Popen) -> None:
+    """run_cmd のプロセスを、子・孫ごと止める。もう終わっていたら何もしない。"""
+    if proc.poll() is not None:
+        return
+    try:
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True)
+        else:
+            import signal
+
+            os.killpg(proc.pid, signal.SIGKILL)
+    except (OSError, ProcessLookupError):
+        try:
+            proc.kill()
+        except OSError:
+            pass

@@ -181,6 +181,8 @@ ttl config get <key> | set <key> <value>
 | `router.a2a.max_hops` | `4` | ユーザー1発言あたりの掛け合い上限 `[B3]` |
 | `router.order` | `"member_order"` | グループの発言順（`member_order` / `random` / `mentioned_first`） `[B4]` |
 | `tools.run_cmd.policy` | `"allow_all"` | 開発中は全部許可 `[C7]`。`ask` / `allowlist` に切替可 |
+| `tools.run_cmd.read_only_auto` | `true` | `ask` の時、読むだけのコマンド（ls、cat、git status/diff/log/show、grep など。つなぎ・リダイレクトなし）は聞かずに通す |
+| `agent.max_steps.chat` / `.work` | `3` / `24` | 1回の発言でツールを呼べる往復の上限 |
 | `memory.sync` | `"local"` | `local` / `github` `[D5]` |
 | `distill.idle_hours` | `24` | この時間蒸留がなければ強制実行 `[D4]` |
 
