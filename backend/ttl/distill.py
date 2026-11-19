@@ -1,6 +1,6 @@
 """蒸留（docs/spec/04 §3）。オンデマンドモジュール：呼ばれた時だけ読み込む [A4]。
 
-distillation_rule.md の5ステップ ＋ 表面ログを切る ＋（github 設定なら）commit & push。
+distillation_rule.md の5ステップ ＋ 表面ログを切る ＋ 裏の git に commit ＋（github 設定なら）push。
 途中で失敗したら F221 で止め、手元メモは消さない（Step 5 より前で止まれば再実行できる）。
 """
 
@@ -114,12 +114,13 @@ async def distill(kernel: Any, char: Character, room_id: str, *, reason: str = "
     # セッションは蒸留したら作り直す [C4]。記憶パイプも（しおりの索引・クリップの数を数え直す）
     await kernel.drop_sessions(char.character_id, room_id)
     kernel.drop_pipes(char.character_id)
-    # Step 7：記憶の同期 [D5]
-    if kernel.settings.get("memory.sync") == "github":
-        try:
-            await asyncio.to_thread(memsync.sync, kernel.paths.characters,
-                                    f"memory(distill): {char.character_id} {room_id} ({reason})")
-        except errors.TTLError as exc:
-            exc.record()
-            kernel.notice(exc.marker)
+    # Step 7：裏の git に残して、github 設定なら送る [D5]
+    try:
+        await kernel.memory_commit(char, f"memory(distill): {room_id} ({reason})")
+        if kernel.settings.get("memory.sync") == "github" and kernel.memory_git_on(char):
+            await asyncio.to_thread(memsync.sync_char, char.root, f"memory(distill): {room_id} ({reason})",
+                                    remote=kernel.settings.get("memory.remote"))
+    except errors.TTLError as exc:
+        exc.record()
+        kernel.notice(exc.marker)
     return diary

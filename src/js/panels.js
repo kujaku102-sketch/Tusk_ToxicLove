@@ -176,6 +176,19 @@ async function renderChars() {
     meta.append(badge);
     meta.append(el("span", "mono", c.model_chat || ""));
     if (c.model_work && c.model_work !== c.model_chat) meta.append(icon("work"), el("span", "mono", c.model_work));
+    // 記憶の裏の git（キャラごと）。押すたびに ON/OFF
+    const mg = el("button", "icon mgit" + (c.memory_git ? " on" : ""));
+    mg.type = "button";
+    mg.title = c.memory_git ? "記憶の履歴 ON" : "記憶の履歴 OFF";
+    mg.append(icon("branch"));
+    mg.onclick = async () => {
+      mg.classList.add("busy");
+      try {
+        await Core.call("character.memory_git", { character_id: c.character_id, on: !c.memory_git });
+        await renderChars();
+      } catch (e) { mg.title = e.message; mg.classList.remove("busy"); }
+    };
+    meta.append(mg);
     info.append(meta);
     const sw = el("label", "toggle");
     sw.title = c.enabled ? "外す" : "使う";

@@ -399,6 +399,9 @@ input.narrow { flex: 0 0 120px; }
 .char-info { flex: 1; min-width: 0; }
 .char-meta { display: flex; align-items: center; gap: 6px; font-size: 11px; color: var(--ui-dim); margin-top: 2px; overflow: hidden; white-space: nowrap; }
 .char-meta .ic { width: 13px; height: 13px; }
+.char-meta .mgit { width: 20px; height: 20px; margin-left: auto; padding: 2px; border-radius: 6px; opacity: .35; color: var(--ui-dim); }
+.char-meta .mgit.on { opacity: 1; color: var(--ui-ok); }
+.char-meta .mgit.busy { opacity: .5; pointer-events: none; }
 .mono { font-family: var(--ui-mono); }
 .toggle { position: relative; width: 40px; height: 22px; flex: none; cursor: pointer; }
 .toggle input { display: none; }

@@ -80,6 +80,7 @@ class Kernel:
         self._clock: Optional[asyncio.Task] = None
         self.last_user_input = 0.0  # どこかの部屋でユーザーが最後に打った時刻（Heartbeat の割り込み禁止に使う）
         self._last_ping_at = 0.0    # どのキャラでも、最後に Heartbeat が鳴った時刻
+        self._git_missing_noted = False
         from .reminders import ReminderStore
 
         self.reminders = ReminderStore(self.paths.user_data / "reminders.json")
@@ -157,7 +158,7 @@ class Kernel:
                                 "adapter": c.adapter_id, "enabled": c.character_id in enabled,
                                 "model_chat": c.model_for("chat"), "model_work": c.model_for("work"),
                                 "aliases": c.aliases, "talk_screen": c.meta.get("talk_screen"),
-                                "icon": c.meta.get("icon"),
+                                "icon": c.meta.get("icon"), "memory_git": c.meta.get("memory_git", True),
                                 "icon_v": bundles.icon_version(bundles.char_icon_file(c.root, c.meta))})
         return out
 
@@ -763,9 +764,9 @@ class Kernel:
     # ------------------------------------------------------------------ リマインダー
 
     async def _clock_loop(self) -> None:
-        """常駐の時計は1本だけ。リマインダーは毎 Tick、蒸留チェックと Heartbeat はそれぞれの間隔で配る。"""
+        """常駐の時計は1本だけ。リマインダーは毎 Tick、蒸留チェック・裏の git・Heartbeat はそれぞれの間隔で配る。"""
         last_distill = 0.0
-        last_hb = time.time()
+        last_hb = last_git = time.time()
         while True:
             now = time.time()
             jobs = []
@@ -774,6 +775,9 @@ class Kernel:
             if now - last_distill >= float(self.settings.get("distill.check_interval_sec", 3600)):
                 last_distill = now
                 jobs.append(("distill_timer", self.check_idle_distill))
+            if now - last_git >= float(self.settings.get("memory.git_interval_sec", 600)):
+                last_git = now
+                jobs.append(("memory_git", self.memory_git_tick))
             if now - last_hb >= float(self.settings.get("heartbeat.tick_sec", 60)):
                 dt, last_hb = now - last_hb, now
                 jobs.append(("heartbeat", lambda dt=dt: self.heartbeat_tick(dt=dt)))
@@ -783,6 +787,45 @@ class Kernel:
                 except Exception as exc:  # 時計は止めない
                     errors.minor("M000", "kernel", name, "-", repr(exc))
             await asyncio.sleep(float(self.settings.get("reminders.check_interval_sec", 20)))
+
+    # ------------------------------------------------------------------ 記憶の裏の git（memgit.py）
+
+    def memory_git_on(self, char: Character) -> bool:
+        """そのキャラの裏の git を回すか。character.json の memory_git（既定 ON）と、git が入っているか。"""
+        from . import memgit
+
+        if not memgit.is_on(char.meta):
+            return False
+        if not memgit.available():
+            if not self._git_missing_noted:
+                self._git_missing_noted = True
+                errors.minor("M229", "memgit", "check", char.character_id, "git_not_installed")
+            return False
+        return True
+
+    async def memory_commit(self, char: Character, message: str, *, skip_state_only: bool = False) -> bool:
+        if not self.memory_git_on(char):
+            return False
+        from . import memgit
+
+        def run() -> bool:
+            memgit.ensure_repo(char.root)
+            return memgit.commit(char.root, message, skip_state_only=skip_state_only)
+
+        return await asyncio.to_thread(run)
+
+    async def memory_git_tick(self) -> list[str]:
+        """見回り：話し中でなければ、変わった記憶を commit する（state.json だけの変化は待つ）。"""
+        if self.runs:
+            return []
+        out = []
+        for char in list(self.registry):
+            try:
+                if await self.memory_commit(char, "memory(auto): 見回り", skip_state_only=True):
+                    out.append(char.character_id)
+            except errors.TTLError as exc:
+                exc.record()
+        return out
 
     # ------------------------------------------------------------------ Heartbeat
 
