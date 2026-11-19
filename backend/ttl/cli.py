@@ -12,6 +12,11 @@
   ttl memory status | init (--remote URL | --create 名前) | sync | off   記憶の GitHub 同期
   ttl reminder list | cancel <id>
   ttl room list | new <id> --members a,b [--name 表示名] [--purpose chat|work|custom] [--model auto]
+  ttl room set <id> key=value...     部屋の設定を変える（purpose=work talk_screen=iroha members=いろは,claude a2a.max_hops=2 など）
+  ttl room rm <id>                   グループを消す（会話履歴は残す）
+  ttl workspace list | add <名前> <絶対パス> | rm <名前>   ワークスペースの登録
+  ttl import <フォルダ>               フォルダごと取り込む（キャラ・拡張・トーク画面の .css・画面アイコンの .svg を見分ける）
+  ttl icon set <キャラID|ルームID> <画像> | rm <キャラID|ルームID>   アイコンを変える・頭文字に戻す
   ttl config get [key] | set <key> <value>
   ttl setup [--cli]                  API キーを入れる窓（--cli ならターミナルで伏せ字入力）
 
@@ -472,7 +477,106 @@ def _room(args: argparse.Namespace) -> int:
         room = kernel.rooms.create_group(args.id, args.name or args.id, members, args.purpose, args.model)
         _out(f"作った: {room.room_id}（{room.display_name}）")
         return 0
+    if args.action == "set":
+        room = kernel.find_room(args.id or "")
+        if room is None or not args.pairs:
+            _out("ttl room set <id> key=value...")
+            return 2
+        changes: dict[str, Any] = {}
+        for pair in args.pairs:
+            key, sep, raw = pair.partition("=")
+            if not sep:
+                _out(f"key=value の形で: {pair}")
+                return 2
+            if key == "members":
+                value: Any = [kernel.registry.resolve(m).character_id if kernel.registry.resolve(m) else m
+                              for m in raw.split(",") if m.strip()]
+            elif raw in ("null", "none", ""):
+                value = None
+            else:
+                try:
+                    value = json.loads(raw)
+                except json.JSONDecodeError:
+                    value = raw
+            if key.startswith("a2a."):
+                changes.setdefault("a2a", dict(room.a2a or {}))[key[4:]] = value
+            else:
+                changes[key] = value
+        try:
+            room = asyncio.run(kernel.update_room(room.room_id, changes))
+        except (KeyError, ValueError) as exc:
+            _out(errors.minor_line("M040", "cli", "room_set", room.room_id, str(exc)))
+            return 1
+        _out(json.dumps(room.to_json(), ensure_ascii=False))
+        return 0
+    if args.action == "rm":
+        ok = asyncio.run(kernel.delete_room(args.id or ""))
+        _out("消した（会話履歴は残した）" if ok else f"消せない: {args.id}")
+        return 0 if ok else 1
     return 2
+
+
+def _workspace(args: argparse.Namespace) -> int:
+    from .kernel import Kernel
+
+    kernel = Kernel()
+    try:
+        if args.action == "add":
+            kernel.add_workspace(args.name or "", args.path or "")
+        elif args.action == "rm":
+            kernel.remove_workspace(args.name or "")
+    except ValueError as exc:
+        _out(errors.minor_line("M040", "cli", "workspace", args.name or "-", str(exc)))
+        return 1
+    for name, path in kernel.workspace_roots().items():
+        _out(f"{name:<16} {path}")
+    return 0
+
+
+def _import(args: argparse.Namespace) -> int:
+    from pathlib import Path
+
+    from . import bundles
+    from .kernel import Kernel
+
+    kernel = Kernel()
+    try:
+        added = bundles.import_folder(kernel, Path(args.path).expanduser(), enable=not args.no_enable)
+    except (OSError, ValueError) as exc:
+        _out(errors.minor_line("M040", "cli", "import", args.path, str(exc)))
+        return 1
+    for a in added:
+        _out(f"{a['kind']:<12} {a['id']}")
+    if any(a["kind"] == "extension" for a in added):
+        _out("拡張は入れただけ。使うなら設定 > 拡張 で有効にする")
+    return 0
+
+
+def _icon(args: argparse.Namespace) -> int:
+    import base64
+    import mimetypes
+    from pathlib import Path
+
+    from .kernel import Kernel
+    from .server import _icon_set
+
+    kernel = Kernel()
+    data = None
+    if args.action == "set":
+        if not args.file:
+            _out("画像のパスを指定して")
+            return 2
+        f = Path(args.file).expanduser()
+        mime = mimetypes.guess_type(f.name)[0] or ""
+        data = f"data:{mime};base64," + base64.b64encode(f.read_bytes()).decode()
+    target = {"room_id": args.id} if kernel.rooms.get(args.id) else {"character_id": args.id}
+    try:
+        res = _icon_set(kernel, {**target, "data": data})
+    except (OSError, ValueError) as exc:
+        _out(errors.minor_line("M040", "cli", "icon", args.id, str(exc)))
+        return 1
+    _out(res["icon"] or "頭文字に戻した")
+    return 0
 
 
 def _config(args: argparse.Namespace) -> int:
@@ -567,12 +671,24 @@ def build_parser() -> argparse.ArgumentParser:
     rem.add_argument("action", choices=["list", "cancel"])
     rem.add_argument("id", nargs="?")
     r = sub.add_parser("room", help="グループルームの一覧・作成")
-    r.add_argument("action", choices=["list", "new"])
+    r.add_argument("action", choices=["list", "new", "set", "rm"])
     r.add_argument("id", nargs="?")
+    r.add_argument("pairs", nargs="*")
     r.add_argument("--name")
     r.add_argument("--members")
     r.add_argument("--purpose", default="chat", choices=["chat", "work", "custom"])
     r.add_argument("--model", default="chat", choices=["chat", "work", "auto"])
+    w = sub.add_parser("workspace", help="ワークスペースの一覧・登録")
+    w.add_argument("action", choices=["list", "add", "rm"])
+    w.add_argument("name", nargs="?")
+    w.add_argument("path", nargs="?")
+    im = sub.add_parser("import", help="フォルダごと取り込む")
+    im.add_argument("path")
+    im.add_argument("--no-enable", action="store_true", help="キャラを有効にしない")
+    ic = sub.add_parser("icon", help="キャラ・グループのアイコン")
+    ic.add_argument("action", choices=["set", "rm"])
+    ic.add_argument("id")
+    ic.add_argument("file", nargs="?")
     st = sub.add_parser("setup", help="API キーを入れる")
     st.add_argument("--cli", action="store_true", help="窓を出さずターミナルで聞く")
     cf = sub.add_parser("config", help="設定")
@@ -622,8 +738,14 @@ def main(argv: Optional[list[str]] = None) -> int:
                 _out("ルームIDを指定して")
                 return 2
             return _room(args)
+        if args.command == "workspace":
+            return _workspace(args)
         if args.command == "config":
             return _config(args)
+        if args.command == "import":
+            return _import(args)
+        if args.command == "icon":
+            return _icon(args)
         if args.command == "memory":
             return _memory(args)
         if args.command == "reminder":

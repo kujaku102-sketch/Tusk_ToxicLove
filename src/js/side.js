@@ -19,6 +19,8 @@ function setFileState(kind, detail) {
 
 function onEditorChange() {
   const open = editor.path != null;
+  $("btn-preview").hidden = !open || !isMarkdown(editor.path);
+  if (state.preview && open && isMarkdown(editor.path)) renderMarkdownSoon();
   $("btn-save").disabled = !open;
   $("btn-mention").disabled = !open;
   $("file-name").textContent = open ? editor.path : "";
@@ -31,7 +33,7 @@ function onEditorChange() {
 
 async function refreshFiles() {
   try {
-    const res = await Core.call("workspace.list");
+    const res = await Core.call("workspace.list", { workspace: state.wsName });
     state.files = res.files;
     state.wsRoot = res.root;
     $("ws-root").textContent = res.root.split(/[\\/]/).filter(Boolean).pop() || res.root;
@@ -64,6 +66,12 @@ function renderFiles() {
     if (cut >= 0) li.append(el("span", "dir", f.path.slice(0, cut + 1)));
     li.append(document.createTextNode(f.path.slice(cut + 1)));
     li.onclick = () => openFile(f.path);
+    // 入力欄へ落とすとファイルとして添付（中身はキャラが read_artifact で読む）
+    li.draggable = true;
+    li.ondragstart = (e) => {
+      e.dataTransfer.setData("application/x-ttl-file", JSON.stringify({ path: f.path, workspace: state.wsName }));
+      e.dataTransfer.effectAllowed = "copy";
+    };
     return li;
   }));
 }
@@ -74,24 +82,36 @@ function showSide(tab) {
   if (tab) switchTab(tab);
 }
 
-async function openFile(path, range) {
+async function openFile(path, range, ws) {
   showSide("artifact");
-  if (editor.path !== path) {
+  ws = ws || state.wsName;
+  if (editor.path !== path || state.fileWs !== ws) {
     if (editor.isDirty()) {
       const answer = await askUnsaved(editor.path);
       if (answer === "cancel") return;
       if (answer === "save" && !(await save())) return;
     }
     let res;
-    try { res = await Core.call("workspace.read", { path }); }
+    try { res = await Core.call("workspace.read", { path, workspace: ws }); }
     catch (e) { setFileState("error", e.message); return; }
+    state.fileWs = ws;
+    if (res.reason === "image") {
+      editor.close("");
+      showImage(res.path, res.data_url);
+      $("file-name").textContent = res.path;
+      $("file-name").title = `${res.path} · ${fmtSize(res.size)}`;
+      return;
+    }
     if (res.text == null) {
+      hideViewer();
       editor.close(res.reason === "binary" ? "バイナリ" : "大きすぎる");
       $("file-name").textContent = path;
       return;
     }
+    hideViewer();
     editor.open(res.path, res.text);
     setFileState("");
+    if (state.preview && isMarkdown(res.path)) showMarkdown();
   }
   if (range && range.start_line) editor.reveal(range.start_line, range.end_line);
   else editor.focus();
@@ -100,7 +120,7 @@ async function openFile(path, range) {
 async function save() {
   if (editor.path == null) return false;
   try {
-    const res = await Core.call("workspace.write", { path: editor.path, text: editor.value() });
+    const res = await Core.call("workspace.write", { path: editor.path, text: editor.value(), workspace: state.fileWs || state.wsName });
     editor.markClean();
     setFileState("saved");
     if (res.created) refreshFiles();
@@ -115,7 +135,7 @@ async function save() {
 async function reloadOpenFile() {
   if (editor.path == null || editor.isDirty()) return;
   try {
-    const res = await Core.call("workspace.read", { path: editor.path });
+    const res = await Core.call("workspace.read", { path: editor.path, workspace: state.fileWs || state.wsName });
     if (res.text != null && res.text !== editor.value()) { editor.replace(res.text); setFileState("reloaded"); }
   } catch (_) { /* 消された時などは何もしない */ }
 }
@@ -228,4 +248,66 @@ function setupSide() {
   editor.onChange = onEditorChange;
   editor.onMention = mention;
   editor.onSave = save;
+  // 選択範囲の横に浮かぶピン（Ctrl+L と同じ）
+  const pin = $("float-pin");
+  editor.onSelect = (a) => {
+    pin.hidden = !a;
+    if (a) { pin.style.left = `${a.x}px`; pin.style.top = `${a.y}px`; }
+  };
+  pin.onmousedown = (e) => e.preventDefault();  // エディタの選択を消さない
+  pin.onclick = () => { mention(); pin.hidden = true; };
+  $("btn-preview").onclick = () => {
+    state.preview = !state.preview;
+    store("preview", state.preview ? "1" : "0");
+    if (state.preview) showMarkdown(); else hideViewer();
+  };
+  state.preview = load("preview") === "1";
+}
+
+// ------------------------------------------------------------ プレビュー（画像・Markdown）
+
+function isMarkdown(path) { return /\.(md|markdown)$/i.test(path || ""); }
+
+function hideViewer() {
+  $("viewer").hidden = true;
+  $("viewer").replaceChildren();
+  $("btn-preview").classList.remove("on");
+}
+
+function showImage(path, dataUrl) {
+  const v = $("viewer");
+  const img = document.createElement("img");
+  img.src = dataUrl;
+  img.alt = path;
+  img.onclick = () => v.classList.toggle("actual");  // 押すと等倍 ⇔ 合わせる
+  v.className = "viewer image";
+  v.replaceChildren(img);
+  v.hidden = false;
+  $("btn-preview").hidden = true;
+}
+
+function showMarkdown() {
+  if (!isMarkdown(editor.path)) return;
+  const v = $("viewer");
+  v.className = "viewer md";
+  const dir = editor.path.includes("/") ? editor.path.slice(0, editor.path.lastIndexOf("/") + 1) : "";
+  v.replaceChildren(renderMarkdown(editor.value(), (href) => openFile(joinPath(dir, href), null, state.fileWs)));
+  v.hidden = false;
+  $("btn-preview").classList.add("on");
+}
+
+let mdTimer = null;
+function renderMarkdownSoon() {
+  clearTimeout(mdTimer);
+  mdTimer = setTimeout(() => { if (state.preview && !$("viewer").hidden) showMarkdown(); }, 200);
+}
+
+// "a/b/" + "../c.md" → "a/c.md"（ワークスペースの外へは出ない。出ようとしたらカーネルが断る）
+function joinPath(dir, rel) {
+  const out = [];
+  for (const part of (rel.startsWith("/") ? rel.slice(1) : dir + rel).split("/")) {
+    if (part === "..") out.pop();
+    else if (part && part !== ".") out.push(part);
+  }
+  return out.join("/");
 }

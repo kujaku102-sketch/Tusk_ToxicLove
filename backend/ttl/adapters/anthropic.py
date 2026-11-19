@@ -159,9 +159,17 @@ class AnthropicSession:
                            "is_error": r.is_error})
         return blocks
 
-    async def send(self, text: str, tools: list[ToolSpec], force_tool: Optional[str] = None) -> AsyncIterator[Delta]:
+    async def send(self, text: str, tools: list[ToolSpec], force_tool: Optional[str] = None,
+                   images: Optional[list[tuple[str, bytes]]] = None) -> AsyncIterator[Delta]:
         # force_tool は使わない（Claude は頼まれたツールをちゃんと呼ぶ。tool_choice で縛ると thinking とぶつかる）
-        self.messages.append({"role": "user", "content": text})
+        content: Any = text
+        if images:
+            import base64
+
+            content = [{"type": "image", "source": {"type": "base64", "media_type": mime,
+                                                    "data": base64.standard_b64encode(data).decode("ascii")}}
+                       for mime, data in images] + [{"type": "text", "text": text}]
+        self.messages.append({"role": "user", "content": content})
         async for d in self._run(tools):
             yield d
 

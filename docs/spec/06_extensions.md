@@ -61,5 +61,8 @@ Tusk_core `EXTENSION_POLICY.md` の形式に合わせる。
 }
 ```
 
+* 置き場はユーザーデータの `extensions/<extension_id>/extension.json`。
 * 有効にするのは `settings.json` の `extensions.enabled` に書いたものだけ。フォルダがあるだけでは読まない（Tusk_core 準拠）。
-* ログ読み型は宣言がなくても動く（ファイルを読むだけなので）。ただし `/api/ext/event` に入力を送るには、宣言して有効化しておく必要がある。
+* ログ読み型は宣言がなくても動く（ファイルを読むだけなので）。ただし `/api/ext/event` に入力を送るには、宣言して有効化しておく必要がある。受け取るのは、`sends_events` にその `type` があり、`capabilities` に `post_ext_event` がある時だけ（無ければ M260 を記録して 403）。
+* 読み込む時に宣言を確かめる：`extension_id` がフォルダ名と同じ、`kind` が `log_reader` / `module`、`core_compatibility.ttl_surface_schema` が 1、`sends_events` が `touch` / `voice_text` のどれか、`module` なら `entry` の `.py` がある。おかしい宣言は読まずに M040（設定画面の拡張の一覧に理由が出る）。
+* モジュール型は `entry` の `.py` を読み、`create_module()` があればその戻り値、無ければモジュールそのものの `on_raw_text` / `on_speech_chunk` / `on_room_change` を呼ぶ。`on_speech_chunk` が返したレコードの `seq` / `schema` / `ts` / `type` / `turn_id` / `room_id` / `speaker` はカーネルが上書きする（順番と宛先は拡張に変えさせない）。

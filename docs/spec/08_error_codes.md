@@ -34,6 +34,7 @@ Tusk_core `ERROR_POLICY.md` / `ERROR_CODES.md` に従う `[A5]`。共通コー�
 | :--- | :--- | :--- |
 | `M200` | rate_limited | レート制限。リトライする |
 | `M201` | context_rotated | 文脈が上限の7割を超えたので蒸留してセッションを作り直した |
+| `M202` | context_cache_unavailable | Gemini の文脈キャッシュを作れない・期限が切れた。キャッシュなし（今までどおり）で送る |
 | `M220` | distill_scheduled | 24時間経過で蒸留を予約した |
 | `M221` | pipe_log_write_failed | ToxicPipes: `sessions/<room_key>.md` / `clipboard.md` への追記失敗（会話は継続） |
 | `M222` | pipe_clip_limit_exceeded | ToxicPipes: クリップボードの1セッション上限超過 |
@@ -47,3 +48,4 @@ Tusk_core `ERROR_POLICY.md` / `ERROR_CODES.md` に従う `[A5]`。共通コー�
 | `M300` | web_fetch_blocked | web_fetch がローカル・社内向けのアドレスを読もうとしたので断った |
 | `M301` | web_search_failed | web_search の検索元が使えなかった（キーが無い・失敗した） |
 | `M320` | reminder_fired_late | カーネルが止まっていた間にリマインダーの時刻が過ぎたので、遅れて話しかけた |
+| `M330` | voice_transcribe_failed | 🎤 の文字起こしに失敗した（GEMINI_API_KEY が無い・読めない音声など） |

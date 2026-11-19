@@ -157,6 +157,16 @@ async def test_ext_touch_requires_enabled_extension(kernel):
                "part": "head", "gesture": "pat"}
     assert await kernel.ext_event(payload) is None
     kernel.settings.set("extensions.enabled", ["avatar-iroha"])
+    kernel.reload()
+    # 有効にしても、宣言が無ければ受け取らない（docs/spec/06 §2.2）
+    assert await kernel.ext_event(payload) is None
+    d = kernel.paths.extensions / "avatar-iroha"
+    d.mkdir(parents=True)
+    (d / "extension.json").write_text(json.dumps({
+        "schema_version": 1, "extension_id": "avatar-iroha", "version": "0.1.0", "kind": "log_reader",
+        "core_compatibility": {"ttl_surface_schema": 1}, "subscribes": ["speech"],
+        "sends_events": ["touch"], "capabilities": ["read_surface_log", "post_ext_event"]}), encoding="utf-8")
+    kernel.reload()
     mock.SCRIPT.append("えへへ♡")
     task = await kernel.ext_event(payload)
     await task

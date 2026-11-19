@@ -1,19 +1,23 @@
 /* トーク画面：vanilla（素の初期設定。グループの既定）。docs/spec/09
-   CSS 変数だけを書く。差し替えると中央のチャット欄と左バーの強調色が変わる。 */
+   CSS 変数だけを書く。差し替えると中央のチャット欄とルーム一覧の強調色が変わる。
+   配色は gui/mock（PR #4）から：ピンクのヘッダー、灰の吹き出し、青の自分。 */
 :root {
-  --talk-bg: #f5f6f8;
+  --talk-bg: #ffffff;
   --talk-bg-image: none;
-  --talk-text: #2b3240;
-  --talk-accent: #4a7bd0;
-  --talk-bubble-user-bg: #4a7bd0;
+  --talk-text: #2a323e;
+  --talk-accent: #fc96ab;
+  --talk-head-bg: #fc96ab;
+  --talk-head-text: #ffffff;
+  --talk-input-bar: #eeeeee;
+  --talk-bubble-user-bg: #4a8ac6;
   --talk-bubble-user-text: #ffffff;
-  --talk-bubble-char-bg: #ffffff;
-  --talk-bubble-char-text: #2b3240;
-  --talk-bubble-radius: 14px;
-  --talk-bubble-shadow: 0 1px 2px rgba(20, 30, 50, .08);
+  --talk-bubble-char-bg: #4b5a6f;
+  --talk-bubble-char-text: #ffffff;
+  --talk-bubble-radius: 8px;
+  --talk-bubble-shadow: none;
   --talk-font-body: "Segoe UI", "Hiragino Sans", "Noto Sans JP", "Yu Gothic UI", sans-serif;
   --talk-font-name: var(--talk-font-body);
-  --talk-name-color: #6b7686;
-  --talk-time-color: #9aa3b0;
-  --talk-chip-bg: #e3ebf8;
+  --talk-name-color: #2a323e;
+  --talk-time-color: #87929e;
+  --talk-chip-bg: #e1e7ec;
 }

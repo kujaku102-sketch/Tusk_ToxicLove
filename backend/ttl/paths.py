@@ -17,6 +17,21 @@ from pathlib import Path
 APP_NAME = "Tusk_ToxicLove"
 
 
+# 前に配ったトーク画面の中身（sha256）。手つかずなら新しい配布物に入れ替える
+SHIPPED_TALK_SCREENS = {
+    "edb6a5f8a08942c52a3926c687bcc78ec4c2a54a3b91fdccf6d450ece6ece412",  # vanilla（灰青、2026-11-19 まで）
+}
+
+
+def _sha256(p: Path) -> str:
+    import hashlib
+
+    try:
+        return hashlib.sha256(p.read_bytes()).hexdigest()
+    except OSError:
+        return ""
+
+
 def _default_user_data() -> Path:
     if sys.platform == "win32":
         base = os.environ.get("APPDATA") or str(Path.home() / "AppData" / "Roaming")
@@ -113,16 +128,29 @@ class Paths:
         return self.user_data / "talk_screens"
 
     @property
+    def extensions(self) -> Path:
+        """拡張機能の宣言（extensions/<id>/extension.json）の置き場（docs/spec/06 §3）。"""
+        return self.user_data / "extensions"
+
+    @property
+    def ui_icons(self) -> Path:
+        """画面のアイコンの差し替え（ui_icons/<名前>.svg）。同じ名前の組み込みより先に使う。"""
+        return self.user_data / "ui_icons"
+
+    @property
     def talk_screen_templates(self) -> Path:
         return _default_talk_screens()
 
     def ensure(self) -> None:
         """インストール時（初回起動時）にワークスペースとユーザーデータを作る [C6]。"""
-        for p in (self.user_data, self.characters, self.rooms, self.runtime, self.workspace, self.talk_screens):
+        for p in (self.user_data, self.characters, self.rooms, self.runtime, self.workspace, self.talk_screens,
+                  self.extensions, self.ui_icons):
             p.mkdir(parents=True, exist_ok=True)
-        # 配布するトーク画面は、無い時だけ置く（ユーザーが編集したものは上書きしない）
+        # 配布するトーク画面は、無い時か、前に配ったまま手つかずの時だけ置く（ユーザーが編集したものは上書きしない）
         if self.talk_screen_templates.is_dir():
             for src in self.talk_screen_templates.glob("*.css"):
                 dst = self.talk_screens / src.name
-                if not dst.exists():
-                    dst.write_bytes(src.read_bytes())
+                if not dst.exists() or _sha256(dst) in SHIPPED_TALK_SCREENS:
+                    data = src.read_bytes()
+                    if not dst.exists() or dst.read_bytes() != data:
+                        dst.write_bytes(data)

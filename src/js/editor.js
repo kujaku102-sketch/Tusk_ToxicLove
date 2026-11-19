@@ -68,6 +68,7 @@ class ArtifactEditor {
     this.onChange = () => {};
     this.onMention = () => {};
     this.onSave = () => {};
+    this.onSelect = () => {};  // 選択範囲が変わった時（浮きボタン用）。null か {x, y}（host の中の座標）
     this.overlay = document.createElement("div");
     this.overlay.className = "placeholder";
   }
@@ -93,6 +94,10 @@ class ArtifactEditor {
       this.ed.addCommand(K.CtrlCmd | C.KeyL, () => this.onMention());
       this.ed.addCommand(K.CtrlCmd | C.KeyS, () => this.onSave());
       this.ed.onDidChangeModelContent(() => this.onChange());
+      const anchor = () => this.onSelect(this.selectionAnchor());
+      this.ed.onDidChangeCursorSelection(anchor);
+      this.ed.onDidScrollChange(anchor);
+      this.ed.onDidBlurEditorWidget(() => setTimeout(() => { if (!this.ed.hasTextFocus()) this.onSelect(null); }, 150));
       const cdn = CDN_BASES.some((b) => got.base.startsWith(b));
       console.info(`[TTL] Monaco ${MONACO_VERSION}（${cdn ? "CDN" : "手元"}）: ${got.base}`);
     } else {
@@ -102,6 +107,10 @@ class ArtifactEditor {
       this.ta.spellcheck = false;
       this.ta.readOnly = true;
       this.ta.addEventListener("input", () => this.onChange());
+      const anchor = () => this.onSelect(this.selectionAnchor());
+      this.ta.addEventListener("select", anchor);
+      this.ta.addEventListener("keyup", anchor);
+      this.ta.addEventListener("mouseup", anchor);
       this.ta.addEventListener("keydown", (e) => {
         const mod = e.ctrlKey || e.metaKey;
         if (mod && e.key.toLowerCase() === "l") { e.preventDefault(); this.onMention(); }
@@ -204,6 +213,24 @@ class ArtifactEditor {
     let endLine = v.slice(0, e).split("\n").length;
     if (endLine > start && v[e - 1] === "\n") endLine -= 1;
     return { start_line: start, end_line: endLine, text: v.slice(s, e) };
+  }
+
+  // 空でない選択範囲の終わりの位置（host の中の座標）。無ければ null
+  selectionAnchor() {
+    if (this.path == null) return null;
+    if (this.kind === "monaco") {
+      const sel = this.ed.getSelection();
+      if (!sel || sel.isEmpty()) return null;
+      const p = this.ed.getScrolledVisiblePosition(sel.getEndPosition());
+      if (!p) return null;
+      const lay = this.ed.getLayoutInfo();
+      if (p.top < 0 || p.top > lay.height - p.height) return null;  // 見えていない所
+      return { x: Math.min(p.left + 8, lay.width - 40), y: p.top + p.height + 4 };
+    }
+    if (this.kind === "textarea" && this.ta.selectionStart !== this.ta.selectionEnd) {
+      return { x: this.ta.clientWidth - 44, y: 8 };
+    }
+    return null;
   }
 
   reveal(startLine, endLine) {
