@@ -63,6 +63,11 @@ flowchart LR
 * WebSocket（`/ws`）＋ REST で通信する `[A2]`。
 * バインドは **`127.0.0.1` のみ**。LAN への公開は既定で無効。
 * ポートは既定 `8765`、使用中なら空きを探して `runtime/core.port` に書く。クライアントはこのファイルを読んで接続する。
+* 別のサイトのページからは話しかけさせない（`backend/ttl/guard.py`）。/ws も REST も静的ファイルも同じ規則：
+  * Host は `127.0.0.1` / `localhost` / `[::1]` だけ（DNS リバインディング対策）。
+  * Origin が無い（CUI・拡張などブラウザ以外）、カーネル自身が配った画面（Origin が `http://<Host>`）、Tauri の殻（`tauri://localhost` / `http(s)://tauri.localhost`）、`settings.json` の `server.allowed_origins` に書いたものだけ通す。
+  * ファイル直開き（Origin `null`）は既定で断る。使うなら `server.allowed_origins` に `"null"` を足す（サンドボックスの iframe も `null` なので注意）。
+  * 断ったら WebSocket は 1008 で閉じ、REST は 403 `{"error":"M261"}`。M261 は相手ごとに1回だけ残す。
 
 **クライアント → カーネル（コマンド）**
 
@@ -176,6 +181,8 @@ ttl config get <key> | set <key> <value>
 | `router.a2a.max_hops` | `4` | ユーザー1発言あたりの掛け合い上限 `[B3]` |
 | `router.order` | `"member_order"` | グループの発言順（`member_order` / `random` / `mentioned_first`） `[B4]` |
 | `tools.run_cmd.policy` | `"allow_all"` | 開発中は全部許可 `[C7]`。`ask` / `allowlist` に切替可 |
+| `tools.run_cmd.read_only_auto` | `true` | `ask` の時、読むだけのコマンド（ls、cat、git status/diff/log/show、grep など。つなぎ・リダイレクトなし）は聞かずに通す |
+| `agent.max_steps.chat` / `.work` | `3` / `24` | 1回の発言でツールを呼べる往復の上限 |
 | `memory.sync` | `"local"` | `local` / `github` `[D5]` |
 | `distill.idle_hours` | `24` | この時間蒸留がなければ強制実行 `[D4]` |
 | `heartbeat.enabled` | `true` | 放っておかれたキャラが個チャで自分から話しかける（全体の ON/OFF） |

@@ -43,8 +43,10 @@ Tusk_core `ERROR_POLICY.md` / `ERROR_CODES.md` に従う `[A5]`。共通コー�
 | `M240` | filtered_text | 整形でキャラっぽくない文字を捨てた |
 | `M241` | forced_split | 句読点がなく25文字で強制分割した |
 | `M260` | extension_error | 拡張機能が例外を出したので、その拡張だけ止めた |
+| `M261` | api_origin_refused | ローカル API に別のサイト（許可していない Origin / Host）から来たので断った |
 | `M280` | a2a_hop_limit | 掛け合いが上限に達して打ち切った |
 | `M281` | turn_cancelled | 割り込みで生成を止めた |
+| `M282` | tool_step_limit | 1回の発言でツールを呼べる回数（`agent.max_steps`）に達したので、言葉で答えさせた |
 | `M300` | web_fetch_blocked | web_fetch がローカル・社内向けのアドレスを読もうとしたので断った |
 | `M301` | web_search_failed | web_search の検索元が使えなかった（キーが無い・失敗した） |
 | `M320` | reminder_fired_late | カーネルが止まっていた間にリマインダーの時刻が過ぎたので、遅れて話しかけた |
