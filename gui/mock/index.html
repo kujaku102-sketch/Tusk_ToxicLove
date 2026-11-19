@@ -23,24 +23,22 @@
   <aside class="rooms">
     <header class="rooms-head">
       <span>ルーム</span>
-      <span class="sub" id="port"></span>
     </header>
     <div class="room-section">個チャ</div>
     <ul id="dm-list"></ul>
     <div class="room-section">グループ <button id="btn-new-room" class="plus" title="グループを作る">＋</button></div>
     <ul id="group-list"></ul>
-    <div class="ws-root sub" id="ws-root"></div>
   </aside>
 
   <main class="talk">
     <header class="talk-head">
       <div>
-        <div class="title" id="room-title">（未接続）</div>
+        <div class="title" id="room-title"></div>
         <div class="sub" id="room-sub"></div>
       </div>
       <div class="head-actions">
-        <button id="btn-distill" class="ghost" hidden>蒸留</button>
-        <button id="btn-right" class="ghost" title="右の画面を開く／閉じる">右画面</button>
+        <button id="btn-distill" class="ghost icon" hidden title="蒸留">🌙</button>
+        <button id="btn-right" class="ghost icon" title="右画面"><svg viewBox="0 0 24 24"><path d="M3 4h18v16H3V4zm2 2v12h9V6H5zm11 0v12h3V6h-3z"/></svg></button>
       </div>
     </header>
     <div class="talk-list" id="talk-list"></div>
@@ -49,16 +47,16 @@
       <div class="members" id="members"></div>
       <div class="mchips" id="chips"></div>
       <div class="input-bar">
-        <textarea id="text" class="text" rows="1" placeholder="メッセージ（グループは @名前 で指名）"></textarea>
-        <button id="btn-stop" class="stop" hidden title="返事を止める（割り込み）">止める</button>
-        <button id="btn-send" class="send" title="送る（Enter）">
+        <textarea id="text" class="text" rows="1" placeholder="メッセージ"></textarea>
+        <button id="btn-stop" class="stop" hidden title="止める"><i></i></button>
+        <button id="btn-send" class="send" title="送信">
           <svg viewBox="0 0 24 24"><path d="M2.01 21 23 12 2.01 3 2 10l15 2-15 2z"/></svg>
         </button>
       </div>
     </footer>
   </main>
 
-  <div id="splitter" title="ドラッグで幅を変える"></div>
+  <div id="splitter"></div>
 
   <section class="right">
     <header class="right-head">
@@ -68,18 +66,19 @@
 
     <div class="pane artifact" id="pane-artifact">
       <div class="art-bar">
-        <span id="file-name" class="file-name">ファイル未選択</span>
-        <span id="file-state" class="sub"></span>
+        <span id="file-name" class="file-name"></span>
+        <span id="file-state" class="fstate"></span>
         <span class="spacer"></span>
-        <button id="btn-mention" class="tool" disabled title="選んだ範囲をメッセージに付ける（Ctrl+L）">📌 メンション</button>
-        <button id="btn-save" class="tool" disabled title="保存（Ctrl+S）">保存</button>
+        <button id="btn-mention" class="tool icon" disabled title="メンション（Ctrl+L）">📌</button>
+        <button id="btn-save" class="tool icon" disabled title="保存（Ctrl+S）"><svg viewBox="0 0 24 24"><path d="M17 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V7l-4-4zm-5 16a3 3 0 1 1 0-6 3 3 0 0 1 0 6zm3-10H5V5h10v4z"/></svg></button>
       </div>
       <div class="art-body">
         <div class="files">
           <div class="files-head">
-            <input id="file-filter" type="search" placeholder="絞り込む">
-            <button id="btn-files" class="tool" title="一覧を読み直す">↻</button>
+            <span id="ws-root" class="ws-root"></span>
+            <button id="btn-files" class="tool icon" title="再読込">↻</button>
           </div>
+          <input id="file-filter" class="file-filter" type="search" placeholder="🔍">
           <ul id="file-list"></ul>
         </div>
         <div id="editor" class="editor"></div>
@@ -89,9 +88,9 @@
 
     <div class="pane surface" id="pane-surface" hidden>
       <div class="surface-head">
-        <label class="sub"><input type="checkbox" id="only-room" checked> このルームだけ</label>
+        <label class="sub"><input type="checkbox" id="only-room" checked> このルーム</label>
         <span class="spacer"></span>
-        <button id="btn-clear" class="ghost small">消す</button>
+        <button id="btn-clear" class="ghost small icon" title="クリア">🗑</button>
       </div>
       <div class="surface-list" id="surface-list"></div>
     </div>
@@ -101,38 +100,39 @@
 <!-- グループを作る -->
 <dialog id="dlg-room">
   <form id="form-room" method="dialog">
-    <h3>グループを作る</h3>
-    <label>名前 <input name="display_name" required placeholder="開発会議"></label>
-    <label>ID <input name="room_id" placeholder="空なら自動" pattern="[A-Za-z0-9_\-]*" title="英数字と - _ だけ"></label>
-    <fieldset><legend>メンバー</legend><div id="room-members" class="checks"></div></fieldset>
-    <fieldset><legend>部屋の種類</legend>
-      <label class="inline"><input type="radio" name="purpose" value="chat" checked> 雑談部屋</label>
-      <label class="inline"><input type="radio" name="purpose" value="work"> 作業部屋</label>
-      <label class="inline"><input type="radio" name="purpose" value="custom"> カスタム</label>
-      <select name="model" id="room-model" hidden>
-        <option value="chat">chat（いつも対話モデル）</option>
-        <option value="work">work（いつも作業モデル）</option>
-        <option value="auto">auto（選択範囲・/work・書き込みで作業モデル）</option>
-      </select>
-    </fieldset>
+    <h3>新しいグループ</h3>
+    <input name="display_name" required placeholder="名前" autocomplete="off">
+    <div id="room-members" class="mtoggles"></div>
+    <div class="seg">
+      <label><input type="radio" name="purpose" value="chat" checked><span>💬 雑談</span></label>
+      <label><input type="radio" name="purpose" value="work"><span>🛠 作業</span></label>
+      <label><input type="radio" name="purpose" value="custom"><span>⚙</span></label>
+    </div>
+    <select name="model" id="room-model" hidden>
+      <option value="chat">対話モデル</option>
+      <option value="work">作業モデル</option>
+      <option value="auto">自動切替</option>
+    </select>
+    <input name="room_id" placeholder="ID（任意）" pattern="[A-Za-z0-9_\-]*" title="英数字・-・_" autocomplete="off">
     <div id="room-err" class="err"></div>
     <div class="dlg-btns">
-      <button type="button" id="room-cancel" class="plain">やめる</button>
-      <button type="submit" class="primary">作る</button>
+      <button type="button" id="room-cancel" class="plain">キャンセル</button>
+      <button type="submit" id="room-ok" class="primary">作る</button>
     </div>
   </form>
 </dialog>
 
 <!-- run_cmd の実行前確認（tools.run_cmd.policy = ask の時） -->
 <dialog id="dlg-approval">
-  <h3>コマンドを実行していい？</h3>
-  <div id="ap-who" class="sub"></div>
+  <h3>コマンド実行する？</h3>
+  <div id="ap-who" class="ap-who"></div>
   <pre id="ap-cmd" class="cmd"></pre>
   <div id="ap-cwd" class="sub"></div>
-  <div id="ap-timer" class="sub"></div>
+  <div id="ap-timer" class="ap-timer"></div>
+  <div class="ap-bar"><i id="ap-bar"></i></div>
   <div class="dlg-btns">
-    <button id="ap-no" class="plain">やめる</button>
-    <button id="ap-yes" class="primary">実行する</button>
+    <button id="ap-no" class="plain">キャンセル</button>
+    <button id="ap-yes" class="primary">実行</button>
   </div>
 </dialog>
 

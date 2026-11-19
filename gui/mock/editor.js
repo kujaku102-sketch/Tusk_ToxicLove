@@ -73,7 +73,8 @@ class ArtifactEditor {
 
   async init(localBase) {
     this.host.replaceChildren(this.overlay);
-    this.message("エディタを読み込み中…");
+    this.overlay.classList.add("loading");  // 読み込み中はくるくる
+    this.message("");
     const got = await loadMonaco(localBase ? [localBase, ...CDN_BASES] : CDN_BASES);
     if (got) {
       this.kind = "monaco";
@@ -91,7 +92,7 @@ class ArtifactEditor {
       this.ed.addCommand(K.CtrlCmd | C.KeyS, () => this.onSave());
       this.ed.onDidChangeModelContent(() => this.onChange());
       const local = got.base.startsWith(location.origin);
-      this.note.textContent = `Monaco ${MONACO_VERSION}（${local ? "手元" : "CDN"}）・Ctrl+L でメンション・Ctrl+S で保存`;
+      console.info(`[TTL] Monaco ${MONACO_VERSION}（${local ? "手元" : "CDN"}）`);
     } else {
       this.kind = "textarea";
       this.ta = document.createElement("textarea");
@@ -110,9 +111,11 @@ class ArtifactEditor {
         }
       });
       this.host.prepend(this.ta);
-      this.note.textContent = "Monaco を読めなかったので簡易エディタで開いてる（ネットにつながるか、Monaco を手元に置くと Monaco になる）";
+      this.note.textContent = "簡易エディタ";
+      this.note.title = "Monaco を読めなかった（ネットか、手元の Monaco が要る）";
     }
-    this.message("左の一覧からファイルを選ぶ。キャラが開いた時もここに出る");
+    this.overlay.classList.remove("loading");
+    this.message("");  // 空の時は CSS で薄いファイルの絵を出す
   }
 
   message(text) {
