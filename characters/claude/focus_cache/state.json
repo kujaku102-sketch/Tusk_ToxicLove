@@ -1,0 +1,12 @@
+{
+  "character_id": "claude",
+  "character_name": "Claude",
+  "active_target_person": "ユーザー",
+  "private_mode_unlocked": false,
+  "current_mode": "default",
+  "boredom": 0.0,
+  "affection": 0.5,
+  "curiosity_wait": 0.0,
+  "anxiety": 0.0,
+  "last_chat_time": 0
+}

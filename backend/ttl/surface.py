@@ -1,0 +1,399 @@
+"""表面ログ（docs/spec/05_surface_log.md）。
+
+生テキスト → ①整形・フィルタ → ②20文字分割 → ③感情付与 → ④書き出し（JSONL + イベント）。
+画面・声・立ち絵・外部の読み上げは全部ここだけを読む。生トークンは置かない [E4]。
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import threading
+import time
+from pathlib import Path
+from typing import Any, Callable, Optional
+
+from . import errors
+
+# ------------------------------------------------------------------ ③ 感情
+
+DEFAULT_BASE = {"joy": 0.5, "anger": 0.0, "sorrow": 0.0, "fun": 0.5}
+
+# 感情タグ → VoiceEmotion4 の補正（キャラの character.json の emotion_tags で上書き・追加できる）
+DEFAULT_TAG_DELTAS: dict[str, dict[str, float]] = {
+    "SWEET_COQUET": {"joy": 0.15, "fun": 0.05},
+    "FLUSTERED_BLUSH": {"joy": 0.2, "fun": -0.2, "sorrow": 0.05},
+    "RAGE_BURST": {"anger": 0.6, "fun": 0.1, "joy": -0.2},
+    "WORK_RAGE": {"anger": 0.5, "joy": -0.2},
+    "JEALOUSY_UNLOCK": {"anger": 0.25, "sorrow": 0.1, "joy": -0.1},
+    "CARE": {"joy": 0.2, "sorrow": 0.1, "fun": -0.3},
+    "SPOOK": {"sorrow": 0.3, "joy": -0.3},
+}
+
+
+def clamp01(v: float) -> float:
+    return max(0.0, min(1.0, float(v)))
+
+
+def compute_emotion(
+    mode: str,
+    tag: Optional[str],
+    modes: dict[str, dict[str, float]],
+    tag_deltas: Optional[dict[str, dict[str, float]]] = None,
+) -> dict[str, float]:
+    """モードのベース値 → 感情タグで補正 → 0〜1 に収める [E1][F4]。"""
+    base = dict(DEFAULT_BASE)
+    base.update(modes.get(mode, {}))
+    if tag:
+        deltas = {**DEFAULT_TAG_DELTAS, **(tag_deltas or {})}
+        for k, dv in deltas.get(tag, {}).items():
+            base[k] = base.get(k, 0.0) + dv
+    return {k: round(clamp01(base.get(k, 0.0)), 3) for k in ("joy", "anger", "sorrow", "fun")}
+
+
+# ------------------------------------------------------------------ ① 整形・フィルタ
+
+TAG_RE = re.compile(r"\[(EMO|MODE)\s*[:：]\s*([A-Za-z0-9_\-]+)\s*\]")
+GROWTH_RE = re.compile(r"\[GROWTH_[A-Z_]+\s*[:：][^\]]*\]")
+URL_RE = re.compile(r"https?://[^\s　」』）)\]]+")
+MD_INLINE_RE = re.compile(r"(\*\*|__|~~|`)")
+MD_LINK_RE = re.compile(r"\[([^\]]+)\]\((https?://[^)]+)\)")
+MD_HEAD_RE = re.compile(r"^\s{0,3}(#{1,6}\s+|>\s?|[-*+]\s+|\d+[.)]\s+)")
+JP_RE = re.compile(r"[぀-ヿ㐀-鿿ｦ-ﾟ]")
+STRONG_END = "。！？!?♡\n"
+CLOSERS = "」』）)】〕♪〜~ー♡！？!? 　"
+LEADING_ELLIPSIS_RE = re.compile(r"(^|(?<=[。！？!?\n]))\s*…{2,}")
+
+
+def _is_meta_english(line: str) -> bool:
+    """日本語を含まない英語の文（「I'll call the tool…」等）。"""
+    s = line.strip()
+    if not s or JP_RE.search(s):
+        return False
+    return len(re.findall(r"[A-Za-z]{2,}", s)) >= 3
+
+
+class Shaper:
+    """1ターン分の生テキストを受け取り、表面ログのレコードを作る。"""
+
+    FIRST_MIN = 10
+    MIN = 15
+    TARGET = 20
+    MAX = 25
+
+    def __init__(
+        self,
+        *,
+        room_id: str,
+        turn_id: str,
+        speaker: str,
+        speaker_name: str,
+        mode: str,
+        modes: dict[str, dict[str, float]],
+        tag_deltas: Optional[dict[str, dict[str, float]]] = None,
+        extra_filters: Optional[list[dict[str, str]]] = None,
+        on_mode: Optional[Callable[[str], None]] = None,
+    ):
+        self.room_id = room_id
+        self.turn_id = turn_id
+        self.speaker = speaker
+        self.speaker_name = speaker_name
+        self.mode = mode
+        self.modes = modes
+        self.tag_deltas = tag_deltas or {}
+        self.extra_filters = [(re.compile(f["pattern"]), f.get("replace", "")) for f in (extra_filters or [])]
+        self.on_mode = on_mode
+        self.tag: Optional[str] = None
+        self.raw = ""            # まだ整形していない生テキスト
+        self.clean = ""          # 整形済みでまだ分割していない文字
+        self.in_code = False
+        self.code_lang = ""
+        self.code_lines: list[str] = []
+        self.table_lines: list[str] = []
+        self.first = True
+        self.spoken: list[str] = []   # このターンで話した文字（履歴用）
+        self.filtered = 0
+
+    # ---- 入口
+
+    def feed(self, text: str) -> list[dict[str, Any]]:
+        self.raw += text
+        out: list[dict[str, Any]] = []
+        out += self._consume_lines(final=False)
+        out += self._split(final=False)
+        return out
+
+    def finish(self) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        out += self._consume_lines(final=True)
+        out += self._flush_blocks()
+        out += self._split(final=True)
+        # 最後のチャンクに is_final を付ける。話していなければ空の final を出す
+        speech = [r for r in out if r["type"] == "speech"]
+        if speech:
+            speech[-1]["is_final"] = True
+        else:
+            out.append(self._speech("", final=True))
+        if self.filtered:
+            errors.minor("M240", "surface", "filter", self.turn_id, f"dropped={self.filtered}")
+        return out
+
+    @property
+    def spoken_text(self) -> str:
+        return "".join(self.spoken).strip()
+
+    # ---- ① 行単位の整形
+
+    def _consume_lines(self, final: bool) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        while "\n" in self.raw:
+            line, self.raw = self.raw.split("\n", 1)
+            out += self._line(line, complete=True)
+        if not self.raw:
+            return out
+        if final:
+            line, self.raw = self.raw, ""
+            out += self._line(line, complete=True)
+            return out
+        # 行の途中：コード・表・見出しかもしれない間は待つ。文が区切れたところまで先に整形する
+        head = self.raw.lstrip()
+        if self.in_code or head.startswith(("`", "|", "#", "[", "-", "*", ">")) or len(head) < 2:
+            return out
+        cut = max(self.raw.rfind(c) for c in "。！？!?♡")
+        if cut < 0 and len(self.raw) > self.MAX:
+            # 句点が来ない長い文は、読点までで先に整形して流す（最後まで溜めると声が遅れる）
+            cut = max(self.raw.rfind(c) for c in "、,，")
+            if cut < 0 and len(self.raw) > self.MAX * 2:
+                cut = len(self.raw) - 1
+        if cut >= 0:
+            part, self.raw = self.raw[: cut + 1], self.raw[cut + 1 :]
+            out += self._line(part, complete=False)
+        return out
+
+    def _line(self, line: str, complete: bool) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        stripped = line.strip()
+        # コードブロック
+        if stripped.startswith("```"):
+            if self.in_code:
+                out += self._emit_code()
+            else:
+                out += self._split(final=True)  # 先に話していた分を出してからカードにする
+                out += self._flush_table()
+                self.in_code = True
+                self.code_lang = stripped[3:].strip()
+                self.code_lines = []
+            return out
+        if self.in_code:
+            self.code_lines.append(line)
+            return out
+        # 表
+        if stripped.startswith("|"):
+            if not self.table_lines:
+                out += self._split(final=True)
+            self.table_lines.append(stripped)
+            return out
+        out += self._flush_table()
+
+        text = line
+        for pat, rep in self.extra_filters:
+            text = pat.sub(rep, text)
+        # 感情・モードのタグ
+        for kind, value in TAG_RE.findall(text):
+            if kind == "EMO":
+                self.tag = value.upper()
+            else:
+                self.mode = value
+                if self.on_mode:
+                    self.on_mode(value)
+        text = TAG_RE.sub("", text)
+        text = GROWTH_RE.sub("", text)
+        # リンク・URL は添付へ
+        for label, url in MD_LINK_RE.findall(text):
+            out.append(self._attachment("link", preview=url, label=label))
+        text = MD_LINK_RE.sub(lambda m: m.group(1), text)
+        for url in URL_RE.findall(text):
+            out.append(self._attachment("link", preview=url))
+        text = URL_RE.sub("", text)
+        # Markdown 記号
+        text = MD_HEAD_RE.sub("", text)
+        text = MD_INLINE_RE.sub("", text)
+        if _is_meta_english(text):
+            self.filtered += 1
+            return out
+        if not text.strip():
+            if complete and self.clean and self.clean[-1] not in STRONG_END:
+                self.clean += "\n"
+            return out
+        self.clean += text.strip() + ("\n" if complete else "")
+        # 文頭・句点直後の「……」は地雷なので消す
+        self.clean = LEADING_ELLIPSIS_RE.sub(lambda m: m.group(1), self.clean)
+        return out
+
+    def _flush_table(self) -> list[dict[str, Any]]:
+        if not self.table_lines:
+            return []
+        rec = self._attachment("table", preview="\n".join(self.table_lines))
+        self.table_lines = []
+        return [rec]
+
+    def _emit_code(self) -> list[dict[str, Any]]:
+        rec = self._attachment("code", preview="\n".join(self.code_lines), language=self.code_lang)
+        self.in_code = False
+        self.code_lines = []
+        return [rec]
+
+    def _flush_blocks(self) -> list[dict[str, Any]]:
+        out = self._flush_table()
+        if self.in_code:
+            out += self._emit_code()
+        return out
+
+    # ---- ② 20文字分割
+
+    def _split(self, final: bool) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        while True:
+            self.clean = self.clean.lstrip(" 　\n")
+            if not self.clean:
+                return out
+            cut, forced = self._find_cut(self.clean, final)
+            if cut is None:
+                return out
+            chunk, self.clean = self.clean[:cut], self.clean[cut:]
+            chunk = chunk.replace("\n", "").strip()
+            if forced:
+                errors.minor("M241", "surface", "split", self.turn_id, f"len={len(chunk)}")
+            if chunk:
+                out.append(self._speech(chunk, final=False))
+
+    def _boundaries(self, s: str) -> tuple[list[int], list[int]]:
+        strong, weak = [], []
+        i, n = 0, min(len(s), self.MAX + 4)
+        while i < n:
+            ch = s[i]
+            end = None
+            if s.startswith("……", i):
+                end = i + 2
+            elif ch in STRONG_END:
+                end = i + 1
+            elif ch in "、,，":
+                j = i + 1
+                while j < len(s) and s[j] in CLOSERS:
+                    j += 1
+                if j <= self.MAX:
+                    weak.append(j)
+                i += 1
+                continue
+            if end is not None:
+                while end < len(s) and s[end] in CLOSERS and s[end] not in "\n":
+                    end += 1
+                if end <= self.MAX:
+                    strong.append(end)
+                i = end
+                continue
+            i += 1
+        return strong, weak
+
+    def _find_cut(self, s: str, final: bool) -> tuple[Optional[int], bool]:
+        strong, weak = self._boundaries(s)
+        if self.first:
+            early = [b for b in strong if b >= self.FIRST_MIN]
+            if early:
+                return early[0], False
+        # まだ続きが来るなら、窓（25文字）が埋まるまで待つ
+        if not final and len(s) < self.MAX + 1:
+            return None, False
+        if final and len(s) <= self.MAX:
+            return len(s), False
+        lo = self.FIRST_MIN if self.first else self.MIN
+        closest = lambda bs: min(bs, key=lambda b: (abs(b - self.TARGET), -b))
+        in_range = [b for b in strong if lo <= b <= self.MAX]
+        if in_range:
+            return closest(in_range), False
+        in_range = [b for b in weak if lo <= b <= self.MAX]
+        if in_range:
+            return closest(in_range), False
+        if strong:
+            return strong[-1], False
+        return self.MAX, True
+
+    # ---- レコード
+
+    def _speech(self, text: str, final: bool) -> dict[str, Any]:
+        self.first = False
+        self.spoken.append(text)
+        return {
+            "type": "speech",
+            "room_id": self.room_id,
+            "turn_id": self.turn_id,
+            "speaker": self.speaker,
+            "speaker_name": self.speaker_name,
+            "text": text,
+            "is_final": final,
+            "breath_after": bool(text) and text[-1] in "、。！？!?…♡",
+            "mode": self.mode,
+            "emotion_tag": self.tag,
+            "voice_emotion": compute_emotion(self.mode, self.tag, self.modes, self.tag_deltas),
+        }
+
+    def _attachment(self, kind: str, preview: str, **extra: Any) -> dict[str, Any]:
+        rec = {"type": "attachment", "room_id": self.room_id, "turn_id": self.turn_id,
+               "speaker": self.speaker, "kind": kind, "preview": preview}
+        rec.update({k: v for k, v in extra.items() if v})
+        return rec
+
+
+# ------------------------------------------------------------------ ④ 書き出し
+
+class SurfaceLog:
+    """runtime/surface_speech_stream.jsonl。全ルーム・全キャラで1本。1行書いたらすぐ flush。"""
+
+    SCHEMA = 1
+
+    def __init__(self, path: Path, on_record: Optional[Callable[[dict[str, Any]], None]] = None):
+        self.path = path
+        self.on_record = on_record
+        self._lock = threading.Lock()
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.seq = self._last_seq()
+
+    def _last_seq(self) -> int:
+        if not self.path.exists():
+            return 0
+        last = 0
+        try:
+            with self.path.open("r", encoding="utf-8") as fh:
+                for line in fh:
+                    try:
+                        last = max(last, int(json.loads(line).get("seq", 0)))
+                    except (json.JSONDecodeError, ValueError):
+                        continue
+        except OSError:
+            return 0
+        return last
+
+    def write(self, record: dict[str, Any]) -> dict[str, Any]:
+        with self._lock:
+            self.seq += 1
+            rec = {"schema": self.SCHEMA, "seq": self.seq, "type": record["type"], "ts": round(time.time(), 3)}
+            rec.update({k: v for k, v in record.items() if k != "type"})
+            try:
+                with self.path.open("a", encoding="utf-8") as fh:
+                    fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
+                    fh.flush()
+            except OSError as exc:
+                raise errors.TTLError("F240", "surface", "write", str(exc)) from exc
+        if self.on_record:
+            self.on_record(rec)
+        return rec
+
+    def cut(self) -> None:
+        """蒸留が終わったら cut を書き、ファイルを空にして seq を 0 から振り直す [E3]。"""
+        self.write({"type": "cut", "reason": "distilled"})
+        with self._lock:
+            try:
+                self.path.write_text("", encoding="utf-8")
+            except OSError as exc:
+                raise errors.TTLError("F240", "surface", "cut", str(exc)) from exc
+            self.seq = 0

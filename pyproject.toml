@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tusk-toxiclove"
+version = "1.0.0.dev0"
+description = "Tusk_ToxicLove (TTL): マルチキャラ対話特化型IDEのコア（ttl-core と Headless CUI）"
+requires-python = ">=3.11"
+dependencies = [
+    "google-genai>=3.5",
+    "anthropic>=2.10",
+    "starlette>=0.40",
+    "uvicorn>=0.30",
+    "websockets>=12",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "pytest-asyncio>=0.23", "httpx"]
+
+[project.scripts]
+ttl = "ttl.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["backend"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["backend"]
+asyncio_mode = "auto"

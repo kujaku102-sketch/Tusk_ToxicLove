@@ -141,13 +141,13 @@ sequenceDiagram
 | `distill` | 確定 | — | 自分の手元メモを蒸留する |
 | `git_commit` | 確定 | `message`, `paths?` | ワークスペースが git 管理下の時だけ |
 | `list_files` / `search_files` | 確定 | `glob` / `query` | 一覧と全文検索 |
-| `web_search` / `web_fetch` | 後回し | `query` / `url` | 調べ物 |
-| `view_image` | 後回し | `path` | 画像を見る |
+| `web_search` / `web_fetch` | 確定（v1.1） | `query` / `url` | 調べ物。検索は Gemini（Google 検索）か Claude（web_search）に頼む。web_fetch はローカル・社内向けのアドレスを読まない |
+| `view_image` | 確定（v1.1） | `path` | ワークスペース内の画像を見る |
 | `open_in_artifact` | 確定 | `path`, `range?` | ユーザーにファイルを見せる |
 | `remember` | 確定 | `text` | 「これ覚えて」を `current_focus.md` に即時記録 |
-| `set_reminder` | 後回し | `at`, `text` | 時間でキャラから話しかける |
+| `set_reminder` | 確定（v1.1） | `at`, `text` | 時間でキャラから話しかける（カーネルが動いている間） |
 
-* 「後回し」の Tools は v1.0 には入れない。足すときは本表の状態を「確定」に変える `[C5]`。
+* v1.0 で後回しにした3つ（`web_search` / `web_fetch`、`view_image`、`set_reminder`）は v1.1 で入れた `[C5]`。
 
 ### 5.2 権限
 

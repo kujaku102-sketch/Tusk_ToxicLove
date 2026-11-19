@@ -23,6 +23,7 @@ Tusk_core `ERROR_POLICY.md` / `ERROR_CODES.md` に従う `[A5]`。共通コー�
 | `F220` | memory_layout_invalid | キャラの記憶フォルダ構成が壊れている |
 | `F221` | distill_failed | 蒸留が途中で失敗した（手元メモは消さない） |
 | `F222` | memory_sync_failed | GitHub への push が失敗した |
+| `F223` | memory_sync_setup_failed | 記憶の保管庫を作れない（git が無い・push 先が公開リポ・配布物のリポ・gh が無い など） |
 | `F240` | surface_log_write_failed | 表面ログに書けない |
 | `F260` | api_bind_failed | ローカル API のポートを開けない |
 | `F280` | room_invalid | ルーム定義が壊れている |
@@ -39,3 +40,6 @@ Tusk_core `ERROR_POLICY.md` / `ERROR_CODES.md` に従う `[A5]`。共通コー�
 | `M260` | extension_error | 拡張機能が例外を出したので、その拡張だけ止めた |
 | `M280` | a2a_hop_limit | 掛け合いが上限に達して打ち切った |
 | `M281` | turn_cancelled | 割り込みで生成を止めた |
+| `M300` | web_fetch_blocked | web_fetch がローカル・社内向けのアドレスを読もうとしたので断った |
+| `M301` | web_search_failed | web_search の検索元が使えなかった（キーが無い・失敗した） |
+| `M320` | reminder_fired_late | カーネルが止まっていた間にリマインダーの時刻が過ぎたので、遅れて話しかけた |

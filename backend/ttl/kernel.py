@@ -1,0 +1,626 @@
+"""ttl-core の常駐カーネル（docs/spec/01 §1）。
+
+常駐するのはルーター・セッション管理・表面ログ書き出し・モジュール呼び出しの4つだけ。
+蒸留・Tools・アダプタは呼ばれた時に読み込む。GUI も CUI もここを叩く1クライアント。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import importlib
+import random
+import re
+import time
+import uuid
+from dataclasses import dataclass, field
+from typing import Any, Awaitable, Callable, Optional
+
+from . import characters as chars_mod
+from . import context, errors, memory
+from .adapters import AdapterRegistry, ProviderSession, SessionSpec, ToolResult
+from .characters import Character, CharacterRegistry
+from .paths import Paths
+from .rooms import Room, RoomStore
+from .settings import Settings
+from .surface import Shaper, SurfaceLog
+
+Listener = Callable[[str, dict[str, Any]], Any]
+MAX_TOOL_ROUNDS = 24
+
+
+@dataclass
+class LiveSession:
+    session: ProviderSession
+    kind: str
+    last_seen: int  # ルーム履歴のどこまでを受け取ったか
+
+
+@dataclass
+class RoomRun:
+    task: asyncio.Task
+    speaking: Optional[LiveSession] = None
+
+
+@dataclass
+class Turn:
+    """1回の room.post の処理状態。"""
+    room: Room
+    start_index: int
+    work_sticky: bool = False
+    distill_requests: set[str] = field(default_factory=set)
+    unlocked: set[str] = field(default_factory=set)
+
+
+class Kernel:
+    def __init__(self, paths: Optional[Paths] = None, settings: Optional[Settings] = None):
+        self.paths = paths or Paths.resolve()
+        self.paths.ensure()
+        errors.configure(self.paths.issue_log)
+        from . import keys
+
+        keys.load_into_env(self.paths.user_data)  # ttl setup で入れたキー（環境変数が優先）
+        self.settings = settings or Settings(self.paths.settings_file)
+        if not self.paths.settings_file.exists():
+            self.settings.save()
+        self.listeners: list[Listener] = []
+        self.surface = SurfaceLog(self.paths.surface_log, on_record=self._on_surface)
+        self.adapters = AdapterRegistry(self.settings.get("adapters.enabled", []))
+        self.registry = CharacterRegistry()
+        self.rooms = RoomStore(self.paths.rooms)
+        self.sessions: dict[tuple[str, str, str], LiveSession] = {}
+        self.runs: dict[str, RoomRun] = {}
+        self.work_sticky: dict[str, bool] = {}
+        self._timer: Optional[asyncio.Task] = None
+        self._reminder_timer: Optional[asyncio.Task] = None
+        from .reminders import ReminderStore
+
+        self.reminders = ReminderStore(self.paths.user_data / "reminders.json")
+        self._distill_lock = asyncio.Lock()
+        self.approvals: dict[str, asyncio.Future] = {}
+        self.reload()
+
+    # ------------------------------------------------------------------ 起動・設定
+
+    def reload(self) -> None:
+        enabled = list(self.settings.get("characters.enabled", []))
+        chars_mod.install_templates(self.paths.templates, self.paths.characters, enabled)
+        self.registry = CharacterRegistry.load(self.paths.characters, enabled)
+        self.rooms.load(list(self.registry))
+        self.adapters = AdapterRegistry(self.settings.get("adapters.enabled", []))
+
+    async def start(self) -> None:
+        if self._timer is None:
+            self._timer = asyncio.create_task(self._distill_timer())
+        if self._reminder_timer is None and self.settings.get("reminders.enabled", True):
+            self._reminder_timer = asyncio.create_task(self._reminder_loop())
+
+    async def stop(self) -> None:
+        if self._timer:
+            self._timer.cancel()
+            self._timer = None
+        if self._reminder_timer:
+            self._reminder_timer.cancel()
+            self._reminder_timer = None
+        for rid in list(self.runs):
+            await self.cancel(rid)
+        for live in list(self.sessions.values()):
+            await live.session.close()
+        self.sessions.clear()
+
+    # ------------------------------------------------------------------ イベント
+
+    def subscribe(self, fn: Listener) -> Callable[[], None]:
+        self.listeners.append(fn)
+        return lambda: self.listeners.remove(fn) if fn in self.listeners else None
+
+    def emit(self, event: str, data: dict[str, Any]) -> None:
+        for fn in list(self.listeners):
+            try:
+                r = fn(event, data)
+                if asyncio.iscoroutine(r):
+                    asyncio.ensure_future(r)
+            except Exception as exc:  # クライアント側の不具合で発言を止めない
+                errors.minor("M260", "kernel", "emit", event, repr(exc))
+
+    def notice(self, line: str) -> None:
+        self.emit("notice", {"line": line})
+
+    def _on_surface(self, rec: dict[str, Any]) -> None:
+        mapping = {"speech": "speech.chunk", "turn_start": "turn.start", "turn_end": "turn.end"}
+        self.emit(mapping.get(rec["type"], "surface." + rec["type"]), rec)
+
+    # ------------------------------------------------------------------ 参照
+
+    def room_list(self) -> list[dict[str, Any]]:
+        out = []
+        for r in self.rooms.list():
+            d = r.to_json()
+            d["busy"] = r.room_id in self.runs
+            out.append(d)
+        return out
+
+    def character_list(self) -> list[dict[str, Any]]:
+        enabled = set(self.settings.get("characters.enabled", []))
+        out = []
+        base = self.paths.characters
+        for p in sorted(base.iterdir()) if base.is_dir() else []:
+            if p.is_dir():
+                c = chars_mod.load_character(p)
+                if c:
+                    out.append({"character_id": c.character_id, "display_name": c.display_name,
+                                "adapter": c.adapter_id, "enabled": c.character_id in enabled})
+        return out
+
+    def find_room(self, name: str) -> Optional[Room]:
+        """ルームID か、キャラ名（→ そのキャラの個チャ）で引く。"""
+        room = self.rooms.get(name) or self.rooms.get(f"dm:{name}")
+        if room:
+            return room
+        char = self.registry.resolve(name)
+        return self.rooms.get(f"dm:{char.character_id}") if char else None
+
+    # ------------------------------------------------------------------ ルーター
+
+    def _mentions(self, text: str, members: list[str], exclude: str = "") -> list[str]:
+        """@名前 を本文中の出現順で返す。"""
+        hits: list[tuple[int, str]] = []
+        for cid in members:
+            if cid == exclude:
+                continue
+            char = self.registry.get(cid)
+            if not char:
+                continue
+            for alias in char.aliases:
+                tail = r"(?![A-Za-z0-9_])" if alias.isascii() else ""
+                m = re.search(r"[@＠]" + re.escape(alias) + tail, text, re.IGNORECASE)
+                if m:
+                    hits.append((m.start(), cid))
+                    break
+        hits.sort()
+        return [cid for _, cid in hits]
+
+    def responders(self, room: Room, text: str, mentions: Optional[list[str]] = None) -> list[str]:
+        if room.kind == "private":
+            return list(room.members)
+        named = [m for m in (mentions or []) if m in room.members]
+        named += [m for m in self._mentions(text, room.members) if m not in named]
+        order = room.order or self.settings.get("router.order", "member_order")
+        if not named:
+            out = list(room.members)
+            if order == "random":
+                random.shuffle(out)
+            return out
+        if order == "mentioned_first":
+            return named
+        if order == "random":
+            random.shuffle(named)
+            return named
+        return [m for m in room.members if m in named]
+
+    def _a2a(self, room: Room) -> tuple[bool, int]:
+        cfg = {**(self.settings.get("router.a2a") or {}), **(room.a2a or {})}
+        return bool(cfg.get("enabled", True)), int(cfg.get("max_hops", 4))
+
+    def _model_kind(self, room: Room, text: str, attachments: list[dict[str, Any]]) -> str:
+        if room.purpose == "work":
+            return "work"
+        if room.purpose == "chat":
+            return "chat"
+        if room.model in ("chat", "work"):
+            return room.model
+        # auto
+        if attachments or text.lstrip().startswith("/work") or self.work_sticky.get(room.room_id):
+            return "work"
+        return "chat"
+
+    # ------------------------------------------------------------------ 入口
+
+    async def post(
+        self,
+        room_id: str,
+        text: str,
+        *,
+        mentions: Optional[list[str]] = None,
+        attachments: Optional[list[dict[str, Any]]] = None,
+        kind: str = "user",
+        target: Optional[str] = None,
+        name: Optional[str] = None,
+    ) -> asyncio.Task:
+        """ユーザー発言を受けて処理を始める。生成中なら止めてから先頭で処理する [B7]。"""
+        room = self.rooms.get(room_id)
+        if room is None:
+            raise errors.TTLError("F280", "router", "post", f"room_not_found:{room_id}")
+        if room_id in self.runs:
+            await self.cancel(room_id)
+        attachments = list(attachments or [])
+        body = text
+        if body.lstrip().startswith("/work"):
+            body = body.lstrip()[5:].lstrip()
+        shown = body + "".join(_format_attachment(a) for a in attachments)
+        start = len(self.rooms.history(room_id))
+        self.rooms.append(room_id, speaker="user", name=name or self._user_name(room), text=shown, kind=kind)
+        kind_model = self._model_kind(room, text, attachments)
+        responders = [target] if target else self.responders(room, body, mentions)
+        turn = Turn(room=room, start_index=start)
+        task = asyncio.create_task(self._run(turn, responders, kind_model, body))
+        self.runs[room_id] = RoomRun(task=task)
+        task.add_done_callback(lambda t, rid=room_id: self._finish_run(rid, t))
+        return task
+
+    def _finish_run(self, room_id: str, task: asyncio.Task) -> None:
+        run = self.runs.get(room_id)
+        if run and run.task is task:
+            self.runs.pop(room_id, None)
+
+    async def wait(self, room_id: str) -> None:
+        """そのルームの処理が終わるまで待つ。待っている側が止められても、処理は止めない。"""
+        run = self.runs.get(room_id)
+        if run:
+            await asyncio.wait({run.task})
+
+    async def cancel(self, room_id: str) -> bool:
+        run = self.runs.pop(room_id, None)
+        if not run:
+            return False
+        # タスクを止めると、生成中の _speak が CancelledError を受けてアダプタの cancel() を呼ぶ
+        run.task.cancel()
+        try:
+            await run.task
+        except (asyncio.CancelledError, Exception):
+            pass
+        return True
+
+    async def ext_event(self, payload: dict[str, Any]) -> Optional[asyncio.Task]:
+        """拡張機能からの入力（docs/spec/06 §2.2）。宣言して有効化した拡張だけ受け付ける。"""
+        ext = payload.get("extension_id", "")
+        if ext not in self.settings.get("extensions.enabled", []):
+            errors.minor("M260", "ext", "event", ext or "-", "extension_not_enabled")
+            return None
+        etype = payload.get("type")
+        char = self.registry.resolve(str(payload.get("character_id", "")))
+        if char is None:
+            return None
+        room_id = payload.get("room_id") or f"dm:{char.character_id}"
+        if etype == "touch":
+            part = payload.get("part", "")
+            gesture = payload.get("gesture", "")
+            desc = {"pat": "撫でられた", "poke": "つつかれた", "tap": "触られた"}.get(gesture, gesture or "触られた")
+            where = {"head": "頭を", "cheek": "ほっぺを", "hand": "手を"}.get(part, f"{part}を" if part else "")
+            return await self.post(room_id, f"（{where}{desc}）", kind="action", target=char.character_id)
+        if etype == "voice_text":
+            return await self.post(room_id, str(payload.get("text", "")))
+        errors.minor("M260", "ext", "event", ext, f"unknown_type:{etype}")
+        return None
+
+    # ------------------------------------------------------------------ 処理本体
+
+    def _user_name(self, room: Room) -> str:
+        if room.kind == "private" and room.members:
+            char = self.registry.get(room.members[0])
+            if char:
+                return memory.target_person(char)
+        return "ユーザー"
+
+    async def _run(self, turn: Turn, responders: list[str], kind: str, user_text: str) -> None:
+        room = turn.room
+        queue = list(responders)
+        enabled, max_hops = self._a2a(room)
+        hops = 0
+        spoke: list[str] = []
+        try:
+            while queue:
+                cid = queue.pop(0)
+                char = self.registry.get(cid)
+                if char is None:
+                    continue
+                said = await self._speak(turn, char, kind)
+                spoke.append(cid)
+                if room.kind != "group" or not said:
+                    continue
+                for nxt in self._mentions(said, room.members, exclude=cid):
+                    if nxt in queue:
+                        continue
+                    if not enabled:
+                        break
+                    if hops >= max_hops:
+                        errors.minor("M280", "router", "a2a", room.room_id, f"max_hops={max_hops}")
+                        queue.clear()
+                        break
+                    hops += 1
+                    queue.append(nxt)
+        except errors.TTLError as exc:
+            exc.record()
+            self.notice(exc.marker)
+            return
+        # 呼び方が決まったキャラは、Stage B の状態で初期文脈を組み直す [F5]
+        for cid in turn.unlocked:
+            await self.drop_sessions(cid)
+        # 蒸留のきっかけ：sleep_words か、キャラ自身の distill Tool [D4]
+        targets = set(turn.distill_requests)
+        for cid in room.members:
+            char = self.registry.get(cid)
+            if char and any(w in user_text for w in char.sleep_words):
+                targets.add(cid)
+        for cid in sorted(targets):
+            char = self.registry.get(cid)
+            if char:
+                await self.run_distill(char, room.room_id, reason="sleep_word")
+
+    def _input_for(self, room: Room, char: Character, live: LiveSession) -> str:
+        """このキャラがまだ受け取っていない発言をまとめて入力にする。"""
+        hist = self.rooms.history(room.room_id)
+        new = [m for m in hist[live.last_seen :] if m.get("speaker") != char.character_id]
+        live.last_seen = len(hist)
+        if room.kind == "private":
+            return "\n".join(m["text"] for m in new) or "（続けて）"
+        lines = []
+        for m in new:
+            tail = "（途中で止まった）" if m.get("interrupted") else ""
+            lines.append(f"{m.get('name', m.get('speaker'))}: {m['text']}{tail}")
+        return "\n".join(lines) or "（続けて）"
+
+    def _member_names(self, room: Room) -> list[str]:
+        names = []
+        for cid in room.members:
+            c = self.registry.get(cid)
+            names.append(f"{c.short_name}（@{c.short_name}）" if c else cid)
+        return names
+
+    async def _session(self, turn: Turn, char: Character, kind: str) -> LiveSession:
+        room = turn.room
+        key = (room.room_id, char.character_id, kind)
+        live = self.sessions.get(key)
+        if live is not None:
+            return live
+        recent_n = int(self.settings.get("context.recent_messages", 20))
+        recent = self.rooms.history(room.room_id)[: turn.start_index][-recent_n:]
+        system = context.build_system_context(
+            char, room, member_names=self._member_names(room), recent=recent, model_kind=kind
+        )
+        adapter = self.adapters.get(char.adapter_id)
+        model = char.model_for(kind)
+        opts = dict(char.provider.get("options", {}))
+        effort_key = "effort_work" if kind == "work" else "effort_chat"
+        if char.provider.get(effort_key):
+            opts["effort"] = char.provider[effort_key]
+        spec = SessionSpec(model=model, model_kind=kind, system_context=system,
+                           cache_key=f"{char.character_id}:{kind}", options=opts)
+        session = adapter.open_session(spec)
+        live = LiveSession(session=session, kind=kind, last_seen=turn.start_index)
+        self.sessions[key] = live
+        return live
+
+    async def drop_sessions(self, char_id: str, room_id: Optional[str] = None) -> None:
+        for key in [k for k in self.sessions if k[1] == char_id and (room_id is None or k[0] == room_id)]:
+            live = self.sessions.pop(key)
+            await live.session.close()
+
+    async def _speak(self, turn: Turn, char: Character, kind: str) -> str:
+        room = turn.room
+        live = await self._session(turn, char, kind)
+        run = self.runs.get(room.room_id)
+        if run:
+            run.speaking = live
+        heard = self._input_for(room, char, live)
+        state = memory.on_user_input(char) if room.kind == "private" else memory.load_state(char)
+        materials = context.route_materials(
+            char, heard, private=room.kind == "private" and bool(state.get("private_mode_unlocked")),
+            max_chars=int(self.settings.get("context.route_file_max_chars", 6000)),
+        )
+        prompt = heard if not materials else f"{heard}\n\n（以下はあなたの記憶から思い出した参考資料。必要なら使う）\n{materials}"
+
+        turn_id = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:4]
+        shaper = Shaper(
+            room_id=room.room_id, turn_id=turn_id, speaker=char.character_id, speaker_name=char.display_name,
+            mode=str(state.get("current_mode") or "default"), modes=char.emotion_modes,
+            tag_deltas=char.meta.get("emotion_tags"), extra_filters=char.surface_filters,
+            on_mode=lambda m: memory.set_mode(char, m),
+        )
+        toolbox = self._toolbox(turn, char)
+        tools = toolbox.specs_for(kind, auto=room.purpose == "custom" and room.model == "auto")
+        self.surface.write({"type": "turn_start", "room_id": room.room_id, "turn_id": turn_id,
+                            "speaker": char.character_id, "speaker_name": char.display_name})
+        reason = "done"
+        try:
+            stream = live.session.send(prompt, tools)
+            for _ in range(MAX_TOOL_ROUNDS):
+                calls = []
+                async for d in stream:
+                    if d.kind == "text":
+                        for rec in shaper.feed(d.text):
+                            self.surface.write(rec)
+                    elif d.kind == "tool_call" and d.tool_call:
+                        calls.append(d.tool_call)
+                if not calls:
+                    break
+                results: list[ToolResult] = [await toolbox.run(c) for c in calls]
+                if toolbox.used_write_tool and room.purpose == "custom" and room.model == "auto":
+                    self.work_sticky[room.room_id] = True
+                stream = live.session.send_tool_results(results, tools)
+            for rec in shaper.finish():
+                self.surface.write(rec)
+        except asyncio.CancelledError:
+            reason = "cancel"
+            await live.session.cancel()
+            self.surface.write({"type": "cancel", "room_id": room.room_id, "turn_id": turn_id,
+                                "speaker": char.character_id, "speaker_name": char.display_name})
+            errors.minor("M281", "router", "cancel", room.room_id, turn_id)
+            raise
+        except errors.TTLError:
+            reason = "error"
+            raise
+        finally:
+            said = shaper.spoken_text
+            interrupted = reason != "done"
+            if said or interrupted:
+                self.rooms.append(room.room_id, speaker=char.character_id, name=char.short_name,
+                                  text=said, kind="char", interrupted=interrupted, extra={"turn_id": turn_id})
+            live.last_seen = len(self.rooms.history(room.room_id))
+            memory.append_turn(char, room.room_id, heard, said, interrupted=interrupted)
+            self.surface.write({"type": "turn_end", "room_id": room.room_id, "turn_id": turn_id, "reason": reason})
+            if run:
+                run.speaking = None
+        await self._maybe_rotate(char, room.room_id, live)
+        return said
+
+    def _toolbox(self, turn: Turn, char: Character):
+        from .tools import ToolContext, Toolbox
+
+        ctx = ToolContext(
+            character=char,
+            room_id=turn.room.room_id,
+            workspace=self.paths.workspace,
+            run_cmd_policy=self.settings.get("tools.run_cmd.policy", "allow_all"),
+            run_cmd_allowlist=list(self.settings.get("tools.run_cmd.allowlist", [])),
+            run_cmd_timeout=int(self.settings.get("tools.run_cmd.timeout_sec", 120)),
+            request_distill=lambda: turn.distill_requests.add(char.character_id),
+            open_artifact=lambda payload: self.emit("artifact.open", payload),
+            request_approval=self.request_approval,
+            nickname_tools=self._nickname_tools(turn.room, char),
+            on_unlock=lambda _name: turn.unlocked.add(char.character_id),
+            web_enabled=bool(self.settings.get("tools.web.enabled", True)),
+            web_search_backend=str(self.settings.get("tools.web.search", "auto")),
+            web_search_model=self.settings.get("tools.web.search_model"),
+            web_fetch_max_chars=int(self.settings.get("tools.web.fetch_max_chars", 20000)),
+            reminders=self.reminders if self.settings.get("reminders.enabled", True) else None,
+        )
+        return Toolbox(ctx)
+
+    def _nickname_tools(self, room: Room, char: Character) -> bool:
+        """呼び方の切替は個チャだけ。解禁済みなら出さない [F5]。"""
+        if room.kind != "private":
+            return False
+        return not bool(memory.load_state(char).get("private_mode_unlocked"))
+
+    # ------------------------------------------------------------------ 実行前の確認（run_cmd の ask）
+
+    async def request_approval(self, payload: dict[str, Any]) -> bool:
+        """クライアントに approval.request を出して答えを待つ。誰も答えなければ断った扱い。"""
+        rid = uuid.uuid4().hex[:10]
+        fut: asyncio.Future = asyncio.get_running_loop().create_future()
+        self.approvals[rid] = fut
+        timeout = float(self.settings.get("tools.run_cmd.ask_timeout_sec", 300))
+        self.emit("approval.request", {"request_id": rid, "timeout_sec": timeout, **payload})
+        try:
+            ok = bool(await asyncio.wait_for(fut, timeout))
+        except asyncio.TimeoutError:
+            ok = False
+            errors.minor("M180", "tools", "approval", payload.get("command", "-"), "no_answer_timeout")
+        finally:
+            self.approvals.pop(rid, None)
+        self.emit("approval.done", {"request_id": rid, "approved": ok, "room_id": payload.get("room_id")})
+        return ok
+
+    def resolve_approval(self, request_id: str, approved: bool) -> bool:
+        fut = self.approvals.get(request_id)
+        if fut is None or fut.done():
+            return False
+        fut.set_result(bool(approved))
+        return True
+
+    async def _maybe_rotate(self, char: Character, room_id: str, live: LiveSession) -> None:
+        """文脈が上限の7割を超えたら、蒸留してセッションを作り直す [C4]。"""
+        limit = live.session.context_limit() or 0
+        ratio = float(self.settings.get("context.rotate_ratio", 0.7))
+        if limit and live.session.count_tokens() > limit * ratio:
+            errors.minor("M201", "sessions", "rotate", f"{char.character_id}@{room_id}",
+                         f"tokens={live.session.count_tokens()}/{limit}")
+            if not await self.run_distill(char, room_id, reason="context_rotate"):
+                await self.drop_sessions(char.character_id, room_id)
+
+    # ------------------------------------------------------------------ リマインダー
+
+    async def _reminder_loop(self) -> None:
+        while True:
+            try:
+                await self.fire_due_reminders()
+            except Exception as exc:
+                errors.minor("M000", "kernel", "reminder_timer", "-", repr(exc))
+            await asyncio.sleep(float(self.settings.get("reminders.check_interval_sec", 20)))
+
+    async def fire_due_reminders(self, now: Optional[float] = None) -> list[str]:
+        """時刻が来たリマインダーを、そのキャラに話してもらう。話し中のルームは次の見回りで。"""
+        now = now or time.time()
+        fired = []
+        for r in self.reminders.pop_due(now, busy=set(self.runs)):
+            char = self.registry.get(r.character_id)
+            room = self.rooms.get(r.room_id)
+            if char is None or room is None or char.character_id not in room.members:
+                errors.minor("M040", "kernel", "reminder", r.reminder_id, "character_or_room_gone")
+                continue
+            late = now - r.at > max(120.0, 3 * float(self.settings.get("reminders.check_interval_sec", 20)))
+            note = f"（リマインダーの時間：{r.text}）"
+            if late:
+                errors.minor("M320", "kernel", "reminder", r.reminder_id, f"late_sec={int(now - r.at)}")
+                note = f"（リマインダー：{r.text}。{r.at_text()} の予定だったけど、TTL が止まっていて遅れた）"
+            self.emit("reminder.fired", {"reminder_id": r.reminder_id, "room_id": r.room_id,
+                                         "character_id": r.character_id, "text": r.text, "late": late})
+            await self.post(r.room_id, note, kind="reminder", target=char.character_id, name="リマインダー")
+            fired.append(r.reminder_id)
+        return fired
+
+    # ------------------------------------------------------------------ 蒸留
+
+    async def run_distill(self, char: Character, room_id: Optional[str] = None, *, reason: str = "manual") -> bool:
+        distill = importlib.import_module("ttl.distill")  # 呼ばれた時だけ読み込む
+        rooms = [room_id] if room_id else memory.all_room_ids_with_buffer(char)
+        done = False
+        async with self._distill_lock:
+            for rid in rooms:
+                self.emit("distill.start", {"character_id": char.character_id, "room_id": rid, "reason": reason})
+                try:
+                    path = await distill.distill(self, char, rid, reason=reason)
+                except errors.TTLError as exc:
+                    exc.record()
+                    self.notice(exc.marker)
+                    self.emit("distill.end", {"character_id": char.character_id, "room_id": rid, "ok": False})
+                    continue
+                done = done or path is not None
+                if path is not None:
+                    self.work_sticky.pop(rid, None)  # auto 部屋の作業モデル引き継ぎは蒸留で戻す
+                self.emit("distill.end", {"character_id": char.character_id, "room_id": rid, "ok": True,
+                                          "diary": str(path) if path else None})
+        return done
+
+    async def _distill_timer(self) -> None:
+        """起動時と1時間ごとに、最後の蒸留から idle_hours 経ったキャラを蒸留する [D4]。"""
+        while True:
+            try:
+                await self.check_idle_distill()
+            except Exception as exc:
+                errors.minor("M000", "kernel", "distill_timer", "-", repr(exc))
+            await asyncio.sleep(float(self.settings.get("distill.check_interval_sec", 3600)))
+
+    async def check_idle_distill(self, now: Optional[float] = None) -> list[str]:
+        now = now or time.time()
+        hours = float(self.settings.get("distill.idle_hours", 24))
+        out = []
+        for char in list(self.registry):
+            state = memory.load_state(char)
+            last = float(state.get("last_distill_time") or 0)
+            if not last:
+                # まだ一度も蒸留していない時は、手元メモが作られた時点から数える
+                rooms = memory.all_room_ids_with_buffer(char)
+                if not rooms:
+                    continue
+                last = min(memory.scratchpad_path(char, r).stat().st_mtime for r in rooms)
+            if now - last < hours * 3600 or not memory.all_room_ids_with_buffer(char):
+                continue
+            if any(rid in self.runs for rid in memory.all_room_ids_with_buffer(char)):
+                continue
+            errors.minor("M220", "distill", "schedule", char.character_id, f"idle_hours={hours}")
+            if await self.run_distill(char, reason="idle"):
+                out.append(char.character_id)
+        return out
+
+
+def _format_attachment(a: dict[str, Any]) -> str:
+    """選択範囲メンション（docs/spec/07）をプロンプト用の文字にする。"""
+    if a.get("kind") != "selection":
+        return ""
+    path = a.get("path", "?")
+    s, e = a.get("start_line"), a.get("end_line")
+    loc = f":L{s}-L{e}" if s else ""
+    note = "（ワークスペースの外なので read_artifact では読めない）" if a.get("outside_workspace") else ""
+    lang = a.get("language", "")
+    return f"\n\n[📌 {path}{loc}]{note}\n```{lang}\n{a.get('text', '')}\n```"
