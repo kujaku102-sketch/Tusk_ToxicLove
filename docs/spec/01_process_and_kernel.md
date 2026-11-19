@@ -63,6 +63,11 @@ flowchart LR
 * WebSocket（`/ws`）＋ REST で通信する `[A2]`。
 * バインドは **`127.0.0.1` のみ**。LAN への公開は既定で無効。
 * ポートは既定 `8765`、使用中なら空きを探して `runtime/core.port` に書く。クライアントはこのファイルを読んで接続する。
+* 別のサイトのページからは話しかけさせない（`backend/ttl/guard.py`）。/ws も REST も静的ファイルも同じ規則：
+  * Host は `127.0.0.1` / `localhost` / `[::1]` だけ（DNS リバインディング対策）。
+  * Origin が無い（CUI・拡張などブラウザ以外）、カーネル自身が配った画面（Origin が `http://<Host>`）、Tauri の殻（`tauri://localhost` / `http(s)://tauri.localhost`）、`settings.json` の `server.allowed_origins` に書いたものだけ通す。
+  * ファイル直開き（Origin `null`）は既定で断る。使うなら `server.allowed_origins` に `"null"` を足す（サンドボックスの iframe も `null` なので注意）。
+  * 断ったら WebSocket は 1008 で閉じ、REST は 403 `{"error":"M261"}`。M261 は相手ごとに1回だけ残す。
 
 **クライアント → カーネル（コマンド）**
 
