@@ -186,8 +186,9 @@ ttl config get <key> | set <key> <value>
 | `memory.sync` | `"local"` | `local` / `github` `[D5]` |
 | `distill.idle_hours` | `24` | この時間蒸留がなければ強制実行 `[D4]` |
 | `heartbeat.enabled` | `true` | 放っておかれたキャラが個チャで自分から話しかける（全体の ON/OFF） |
-| `heartbeat.characters` | `["nanakiba_iroha"]` | Heartbeat を ON にするキャラ（character.json の `heartbeat.enabled` が優先） |
+| `heartbeat.characters` | `[]` | character.json で `heartbeat.enabled` を書いていなければ ON にするキャラ。ふだんはキャラごとの character.json（`ttl heartbeat <キャラ> on|off`）で切る |
 | `heartbeat.tick_sec` | `60` | キャラへ Tick を配る間隔。確率は Tick の長さで割り戻すので、変えても鳴る頻度は変わらない |
+| `heartbeat.limits` | `{max_pings, min_gap_min, min_idle_min: null}` | 全キャラ共通の上限・最短の間隔。null は性格のまま、`max_pings: 0` は上限なし。キャラごとは character.json の `heartbeat` が勝つ |
 | `heartbeat.recent_input_guard_sec` / `global_cooldown_sec` | `180` / `300` | 割り込み禁止（直近にユーザー入力があったら鳴らさない）／誰かが鳴った後は誰も鳴らさない時間 |
 
 ## 6. エラーコード

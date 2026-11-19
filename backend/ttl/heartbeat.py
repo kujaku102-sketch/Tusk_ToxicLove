@@ -6,59 +6,166 @@ Nanakiba-Tasko の tasko_heartbeat.py（退屈度の確率ダイス＋連投 pin
 * 発火（fire=True）した時だけ、カーネルが個チャへ `[HEARTBEAT_PING]` を投げて1回話してもらう。
 * キャラごとの差は character.json の `heartbeat` に数値で書く（コードは持たせない）。無ければ DEFAULT_RULE。
 
-たすこ版から変えたところ：
+判定はたすこと同じ（2026-11-19 文豪の指示「感情値を使った確率判定」）：
 
-1. Tick の長さに確率が引きずられない。たすこ版は「10分ごとに boredom% のダイス」なので、
-   Tick を1分にすると10倍鳴く。ここでは「10分あたり boredom の確率」を Tick の長さで割り戻す。
-2. 放置直後は鳴かない（min_idle_min）。連投は max_pings 回で止めて、返事が来るまで黙る。
-3. ping の間隔の下限（min_gap_min）。連投しても前の ping から最低これだけ空ける。
-4. 「おやすみ」の後も黙らない（2026-11-19 文豪の決定）。蒸留で全メモが切れても、放置時間で普通に鳴く。
-5. 発火時のセリフはサンプルを選ばず、段階ごとの指示だけ渡す（言い回しはキャラの文脈に任せる）。
+1. 退屈度 boredom は放置時間から（normal なら 120分で 1.0）。anxiety は放置1時間あたり anxiety_per_hour ずつ
+   溜まる（上限 anxiety_cap）。
+2. per_minutes（10分）ごとに1回ダイスを振る：`Dice(1..100) <= max(boredom, anxiety if anxiety >= 0.30) × 100` で発火。
+   カーネルの Tick（60秒）が速くても、振るのは per_minutes に1回だけ（state の last_roll_time）。
+3. anxiety が高い時は不安のモードを優先する：0.70 以上は panic_cling、0.30 以上で夜（22〜6時）か静かな甘えの最中は
+   quiet_cling、それ以外の 0.30 以上は tease_spook。キャラの emotion_modes にあるモードなら current_mode も切り替わり、
+   表面ログの感情（VoiceEmotion4）もそれに乗る。
+4. 鳴ったら boredom を 0.15 下げる（下限 0.3）。返事が来たら boredom / curiosity_wait / 連投を 0、anxiety は -0.30、
+   不安モードはそこで解いて元のモードへ戻す。
+
+たすこ版から変えたのは次だけ：連投の上限 max_pings（性格ごと）、セリフは指示だけ渡す（言い回しはキャラに任せる）、
+「おやすみ」の後も黙らない。
 """
 
 from __future__ import annotations
 
-import math
+import json
 import random
+import time
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Optional
 
 PING_TAG = "[HEARTBEAT_PING]"
 
 DEFAULT_RULE: dict[str, Any] = {
-    "enabled": False,          # キャラごとに ON にする（settings の heartbeat.characters でも ON にできる）
+    "enabled": True,           # 新しいキャラは ON（2026-11-19 文豪の決定）。character.json の heartbeat.enabled で切る
+    "preset": "normal",        # 性格の土台（PRESETS）。数値はこの上に character.json の値を重ねる
     "minutes_to_max": 120,     # 最後の入力からこの分数で boredom が 1.0
     "per_minutes": 10,         # boredom がそのまま「この分数あたりの発火確率」になる
-    "min_idle_min": 20,        # 放置がこれより短いうちは鳴かない
-    "min_gap_min": 15,         # 自分の前の ping から最低これだけ空ける
+    "min_idle_min": 0,         # 放置がこれより短いうちは鳴かない（たすこと同じ 0。控えめ・静かは長め）
+    "min_gap_min": 0,          # 自分の前の ping から最低これだけ空ける（ダイスが per_minutes ごとなので 0 でも間は空く）
     "max_pings": 3,            # 返事が無いまま連投するのはここまで
-    "anxiety_per_hour": 0.0,   # 放置1時間あたりの anxiety の増え方（0 で増やさない。たすこは 0.15）
+    "anxiety_per_hour": 0.15,  # 放置1時間あたりの anxiety の増え方（たすこと同じ。0 で増やさない）
     "anxiety_cap": 0.6,
     "directives": {
         "1": "{target}から{idle}返事がない。直前の話や今の作業に触れて、自分から軽く話しかけて。",
         "2": "まだ返事がない（{n}回目）。少し拗ねたり甘えたりして、もう一度だけ声をかけて。",
         "3": "ずっと返事がない（{n}回目）。これで最後。無理に返事を求めず、待ってると伝えて静かにする。",
     },
+    # anxiety が高い時は、連投の段階より不安のモードを優先する（たすこの resolve_anxiety_mode）
+    "anxiety_directives": {
+        "panic_cling": "ひとりで待つのが怖くて限界。余裕をなくして{target}を呼び、早く戻ってきてとすがる。暗く落ち込むのは禁止。",
+        "quiet_cling": "夜の静けさで少し心細い。口数を減らして、短い言葉で静かに甘える。",
+        "tease_spook": "なんとなく不安だけど強がって、{target}をからかいながら様子をうかがう。",
+    },
+}
+
+# 性格の土台。キャラは preset を選んで、違うところだけ数値や directives で上書きする
+PRESETS: dict[str, dict[str, Any]] = {
+    "clingy": {  # 甘えん坊：早く寂しくなって、よく鳴く
+        "minutes_to_max": 60, "per_minutes": 5, "max_pings": 4, "anxiety_per_hour": 0.25,
+        "directives": {
+            "4": "ずっと放置（{n}回目、これで最後）。寂しさを隠さず甘えて、戻ってきたら構ってと約束させて静かにする。",
+        },
+    },
+    "normal": {},
+    "shy": {  # 控えめ：なかなか鳴かない、2回まで
+        "minutes_to_max": 240, "min_idle_min": 45, "min_gap_min": 30, "max_pings": 2, "anxiety_per_hour": 0.05,
+        "directives": {
+            "1": "{target}から{idle}何もない。邪魔にならないよう、遠慮がちに短く声をかけて。",
+            "2": "まだ返事がない（{n}回目、これで最後）。気にしてないふりをして、待ってると一言だけ。",
+        },
+    },
+    "quiet": {  # 静か：放置1回につき1回だけ、押し付けない
+        "minutes_to_max": 480, "min_idle_min": 90, "min_gap_min": 60, "max_pings": 1, "anxiety_per_hour": 0.0,
+        "directives": {
+            "1": "{target}から{idle}何もない。作業の区切りを気づかうように、返事を求めず短く一言だけ声をかけて。",
+        },
+    },
 }
 
 
-def rule_for(meta: dict[str, Any], force_enabled: bool = False) -> dict[str, Any]:
-    """character.json の heartbeat を既定値に重ねる。directives は段階ごとに上書き。"""
-    own = meta.get("heartbeat") or {}
-    rule = {**DEFAULT_RULE, **{k: v for k, v in own.items() if k != "directives"}}
-    rule["directives"] = {**DEFAULT_RULE["directives"], **(own.get("directives") or {})}
+# 設定（settings.json の heartbeat.limits）やキャラごと（character.json）で決められる上限・間隔
+LIMIT_KEYS = ("max_pings", "min_gap_min", "min_idle_min", "per_minutes", "minutes_to_max", "anxiety_per_hour")
+
+
+def rule_for(meta: dict[str, Any], force_enabled: bool = False,
+             template_meta: Optional[dict[str, Any]] = None,
+             limits: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+    """既定値 → preset → 設定の limits → character.json の heartbeat の順に重ねる。directives は段階ごとに上書き。
+
+    limits は settings.json の heartbeat.limits（全キャラ共通。null は「性格のまま」）。キャラごとに決めたい時は
+    character.json の heartbeat に同じキーを書く（そちらが勝つ）。max_pings は 0 で上限なし（たすこと同じ）。
+
+    ユーザーデータのキャラに heartbeat が無い時は、配布テンプレートの heartbeat を使う
+    （既に入っているキャラはテンプレートの変更がコピーされないため）。
+    settings の heartbeat.characters に入っているキャラは、character.json で enabled を書いていなければ ON。
+    """
+    own = meta.get("heartbeat")
+    if own is None and template_meta:
+        own = template_meta.get("heartbeat")
+    own = own or {}
+    preset_name = str(own.get("preset") or DEFAULT_RULE["preset"])
+    preset = PRESETS.get(preset_name, {})
+    dicts = ("directives", "anxiety_directives")
+    common = {k: v for k, v in (limits or {}).items() if k in LIMIT_KEYS and v is not None}
+    rule = {**DEFAULT_RULE, **{k: v for k, v in preset.items() if k not in dicts}, **common,
+            **{k: v for k, v in own.items() if k not in dicts}}
+    rule["preset"] = preset_name if preset_name in PRESETS else "normal"
+    rule["directives"] = {**DEFAULT_RULE["directives"], **(preset.get("directives") or {}),
+                          **(own.get("directives") or {})}
+    rule["anxiety_directives"] = {**DEFAULT_RULE["anxiety_directives"], **(preset.get("anxiety_directives") or {}),
+                                  **(own.get("anxiety_directives") or {})}
     if force_enabled and "enabled" not in own:
         rule["enabled"] = True
     return rule
 
 
+def write_setting(char_root: Path, template_meta: Optional[dict[str, Any]], *, enabled: Optional[bool] = None,
+                  preset: Optional[str] = None, values: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+    """character.json の heartbeat に ON/OFF と性格を書く。数値の上書きはそのまま残す。書いた後の meta を返す。
+
+    ユーザーデータ側に heartbeat が無ければ、テンプレートのルールを写してから変える。
+    """
+    if preset is not None and preset not in PRESETS:
+        raise ValueError(f"preset は {' / '.join(PRESETS)} のどれか")
+    f = char_root / "character.json"
+    meta = json.loads(f.read_text(encoding="utf-8"))
+    own = meta.get("heartbeat")
+    if own is None:
+        own = dict((template_meta or {}).get("heartbeat") or {})
+    if enabled is not None:
+        own["enabled"] = bool(enabled)
+    if preset is not None:
+        own["preset"] = preset
+    for k, v in (values or {}).items():  # 上限・間隔をキャラごとに。None で消して性格・設定のままに戻す
+        if k not in LIMIT_KEYS:
+            raise ValueError(f"変えられるのは {' / '.join(LIMIT_KEYS)}")
+        if v is None:
+            own.pop(k, None)
+        else:
+            num = float(v)
+            if num < 0:
+                raise ValueError(f"{k} は 0 以上")
+            own[k] = int(num) if k in ("max_pings",) or num.is_integer() else num
+    meta["heartbeat"] = own
+    f.write_text(json.dumps(meta, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return meta
+
+
+def template_meta(templates: Path, char_id: str) -> Optional[dict[str, Any]]:
+    f = templates / char_id / "character.json"
+    try:
+        return json.loads(f.read_text(encoding="utf-8")) if f.is_file() else None
+    except (OSError, ValueError):
+        return None
+
+
 @dataclass
 class Verdict:
     fire: bool
-    reason: str            # fire / off / idle_short / gap / max_pings / dice
-    prob: float = 0.0      # この Tick での発火確率
+    reason: str            # fire / off / idle_short / gap / max_pings / wait（まだ振る番じゃない） / dice
+    prob: float = 0.0      # 発火確率（0〜1。ダイスは百分率で振る）
     ping: int = 0          # 発火したら何回目か
     directive: str = ""
+    dice: int = 0          # 出目（1〜100）
+    mode: Optional[str] = None  # 不安のモード（panic_cling / quiet_cling / tease_spook）。無ければ None
 
 
 def _idle_text(sec: float) -> str:
@@ -66,11 +173,26 @@ def _idle_text(sec: float) -> str:
     return f"{m // 60}時間{m % 60}分" if m >= 60 else f"{m}分"
 
 
-def evaluate(rule: dict[str, Any], state: dict[str, Any], now: float, dt: float,
-             rng: Optional[random.Random] = None, target: str = "") -> Verdict:
+ANXIETY_MODES = ("panic_cling", "quiet_cling", "tease_spook")
+
+
+def resolve_anxiety_mode(anxiety: float, current_mode: str = "", hour: Optional[int] = None) -> Optional[str]:
+    """anxiety が 0.30 以上なら、優先する不安のモードを返す（たすこの resolve_anxiety_mode の auto）。"""
+    if anxiety < 0.30:
+        return None
+    if anxiety >= 0.70 and current_mode != "quiet_cling":
+        return "panic_cling"
+    h = time.localtime().tm_hour if hour is None else hour
+    if h >= 22 or h < 6 or current_mode == "quiet_cling":
+        return "quiet_cling"
+    return "panic_cling" if anxiety >= 0.70 else "tease_spook"
+
+
+def evaluate(rule: dict[str, Any], state: dict[str, Any], now: float, dt: float = 0.0,
+             rng: Optional[random.Random] = None, target: str = "", hour: Optional[int] = None) -> Verdict:
     """state.json の中身を更新し、発火するかを返す。state はその場で書き換える（保存は呼び出し側）。
 
-    dt は前の Tick からの秒数。確率はこれで割り戻すので、Tick を何秒にしても鳴く頻度は変わらない。
+    ダイスは per_minutes ごとに1回（state の last_roll_time）。dt は互換のために受け取るだけ。
     """
     rng = rng or random
     last = float(state.get("last_chat_time") or 0)
@@ -83,7 +205,7 @@ def evaluate(rule: dict[str, Any], state: dict[str, Any], now: float, dt: float,
     cw = min(0.1, idle / 18000.0) if idle < 1800 else min(0.95, idle / 43200.0)
     state["curiosity_wait"] = round(cw, 3)
     per_hour = float(rule.get("anxiety_per_hour") or 0)
-    if per_hour > 0:
+    if per_hour > 0 and last:
         ambient = min(float(rule.get("anxiety_cap", 0.6)), idle_min / 60.0 * per_hour)
         state["anxiety"] = round(max(float(state.get("anxiety") or 0), ambient), 3)
 
@@ -92,24 +214,34 @@ def evaluate(rule: dict[str, Any], state: dict[str, Any], now: float, dt: float,
     if not last or idle_min < float(rule["min_idle_min"]):
         return Verdict(False, "idle_short")
     pings = int(state.get("consecutive_pings") or 0)
-    if pings >= int(rule["max_pings"]):
+    max_pings = int(rule.get("max_pings") or 0)
+    if max_pings and pings >= max_pings:
         return Verdict(False, "max_pings")
     last_ping = float(state.get("last_ping_time") or 0)
     if last_ping and now - last_ping < float(rule["min_gap_min"]) * 60:
         return Verdict(False, "gap")
+    last_roll = float(state.get("last_roll_time") or 0)
+    if last_roll and now - last_roll < float(rule["per_minutes"]) * 60:
+        return Verdict(False, "wait")
 
+    # ダイス：退屈度と、不安（0.30 以上の時だけ）の大きい方を百分率の発火確率にする
+    state["last_roll_time"] = int(now)
     anxiety = float(state.get("anxiety") or 0)
-    rate = max(boredom, anxiety if anxiety >= 0.30 else 0.0)  # per_minutes 分あたりの確率
-    window = max(1.0, float(rule["per_minutes"]) * 60)
-    prob = 1.0 - math.pow(1.0 - min(rate, 0.999999), max(0.0, dt) / window) if rate > 0 else 0.0
-    if rng.random() >= prob:
-        return Verdict(False, "dice", prob=prob)
+    prob = max(boredom, anxiety if anxiety >= 0.30 else 0.0)
+    dice = rng.randint(1, 100)
+    mode = resolve_anxiety_mode(anxiety, str(state.get("current_mode") or ""), hour)
+    if dice > int(prob * 100):
+        return Verdict(False, "dice", prob=prob, dice=dice, mode=mode)
 
     n = pings + 1
-    dirs = rule["directives"]
-    template = dirs.get(str(n)) or dirs.get(str(max(int(k) for k in dirs if str(k).isdigit())), "")
+    if mode:
+        template = rule["anxiety_directives"].get(mode, "")
+    else:
+        dirs = rule["directives"]
+        template = dirs.get(str(n)) or dirs.get(str(max(int(k) for k in dirs if str(k).isdigit())), "")
     directive = template.format(target=target or "相手", idle=_idle_text(idle), n=n)
-    return Verdict(True, "fire", prob=prob, ping=n, directive=directive)
+    state["boredom"] = round(max(0.3, boredom - 0.15), 3)  # 鳴いたぶん少し下げる（たすこと同じ）
+    return Verdict(True, "fire", prob=prob, ping=n, directive=directive, dice=dice, mode=mode)
 
 
 def mark_fired(state: dict[str, Any], verdict: Verdict, now: float) -> None:
@@ -117,10 +249,32 @@ def mark_fired(state: dict[str, Any], verdict: Verdict, now: float) -> None:
     state["last_ping_time"] = int(now)
 
 
+def apply_mode(state: dict[str, Any], mode: Optional[str], known_modes: Any) -> None:
+    """不安のモードを current_mode に乗せる（キャラが持っているモードだけ）。元のモードは覚えておく。"""
+    if not mode or mode not in (known_modes or {}) or state.get("current_mode") == mode:
+        return
+    if state.get("current_mode") not in ANXIETY_MODES:
+        state["heartbeat_prev_mode"] = state.get("current_mode")
+    state["current_mode"] = mode
+
+
 def reset_on_input(state: dict[str, Any]) -> None:
-    """ユーザーから入力があった：連投を戻す（boredom などは memory.on_user_input が戻す）。"""
+    """ユーザーから入力があった（たすこの mark_user_reply）：連投を数え直し、anxiety を 0.30 下げる。
+
+    不安が下がりきったら、Heartbeat で切り替えた不安のモードを元に戻す。boredom などは memory.on_user_input が戻す。
+    """
     state["consecutive_pings"] = 0
     state.pop("last_ping_time", None)
+    state.pop("last_roll_time", None)
+    anxiety = max(0.0, float(state.get("anxiety") or 0) - 0.30)
+    state["anxiety"] = round(anxiety, 3)
+    cur = str(state.get("current_mode") or "")
+    if cur in ANXIETY_MODES and "heartbeat_prev_mode" in state:
+        keep = resolve_anxiety_mode(anxiety, cur)
+        # まだ不安なら一段やわらげたモードへ（たすこと同じ）、下がりきったら元のモードへ
+        state["current_mode"] = keep if keep else state.pop("heartbeat_prev_mode")
+    elif "heartbeat_prev_mode" in state:
+        state.pop("heartbeat_prev_mode")
 
 
 def ping_text(verdict: Verdict) -> str:

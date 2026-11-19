@@ -155,7 +155,7 @@ cd src-tauri && cargo tauri dev         # 殻を起動（ttl-core も一緒に�
 Nanakiba-Tasko の `scripts/common/tasko_heartbeat.py`（退屈度の確率ダイス＋連投 ping）を土台にして、TTL 向けに詰め直した。
 
 * **時計は1本**：前はリマインダー（20秒）と蒸留チェック（1時間）を別々のタスクで回していた。`Kernel._clock_loop` にまとめて、20秒ごとにリマインダー、`distill.check_interval_sec` ごとに蒸留チェック、`heartbeat.tick_sec`（60秒）ごとに Heartbeat を配る。
-* **判定はキャラごとのルールで、API は叩かない**：`heartbeat.evaluate()` は純粋な計算。character.json の `heartbeat`（`minutes_to_max`、`per_minutes`、`min_idle_min`、`min_gap_min`、`max_pings`、`anxiety_per_hour`、段階ごとの `directives`）を既定値に重ねて使う。無いキャラは既定値。ON にするのは character.json の `heartbeat.enabled` か settings の `heartbeat.characters`（既定はいろはだけ。Claude は OFF）。
+* **判定はキャラごとのルールで、API は叩かない**：`heartbeat.evaluate()` は純粋な計算。character.json の `heartbeat`（`minutes_to_max`、`per_minutes`、`min_idle_min`、`min_gap_min`、`max_pings`、`anxiety_per_hour`、段階ごとの `directives`）を既定値に重ねて使う。無いキャラは既定値。ON/OFF と性格はキャラごと（下の「キャラごとの ON/OFF と性格」）。
 * **鳴る時だけ LLM**：発火したら個チャへ `kind=heartbeat` の `[HEARTBEAT_PING]（ユーザーの発言ではない。<指示>）` を投げ、そのキャラに1回だけ話してもらう。部屋の設定どおり対話モデルで話す。
 * **たすこ版から変えたところ**
   * 確率を Tick の長さで割り戻す（`1-(1-boredom)^(dt/10分)`）。たすこ版は「10分 Tick ごとに boredom% のダイス」なので、Tick を短くするとそのぶん多く鳴いていた。
@@ -174,6 +174,36 @@ Nanakiba-Tasko の `scripts/common/tasko_heartbeat.py`（退屈度の確率ダ�
 * **会話はつながる**：退避した直後に作るセッションの初期文脈には、退避した最後の1本の末尾と、その場所が入る。前の話は `read_memory` で `focus_cache/sessions/archive/...` を読める。
 * `sessions/` は記憶の同期（Git）に乗らない（端末ごとの短期記憶）ので、退避も同期しない。
 * sleep_words や distill Tool で頼まれた蒸留は、失敗しても退避しない（閾値前なので手元メモは小さい）。
+
+### 判定をたすこと同じ「感情値の確率ダイス」に（2026-11-19、文豪の指示）
+
+* 10分に1回（`per_minutes`）、`Dice(1..100) <= max(boredom, anxiety≥0.30 ならその値) × 100` で発火。カーネルの Tick（60秒）が速くても、振るのは `state.json` の `last_roll_time` から `per_minutes` たった時だけ。前の「Tick の長さで割り戻す」計算はやめた。
+* `anxiety` は放置1時間で +`anxiety_per_hour`（既定 0.15、上限 0.6）。0.70 以上は `panic_cling`、0.30 以上で夜（22〜6時）か静かな甘えの最中は `quiet_cling`、ほかは `tease_spook`。不安のモードが連投の段階より優先で、指示は `anxiety_directives`。キャラの `emotion_modes` にあるモードなら `current_mode` も切り替わり、表面ログの感情もそれに乗る（鳴かない時も寄せる）。
+* 鳴いたら `boredom` −0.15（下限 0.3）。返事が来たら `anxiety` −0.30。まだ 0.30 以上なら一段やわらげたモード、下がりきったら Heartbeat の前のモードへ戻す。
+* たすこ版と違うのは、連投の上限（`max_pings`、性格ごと）とセリフを指示だけにした所。`min_idle_min` / `min_gap_min` は普通では 0（たすこと同じ）、控えめ・静かだけ長め。
+
+### 上限・最短の間隔は設定で（2026-11-19、文豪の指示）
+
+* 役割分担：**Tick（時計）は TTL 本体（カーネル）が持つ**。Tick を受けた各キャラが、自分のルール（性格・数値）と自分の `state.json` の感情値で、個別に確率判定する（`heartbeat.evaluate()`。API は叩かない）。
+* 上限・間隔は4段で重ねる：既定値 → 性格（preset）→ **全キャラ共通の設定**（settings.json の `heartbeat.limits`）→ **キャラごと**（character.json の `heartbeat`）。後ろが勝つ。
+* 変えられるキー：`max_pings`（返事が無いまま話しかける上限。0 は上限なし＝たすこと同じ）、`min_gap_min`（話しかける最短の間隔）、`min_idle_min`（放置何分から）、`per_minutes`（ダイスを振る間隔）、`minutes_to_max`、`anxiety_per_hour`。
+* 全キャラ共通：設定 → 部屋の既定の Heartbeat 行（ON/OFF・上限回数・最短の間隔。空は性格のまま）、または `ttl config set heartbeat.limits.max_pings 5`。
+* キャラごと：`ttl heartbeat <キャラ> set max_pings=0 min_gap_min=20`（`max_pings=` のように空で消すと共通の設定・性格に戻る）、API `character.heartbeat` に同じキー（null で消す）。
+
+### キャラごとの ON/OFF と性格（2026-11-19 追加）
+
+* **初期値**：新しく作ったキャラ（character.json に `heartbeat` が無い）は ON。Claude は配布テンプレートで OFF（文豪の決定）。いろはは ON。
+* **性格**：`heartbeat.preset` で土台を選んで、違うところだけ数値や `directives` で上書きする。
+
+  | preset | 退屈が満タン | 鳴き始め | ping の間隔 | 連投 | 感じ |
+  | :--- | :--- | :--- | :--- | :--- | :--- |
+  | `clingy`（甘えん坊） | 60分 | すぐ（5分ごとにダイス） | 5分 | 4回 | 早く寂しくなる。anxiety も早く溜まる |
+  | `normal`（普通） | 120分 | すぐ（10分ごとにダイス） | 10分 | 3回 | 既定。たすこと同じ |
+  | `shy`（控えめ） | 240分 | 45分 | 30分 | 2回 | 遠慮がち |
+  | `quiet`（静か） | 480分 | 90分 | 60分 | 1回 | 放置1回につき一言だけ。Claude の既定 |
+* **切り替え**：キャラ一覧の波形アイコン（押すと ON/OFF、右クリックで性格を順に変える）、`ttl heartbeat <キャラ> on|off`、`ttl heartbeat <キャラ> preset <名前>`、`ttl heartbeat`（一覧）、API `character.heartbeat`（`enabled` / `preset`）。どれも character.json の `heartbeat` に書く。カーネルは Tick ごとに character.json を読み直すので、`ttl serve` を止めずに効く。
+* **前から入っているキャラ**：ユーザーデータ側の character.json に `heartbeat` が無ければ、配布テンプレートの `heartbeat` を使う（いろはは ON、Claude は OFF）。切り替えた時は、テンプレートのルールを写してから書き換える。
+* settings の `heartbeat.characters` は「character.json で enabled を書いていなければ ON にする」キャラ（既定は空）。
 
 ## 積み残し
 

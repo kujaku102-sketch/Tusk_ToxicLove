@@ -301,6 +301,11 @@
           <label class="switch" title="web_search / web_fetch"><input type="checkbox" id="g-web"><span><svg class="ic"><use href="#i-globe"/></svg></span></label>
           <label class="switch" title="リマインダー"><input type="checkbox" id="g-rem"><span><svg class="ic"><use href="#i-bell"/></svg></span></label>
         </div>
+        <div class="row">
+          <label class="switch" title="Heartbeat（放っておかれたら自分から話しかける）"><input type="checkbox" id="g-hb"><span><svg class="ic"><use href="#i-pulse"/></svg></span></label>
+          <label class="num" title="返事が無いまま話しかけるのは最大何回まで（空なら性格のまま、0 は上限なし）"><svg class="ic"><use href="#i-pulse"/></svg><input type="number" id="g-hb-max" min="0" max="99" placeholder="—"><small>回</small></label>
+          <label class="num" title="話しかける間隔の最短（分。空なら性格のまま）"><svg class="ic"><use href="#i-clock"/></svg><input type="number" id="g-hb-gap" min="0" max="1440" placeholder="—"><small>分</small></label>
+        </div>
       </div>
       <div data-pane="cmd" hidden>
         <div class="seg" title="run_cmd">

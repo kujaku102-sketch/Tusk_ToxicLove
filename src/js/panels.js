@@ -189,6 +189,27 @@ async function renderChars() {
       } catch (e) { mg.title = e.message; mg.classList.remove("busy"); }
     };
     meta.append(mg);
+    // Heartbeat（放っておかれたら自分から話しかける）。押すと ON/OFF、右クリックで性格を順に変える
+    const hbs = c.heartbeat || { enabled: false, preset: "normal" };
+    const presets = ["clingy", "normal", "shy", "quiet"];
+    const words = { clingy: "甘えん坊", normal: "普通", shy: "控えめ", quiet: "静か" };
+    const hbBtn = el("button", "icon hbeat" + (hbs.enabled ? " on" : ""));
+    hbBtn.type = "button";
+    hbBtn.title = `話しかけ ${hbs.enabled ? "ON" : "OFF"}・${words[hbs.preset] || hbs.preset}`;
+    hbBtn.append(icon("pulse"));
+    const setHb = async (args) => {
+      hbBtn.classList.add("busy");
+      try {
+        await Core.call("character.heartbeat", { character_id: c.character_id, ...args });
+        await renderChars();
+      } catch (e) { hbBtn.title = e.message; hbBtn.classList.remove("busy"); }
+    };
+    hbBtn.onclick = () => setHb({ enabled: !hbs.enabled });
+    hbBtn.oncontextmenu = (ev) => {
+      ev.preventDefault();
+      setHb({ preset: presets[(presets.indexOf(hbs.preset) + 1) % presets.length] });
+    };
+    meta.append(hbBtn);
     info.append(meta);
     const sw = el("label", "toggle");
     sw.title = c.enabled ? "外す" : "使う";
@@ -358,6 +379,18 @@ async function loadGeneral() {
   $("g-web").onchange = () => setKey("tools.web.enabled", $("g-web").checked, $("g-web").parentNode);
   $("g-rem").checked = (s.reminders || {}).enabled !== false;
   $("g-rem").onchange = () => setKey("reminders.enabled", $("g-rem").checked, $("g-rem").parentNode);
+  // Heartbeat：全体の ON/OFF と、全キャラ共通の上限・最短の間隔（空は性格のまま。キャラごとは ttl heartbeat <キャラ> set）
+  const hb = s.heartbeat || {};
+  const lim = hb.limits || {};
+  $("g-hb").checked = hb.enabled !== false;
+  $("g-hb").onchange = () => setKey("heartbeat.enabled", $("g-hb").checked, $("g-hb").parentNode);
+  for (const [id, key] of [["g-hb-max", "max_pings"], ["g-hb-gap", "min_gap_min"]]) {
+    $(id).value = lim[key] != null ? lim[key] : "";
+    $(id).onchange = () => {
+      const v = $(id).value.trim();
+      setKey(`heartbeat.limits.${key}`, v === "" ? null : Math.max(0, Number(v) || 0), $(id).parentNode);
+    };
+  }
 }
 
 // --- コマンド実行（run_cmd）

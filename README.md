@@ -40,6 +40,7 @@ cd src-tauri && cargo tauri dev   # 本番 GUI の殻（Tauri v2。ttl-core も�
 ttl char new mio                  # キャラを聞きながら作って有効化（ttl char add <フォルダ> で取り込み）
 ttl memory init --remote <URL>    # 記憶を自分の非公開リポに同期（蒸留のたびに push、ぶつかりは自動で合流）
 ttl memory git <キャラ> on|off     # キャラごとの記憶の裏の git
+ttl heartbeat <キャラ> on|off      # 放っておかれた時に自分から話しかけるか（preset clingy|normal|shy|quiet で性格）
 ttl reminder list                 # キャラに頼んだリマインダー
 ```
 
