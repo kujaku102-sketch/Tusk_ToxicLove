@@ -48,9 +48,11 @@ CODES: dict[str, str] = {
     "M260": "extension_error",
     "M280": "a2a_hop_limit",
     "M281": "turn_cancelled",
+    "M202": "context_cache_unavailable",
     "M300": "web_fetch_blocked",
     "M301": "web_search_failed",
     "M320": "reminder_fired_late",
+    "M330": "voice_transcribe_failed",
 }
 
 RUN_ID = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:6]

@@ -1,12 +1,21 @@
 """gemini アダプタ（google-genai 公式 SDK、chats のセッション保持を使う）。
 
 API キーは環境変数 GEMINI_API_KEY（無ければ GOOGLE_API_KEY）だけ [A8]。
+
+文脈キャッシュ（02 §4.2）：変化が少ないペルソナ・地雷・フォーカス（SessionSpec.cache_prefix）を
+ツールの定義ごと Gemini の cachedContents に載せ、同じキャラ・同じモデル・同じツールのセッションで使い回す。
+残り（状態値・手元メモ・直近の会話など）はセッション最初の発言の頭に「前提」として付ける。
+キャッシュが作れない時（短すぎる・モデルが対応していない等）は M202 を1回だけ記録して、今までどおり
+system_instruction で送る。キャッシュを使っている時は tool_config を付けられないので、ツールを
+必ず呼ばせる発言（force_tool）だけはキャッシュなしで送る。
 """
 
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import os
+import time
 from typing import Any, AsyncIterator, Optional
 
 from .. import errors
@@ -14,6 +23,11 @@ from . import Delta, SessionSpec, ToolCall, ToolResult, ToolSpec
 
 DEFAULT_CONTEXT_LIMIT = 1_000_000
 RETRIES = 3
+CACHE_TTL_SEC = 3600
+
+# (model, 中身のハッシュ, ツール名) -> (cachedContents の名前, 期限)。セッションをまたいで使い回す
+_CACHES: dict[tuple[str, str, tuple], tuple[str, float]] = {}
+_CACHE_FAILED: set[tuple[str, str, tuple]] = set()
 
 
 def _api_key() -> str:
@@ -44,37 +58,110 @@ class GeminiSession:
         self.spec = spec
         self._chat = None
         self._config = None
+        self._plain_config = None
         self._tools_sig: Optional[tuple] = None
         self._tokens = 0
         self._limit = int(spec.options.get("context_limit") or DEFAULT_CONTEXT_LIMIT)
         self._cancelled = False
+        self._cache_key: Optional[tuple] = None
+        self._preamble_sent = False
+        self._use_cache = bool(spec.options.get("context_cache", True)) and bool(spec.cache_prefix) \
+            and spec.system_context.startswith(spec.cache_prefix)
 
-    def _ensure_chat(self, tools: list[ToolSpec]):
+    # ---------------------------------------------------------------- 文脈キャッシュ
+
+    def _rest(self) -> str:
+        """キャッシュに載せない残り（前提として最初の発言の頭に付ける）。"""
+        return self.spec.system_context[len(self.spec.cache_prefix):].lstrip("-\n ")
+
+    async def _cached_name(self, tools: list[ToolSpec]) -> Optional[str]:
+        from google.genai import types
+
+        if not self._use_cache:
+            return None
+        sig = tuple(t.name for t in tools)
+        digest = hashlib.sha256(self.spec.cache_prefix.encode("utf-8")).hexdigest()[:16]
+        key = (self.spec.model, digest, sig)
+        if key in _CACHE_FAILED:
+            return None
+        hit = _CACHES.get(key)
+        if hit and hit[1] > time.time() + 60:
+            self._cache_key = key
+            return hit[0]
+        ttl = int(self.spec.options.get("cache_ttl_sec") or CACHE_TTL_SEC)
+        try:
+            cache = await self.client.aio.caches.create(
+                model=self.spec.model,
+                config=types.CreateCachedContentConfig(
+                    display_name=f"ttl:{self.spec.cache_key}"[:120],
+                    system_instruction=self.spec.cache_prefix,
+                    tools=_tools_config(tools),
+                    ttl=f"{ttl}s",
+                ),
+            )
+        except Exception as exc:  # 短すぎる・対応していないモデル等。次からは試さない
+            _CACHE_FAILED.add(key)
+            errors.minor("M202", "adapter.gemini", "cache", self.spec.model, repr(exc)[:300])
+            return None
+        _CACHES[key] = (cache.name, time.time() + ttl)
+        self._cache_key = key
+        return cache.name
+
+    def _drop_cache(self) -> None:
+        if self._cache_key:
+            _CACHES.pop(self._cache_key, None)
+            _CACHE_FAILED.add(self._cache_key)
+        self._use_cache = False
+        self._cache_key = None
+        self._tools_sig = None  # 次の送信でキャッシュなしのチャットに作り直す
+
+    async def _ensure_chat(self, tools: list[ToolSpec]):
         from google.genai import types
 
         sig = tuple(t.name for t in tools)
         if self._chat is not None and sig == self._tools_sig:
             return self._chat
         history = self._chat.get_history() if self._chat is not None else None
-        config = types.GenerateContentConfig(
-            system_instruction=self.spec.system_context,
+        afc = types.AutomaticFunctionCallingConfig(disable=True)
+        plain = types.GenerateContentConfig(
+            system_instruction=self.spec.system_context if not self._use_cache else self.spec.cache_prefix,
             tools=_tools_config(tools),
-            automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
+            automatic_function_calling=afc,
         )
+        name = await self._cached_name(tools)
+        if name:
+            config = types.GenerateContentConfig(cached_content=name, automatic_function_calling=afc)
+        else:
+            if self._use_cache:
+                # キャッシュを作れなかった。前提を付ける前なら system_instruction に全部入れる
+                self._use_cache = False
+                if not self._preamble_sent:
+                    plain = plain.model_copy(update={"system_instruction": self.spec.system_context})
+            config = plain
         self._chat = self.client.aio.chats.create(model=self.spec.model, config=config, history=history)
         self._config = config
+        self._plain_config = plain
         self._tools_sig = sig
         return self._chat
+
+    def _with_preamble(self, message: Any) -> Any:
+        if not self._use_cache or self._preamble_sent or not isinstance(message, str):
+            return message
+        rest = self._rest()
+        self._preamble_sent = True
+        return f"【このセッションの前提】\n{rest}\n\n---\n\n{message}" if rest else message
 
     async def _stream(self, message: Any, tools: list[ToolSpec], force_tool: Optional[str] = None) -> AsyncIterator[Delta]:
         from google.genai import errors as gerr
         from google.genai import types
 
-        chat = self._ensure_chat(tools)
+        chat = await self._ensure_chat(tools)
+        message = self._with_preamble(message)
         call_config = None
         if force_tool and any(t.name == force_tool for t in tools):
             # このメッセージだけ、決めたツールを必ず呼ばせる（Flash-lite が呼ばずに「やってあげる」と答えるのを防ぐ）
-            call_config = self._config.model_copy(update={"tool_config": types.ToolConfig(
+            # キャッシュと tool_config は一緒に使えないので、この1回はキャッシュなしの設定で送る
+            call_config = self._plain_config.model_copy(update={"tool_config": types.ToolConfig(
                 function_calling_config=types.FunctionCallingConfig(mode="ANY", allowed_function_names=[force_tool]))})
         self._cancelled = False
         attempt = 0
@@ -109,6 +196,15 @@ class GeminiSession:
                 return
             except gerr.APIError as exc:
                 code = getattr(exc, "code", 0) or 0
+                if self._cache_key and not produced and code in (400, 403, 404) and "cach" in str(exc).lower():
+                    # キャッシュの期限切れ・消えた。キャッシュなしで送り直す（前提はもう履歴に入っている）
+                    errors.minor("M202", "adapter.gemini", "cache", self.spec.model, f"http_{code}_drop")
+                    history_had_preamble = self._preamble_sent
+                    self._drop_cache()
+                    chat = await self._ensure_chat(tools)
+                    if not history_had_preamble:
+                        message = self._with_preamble(message)
+                    continue
                 if code in (401, 403):
                     raise errors.TTLError("F200", "adapter.gemini", "send", f"http_{code}") from exc
                 if code == 404:
@@ -122,8 +218,14 @@ class GeminiSession:
                     continue
                 raise errors.TTLError("F203", "adapter.gemini", "send", f"http_{code}") from exc
 
-    async def send(self, text: str, tools: list[ToolSpec], force_tool: Optional[str] = None) -> AsyncIterator[Delta]:
-        async for d in self._stream(text, tools, force_tool):
+    async def send(self, text: str, tools: list[ToolSpec], force_tool: Optional[str] = None,
+                   images: Optional[list[tuple[str, bytes]]] = None) -> AsyncIterator[Delta]:
+        message: Any = text
+        if images:
+            from google.genai import types
+
+            message = [self._with_preamble(text)] + [types.Part.from_bytes(data=d, mime_type=m) for m, d in images]
+        async for d in self._stream(message, tools, force_tool):
             yield d
 
     async def send_tool_results(self, results: list[ToolResult], tools: list[ToolSpec]) -> AsyncIterator[Delta]:

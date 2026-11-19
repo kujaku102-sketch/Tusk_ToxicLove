@@ -2,6 +2,7 @@
 
 * 個チャ `dm:<char_id>` はキャラを有効化した時に自動で作る。ファイルは作らず既定値で動く。
 * グループは rooms/<room_id>.json。
+* 個チャをあとから変えた分（部屋の種類・トーク画面など）は rooms/private/<char_id>.json に、変えた所だけ持つ。
 * 表示用の会話履歴は rooms/history/<room>.jsonl。セッションとは別に持つので、
   セッションを作り直しても画面の会話は途切れない [C3]。
 """
@@ -20,6 +21,11 @@ from . import errors
 
 ROOM_ID_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_-]{0,63}$")
 PURPOSES = ("chat", "work", "custom")
+MODELS = ("chat", "work", "auto")
+ORDERS = ("member_order", "random", "mentioned_first")
+# room.update で変えられる項目。個チャは名前とメンバーを変えない（キャラの個室なので）
+GROUP_FIELDS = ("display_name", "members", "purpose", "model", "order", "a2a", "talk_screen", "workspace", "icon")
+PRIVATE_FIELDS = ("purpose", "model", "order", "talk_screen", "workspace")
 HISTORY_KEEP = 500
 
 
@@ -54,6 +60,44 @@ class Room:
         }
 
 
+def _apply(room: Room, changes: dict[str, Any], known: Optional[set[str]]) -> None:
+    """値を確かめながら Room に書き込む。おかしな値は ValueError。"""
+    for k, v in changes.items():
+        if k == "display_name":
+            v = str(v or "").strip()
+            if not v:
+                raise ValueError("名前が空")
+        elif k == "members":
+            v = [str(m) for m in (v or [])]
+            if known is not None:
+                missing = [m for m in v if m not in known]
+                if missing:
+                    raise ValueError("有効になっていないキャラ: " + ",".join(missing))
+            v = list(dict.fromkeys(v))
+        elif k == "purpose":
+            if v not in PURPOSES:
+                raise ValueError(f"部屋の種類は chat / work / custom: {v}")
+        elif k == "model":
+            if v not in MODELS:
+                raise ValueError(f"モデルは chat / work / auto: {v}")
+        elif k == "order":
+            if v is not None and v not in ORDERS:
+                raise ValueError(f"順番は member_order / random / mentioned_first: {v}")
+        elif k == "a2a":
+            v = dict(v or {})
+            if "max_hops" in v:
+                v["max_hops"] = max(0, int(v["max_hops"]))
+            if "enabled" in v:
+                v["enabled"] = bool(v["enabled"])
+        elif k == "talk_screen":
+            v = str(v) if v else None
+        elif k == "workspace":
+            v = str(v or "default")
+        setattr(room, k, v)
+    if room.purpose != "custom":
+        room.model = "chat"
+
+
 def _history_name(room_id: str) -> str:
     return room_id.replace(":", "__").replace("/", "_")
 
@@ -63,6 +107,7 @@ class RoomStore:
         self.base = base
         self.history_dir = base / "history"
         self.history_dir.mkdir(parents=True, exist_ok=True)
+        self.private_dir = base / "private"
         self.rooms: dict[str, Room] = {}
         self._history: dict[str, list[dict[str, Any]]] = {}
 
@@ -72,7 +117,7 @@ class RoomStore:
         self.rooms = {}
         for char in characters:
             rid = f"dm:{char.character_id}"
-            self.rooms[rid] = Room(
+            room = Room(
                 room_id=rid,
                 kind="private",
                 display_name=char.display_name,
@@ -80,6 +125,12 @@ class RoomStore:
                 talk_screen=char.meta.get("talk_screen"),
                 icon=char.meta.get("icon"),
             )
+            over = self._private_overrides(char.character_id)
+            try:
+                _apply(room, {k: v for k, v in over.items() if k in PRIVATE_FIELDS}, known=None)
+            except ValueError as exc:
+                errors.TTLError("F280", "rooms", "load", f"private/{char.character_id}.json:{exc}").record()
+            self.rooms[rid] = room
         known = {c.character_id for c in characters}
         for p in sorted(self.base.glob("*.json")):
             try:
@@ -121,6 +172,63 @@ class RoomStore:
         path.write_text(json.dumps(room.to_json(), ensure_ascii=False, indent=2), encoding="utf-8")
         self.rooms[room_id] = room
         return room
+
+    def _private_file(self, char_id: str) -> Path:
+        return self.private_dir / f"{_history_name(char_id)}.json"
+
+    def _private_overrides(self, char_id: str) -> dict[str, Any]:
+        p = self._private_file(char_id)
+        if not p.is_file():
+            return {}
+        try:
+            data = json.loads(p.read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) else {}
+        except (OSError, json.JSONDecodeError):
+            errors.TTLError("F280", "rooms", "load", f"private/{p.name}").record()
+            return {}
+
+    def update(self, room_id: str, changes: dict[str, Any], known: Optional[set[str]] = None) -> Room:
+        """作った後で部屋の設定を変える（docs/spec/03 §1）。変えていい項目だけ受け付ける。"""
+        room = self.rooms.get(room_id)
+        if room is None:
+            raise KeyError(f"room_not_found:{room_id}")
+        allowed = PRIVATE_FIELDS if room.kind == "private" else GROUP_FIELDS
+        bad = [k for k in changes if k not in allowed]
+        if bad:
+            raise ValueError(f"変えられない項目: {','.join(bad)}")
+        trial = Room(**{**room.__dict__, "members": list(room.members), "a2a": dict(room.a2a)})
+        _apply(trial, changes, known=known)
+        if room.kind == "group":
+            if not trial.members:
+                raise ValueError("メンバーが空")
+            path = self.base / f"{room_id}.json"
+            path.write_text(json.dumps(trial.to_json(), ensure_ascii=False, indent=2), encoding="utf-8")
+        else:
+            char_id = room.members[0]
+            over = self._private_overrides(char_id)
+            for k, v in changes.items():
+                if v is None:
+                    over.pop(k, None)  # None はキャラの初期値に戻す
+                else:
+                    over[k] = v
+            if over.get("purpose") != "custom":
+                over.pop("model", None)
+            self.private_dir.mkdir(parents=True, exist_ok=True)
+            self._private_file(char_id).write_text(json.dumps(over, ensure_ascii=False, indent=2), encoding="utf-8")
+        room.__dict__.update(trial.__dict__)
+        return room
+
+    def delete(self, room_id: str) -> bool:
+        """グループを消す。会話履歴のファイルは残す（同じIDで作り直せば戻る）。"""
+        room = self.rooms.get(room_id)
+        if room is None or room.kind != "group":
+            return False
+        p = self.base / f"{room_id}.json"
+        if p.exists():
+            p.unlink()
+        self.rooms.pop(room_id, None)
+        self._history.pop(room_id, None)
+        return True
 
     def get(self, room_id: str) -> Optional[Room]:
         return self.rooms.get(room_id)

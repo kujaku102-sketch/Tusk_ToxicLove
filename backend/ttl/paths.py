@@ -113,12 +113,18 @@ class Paths:
         return self.user_data / "talk_screens"
 
     @property
+    def extensions(self) -> Path:
+        """拡張機能の宣言（extensions/<id>/extension.json）の置き場（docs/spec/06 §3）。"""
+        return self.user_data / "extensions"
+
+    @property
     def talk_screen_templates(self) -> Path:
         return _default_talk_screens()
 
     def ensure(self) -> None:
         """インストール時（初回起動時）にワークスペースとユーザーデータを作る [C6]。"""
-        for p in (self.user_data, self.characters, self.rooms, self.runtime, self.workspace, self.talk_screens):
+        for p in (self.user_data, self.characters, self.rooms, self.runtime, self.workspace, self.talk_screens,
+                  self.extensions):
             p.mkdir(parents=True, exist_ok=True)
         # 配布するトーク画面は、無い時だけ置く（ユーザーが編集したものは上書きしない）
         if self.talk_screen_templates.is_dir():

@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import socket
 from contextlib import asynccontextmanager
 from typing import Any
@@ -46,10 +47,20 @@ async def dispatch(kernel: Kernel, cmd: str, args: dict[str, Any]) -> Any:
                                          list(args.get("members", [])), args.get("purpose", "chat"),
                                          args.get("model", "chat"))
         return room.to_json()
+    if cmd == "room.update":
+        changes = {k: v for k, v in args.items() if k != "room_id"}
+        return (await kernel.update_room(args["room_id"], changes)).to_json()
+    if cmd == "room.delete":
+        return {"deleted": await kernel.delete_room(args["room_id"])}
+    if cmd == "room.focus":
+        kernel.focus_room(args["room_id"])
+        return {"ok": True}
     if cmd == "character.list":
         return kernel.character_list()
     if cmd == "character.enable":
         return {"enabled": _enable(kernel, args["character_id"])}
+    if cmd == "character.disable":
+        return {"enabled": await _disable(kernel, args["character_id"])}
     if cmd == "character.create":
         from .characters import scaffold
 
@@ -109,11 +120,49 @@ async def dispatch(kernel: Kernel, cmd: str, args: dict[str, Any]) -> Any:
     if cmd == "gui.config":
         return _gui_config(kernel)
     if cmd == "workspace.list":
-        return _ws_list(kernel)
+        return _ws_list(_ws_root(kernel, args))
     if cmd == "workspace.read":
-        return _ws_read(kernel, args["path"])
+        return _ws_read(_ws_root(kernel, args), args["path"])
     if cmd == "workspace.write":
-        return _ws_write(kernel, args["path"], args.get("text", ""))
+        return _ws_write(_ws_root(kernel, args), args["path"], args.get("text", ""))
+    if cmd == "workspace.roots":
+        return {k: str(v) for k, v in kernel.workspace_roots().items()}
+    if cmd == "workspace.add":
+        return kernel.add_workspace(args["name"], args["path"])
+    if cmd == "workspace.remove":
+        return kernel.remove_workspace(args["name"])
+    if cmd == "talk_screen.list":
+        return _talk_screen_list(kernel.paths)
+    if cmd == "talk_screen.read":
+        p = talk_screen_file(kernel.paths, args["name"])
+        if p is None:
+            raise ValueError(f"not_found:{args['name']}")
+        return {"name": talk_screen_name(args["name"]), "css": p.read_text(encoding="utf-8"),
+                "edited": p.parent == kernel.paths.talk_screens}
+    if cmd == "talk_screen.save":
+        return _talk_screen_save(kernel, args["name"], args.get("css", ""))
+    if cmd == "keys.status":
+        from . import keys
+
+        return [{"name": n, "label": label, "set": bool(os.environ.get(n)), "hint": keys.mask(os.environ.get(n))}
+                for n, label in keys.KEYS]
+    if cmd == "keys.set":
+        from . import keys
+
+        await asyncio.to_thread(keys.save, args["name"], args.get("value"), kernel.paths.user_data)
+        kernel.adapters = type(kernel.adapters)(kernel.settings.get("adapters.enabled", []))  # 新しいキーで作り直す
+        return {"ok": True, "set": bool(os.environ.get(args["name"]))}
+    if cmd == "voice.transcribe":
+        from . import voice
+
+        try:
+            text = await voice.transcribe(args["data"], args.get("mime", "audio/webm"),
+                                          kernel.settings.get("voice.model"))
+        except voice.VoiceError as exc:
+            raise ValueError(f"M330 {exc}") from None
+        return {"text": text}
+    if cmd == "extension.list":
+        return kernel.ext.list()
     raise ValueError(f"unknown_command:{cmd}")
 
 
@@ -123,7 +172,8 @@ def _gui_config(kernel: Kernel) -> dict[str, Any]:
     """画面が最初に聞くこと。Tauri の殻は別オリジンなので fetch でなく WebSocket でも取れるようにしてある。"""
     monaco_local = (kernel.paths.monaco / "vs" / "loader.js").is_file()
     return {"monaco_base": "/vendor/monaco/vs" if monaco_local else None,
-            "workspace": str(kernel.paths.workspace)}
+            "workspace": str(kernel.workspace_for()),
+            "workspaces": {k: str(v) for k, v in kernel.workspace_roots().items()}}
 
 
 def talk_screen_name(value: str | None) -> str:
@@ -146,19 +196,64 @@ def talk_screen_file(paths: Paths, value: str):
     return None
 
 
+TALK_SCREEN_RE = re.compile(r"^[A-Za-z0-9_-]{1,40}$")
+TALK_SCREEN_MAX = 64_000
+
+
+def _talk_screen_list(paths: Paths) -> list[dict[str, Any]]:
+    names: dict[str, dict[str, Any]] = {}
+    for d, edited in ((paths.talk_screen_templates, False), (paths.talk_screens, True)):
+        for p in sorted(d.glob("*.css")) if d.is_dir() else []:
+            if TALK_SCREEN_RE.match(p.stem):
+                names[p.stem] = {"name": p.stem, "edited": edited or names.get(p.stem, {}).get("edited", False)}
+    return sorted(names.values(), key=lambda x: (x["name"] != "vanilla", x["name"]))
+
+
+def _talk_screen_save(kernel: Kernel, name: str, css: str) -> dict[str, Any]:
+    """トーク画面を足す・編集する（docs/spec/09 §2）。ユーザーデータの talk_screens/ にだけ書く。"""
+    if not TALK_SCREEN_RE.match(name or ""):
+        raise ValueError(f"トーク画面の名前は英数字・_・- だけ: {name}")
+    if len(css) > TALK_SCREEN_MAX:
+        raise ValueError("大きすぎる")
+    if re.search(r"</|@import|url\(\s*['\"]?\s*(javascript|https?):", css, re.IGNORECASE):
+        # トーク画面は CSS 変数だけ。外から読み込む書き方は断る（背景画像は data: か相対パスで）
+        raise ValueError("@import と外部の url() は使えない")
+    kernel.paths.talk_screens.mkdir(parents=True, exist_ok=True)
+    p = kernel.paths.talk_screens / f"{name}.css"
+    existed = p.exists()
+    p.write_text(css, encoding="utf-8")
+    kernel.emit("talk_screen.saved", {"name": name})
+    return {"name": name, "created": not existed}
+
+
 # ---------------------------------------------------------------- ワークスペース（アーティファクト画面用）
 # 画面が自分でファイルを開いたり保存したりする口。キャラの Tools と同じく、ワークスペースの外は触れない。
 
 
-def _ws_path(kernel: Kernel, rel: str):
+def _ws_root(kernel: Kernel, args: dict[str, Any]):
+    """workspace（名前）か room_id（そのルームのワークスペース）で選ぶ。どちらも無ければ default。"""
+    if args.get("workspace"):
+        if args["workspace"] not in kernel.workspace_roots():
+            raise ValueError(f"unknown_workspace:{args['workspace']}")
+        return kernel.workspace_for(name=args["workspace"])
+    room = kernel.rooms.get(args["room_id"]) if args.get("room_id") else None
+    return kernel.workspace_for(room)
+
+
+def _ws_path(root, rel: str):
     try:
-        return safe_path(kernel.paths.workspace, rel)
+        return safe_path(root, rel)
     except ToolError as exc:
         raise ValueError(str(exc)) from None
 
 
-def _ws_list(kernel: Kernel) -> dict[str, Any]:
-    root = kernel.paths.workspace.resolve()
+IMAGE_PREVIEW_MAX = 8_000_000
+PREVIEW_IMAGES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif",
+                  ".webp": "image/webp", ".svg": "image/svg+xml", ".bmp": "image/bmp"}
+
+
+def _ws_list(root) -> dict[str, Any]:
+    root = root.resolve()
     files = []
     for p in sorted(root.rglob("*")):
         if p.is_file() and ".git" not in p.relative_to(root).parts:
@@ -168,12 +263,21 @@ def _ws_list(kernel: Kernel) -> dict[str, Any]:
     return {"root": str(root), "files": files, "truncated": len(files) >= WORKSPACE_LIST_MAX}
 
 
-def _ws_read(kernel: Kernel, rel: str) -> dict[str, Any]:
-    p = _ws_path(kernel, rel)
+def _ws_read(root, rel: str) -> dict[str, Any]:
+    p = _ws_path(root, rel)
     if not p.is_file():
         raise ValueError(f"not_found:{rel}")
     size = p.stat().st_size
-    out: dict[str, Any] = {"path": p.relative_to(kernel.paths.workspace.resolve()).as_posix(), "size": size}
+    out: dict[str, Any] = {"path": p.relative_to(root.resolve()).as_posix(), "size": size}
+    mime = PREVIEW_IMAGES.get(p.suffix.lower())
+    if mime:
+        # 右画面のプレビュー用。Tauri の殻は別オリジンなので、URL でなく data: で渡す
+        if size > IMAGE_PREVIEW_MAX:
+            return {**out, "text": None, "reason": "too_large"}
+        import base64
+
+        data = base64.b64encode(p.read_bytes()).decode("ascii")
+        return {**out, "text": None, "reason": "image", "data_url": f"data:{mime};base64,{data}"}
     if size > WORKSPACE_READ_MAX:
         return {**out, "text": None, "reason": "too_large"}
     if not _is_text(p):
@@ -182,12 +286,12 @@ def _ws_read(kernel: Kernel, rel: str) -> dict[str, Any]:
     return {**out, "text": p.read_bytes().decode("utf-8", errors="replace")}
 
 
-def _ws_write(kernel: Kernel, rel: str, text: str) -> dict[str, Any]:
-    p = _ws_path(kernel, rel)
+def _ws_write(root, rel: str, text: str) -> dict[str, Any]:
+    p = _ws_path(root, rel)
     existed = p.exists()
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(text, encoding="utf-8", newline="")
-    return {"path": p.relative_to(kernel.paths.workspace.resolve()).as_posix(), "size": p.stat().st_size,
+    return {"path": p.relative_to(root.resolve()).as_posix(), "size": p.stat().st_size,
             "created": not existed}
 
 
@@ -195,6 +299,18 @@ def _enable(kernel: Kernel, char_id: str) -> list[str]:
     enabled = list(kernel.settings.get("characters.enabled", []))
     if char_id not in enabled:
         enabled.append(char_id)
+        kernel.settings.set("characters.enabled", enabled)
+        kernel.reload()
+    return enabled
+
+
+async def _disable(kernel: Kernel, char_id: str) -> list[str]:
+    """有効化を外す。キャラのフォルダと記憶は消さない。個チャは隠れ、グループのメンバーからも外れて見える。"""
+    enabled = [c for c in kernel.settings.get("characters.enabled", []) if c != char_id]
+    if len(enabled) != len(kernel.settings.get("characters.enabled", [])):
+        for rid in [r.room_id for r in kernel.rooms.list() if char_id in r.members]:
+            await kernel.cancel(rid)
+        await kernel.drop_sessions(char_id)
         kernel.settings.set("characters.enabled", enabled)
         kernel.reload()
     return enabled

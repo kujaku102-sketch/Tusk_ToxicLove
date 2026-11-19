@@ -13,10 +13,12 @@ import re
 import time
 import uuid
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Awaitable, Callable, Optional
 
 from . import characters as chars_mod
 from . import context, errors, memory
+from .extensions import ExtensionHost
 from . import reminders as reminders_mod
 from .adapters import AdapterRegistry, ProviderSession, SessionSpec, ToolResult
 from .characters import Character, CharacterRegistry
@@ -51,6 +53,8 @@ class Turn:
     work_sticky: bool = False
     distill_requests: set[str] = field(default_factory=set)
     unlocked: set[str] = field(default_factory=set)
+    images: list[tuple[str, bytes]] = field(default_factory=list)  # ユーザーが発言に添えた画像
+    user_msg_id: str = ""
 
 
 class Kernel:
@@ -80,6 +84,7 @@ class Kernel:
         self.reminders = ReminderStore(self.paths.user_data / "reminders.json")
         self._distill_lock = asyncio.Lock()
         self.approvals: dict[str, asyncio.Future] = {}
+        self.ext = ExtensionHost(self.paths.extensions, [])
         self.reload()
 
     # ------------------------------------------------------------------ 起動・設定
@@ -90,6 +95,7 @@ class Kernel:
         self.registry = CharacterRegistry.load(self.paths.characters, enabled)
         self.rooms.load(list(self.registry))
         self.adapters = AdapterRegistry(self.settings.get("adapters.enabled", []))
+        self.ext = ExtensionHost.load(self.paths.extensions, list(self.settings.get("extensions.enabled", [])))
 
     async def start(self) -> None:
         if self._timer is None:
@@ -151,7 +157,10 @@ class Kernel:
                 c = chars_mod.load_character(p)
                 if c:
                     out.append({"character_id": c.character_id, "display_name": c.display_name,
-                                "adapter": c.adapter_id, "enabled": c.character_id in enabled})
+                                "adapter": c.adapter_id, "enabled": c.character_id in enabled,
+                                "model_chat": c.model_for("chat"), "model_work": c.model_for("work"),
+                                "aliases": c.aliases, "talk_screen": c.meta.get("talk_screen"),
+                                "icon": c.meta.get("icon")})
         return out
 
     def find_room(self, name: str) -> Optional[Room]:
@@ -161,6 +170,93 @@ class Kernel:
             return room
         char = self.registry.resolve(name)
         return self.rooms.get(f"dm:{char.character_id}") if char else None
+
+    # ------------------------------------------------------------------ ルームの設定（docs/spec/03 §1）
+
+    async def update_room(self, room_id: str, changes: dict[str, Any]) -> Room:
+        """作った後で部屋の種類・モデル・トーク画面・メンバー・順番・掛け合い・ワークスペースを変える。"""
+        if "workspace" in changes and changes["workspace"] not in (None, "default") \
+                and changes["workspace"] not in self.workspace_roots():
+            raise ValueError(f"知らないワークスペース: {changes['workspace']}")
+        before = self.rooms.get(room_id)
+        old = dict(before.__dict__) if before else {}
+        room = self.rooms.update(room_id, changes, known={c.character_id for c in self.registry})
+        if room.kind == "private":
+            self.rooms.load(list(self.registry))  # キャラの初期値に戻した項目を読み直す
+            room = self.rooms.get(room_id) or room
+        # 初期文脈（メンバー・部屋の名前・作業モード）が変わる時はセッションを作り直す。画面の会話は続く [C3]
+        if any(old.get(k) != getattr(room, k) for k in ("members", "display_name", "purpose", "model")):
+            for key in [k for k in self.sessions if k[0] == room_id]:
+                await self.sessions.pop(key).session.close()
+        if old.get("purpose") != room.purpose or old.get("model") != room.model:
+            self.work_sticky.pop(room_id, None)
+        self.emit("room.updated", room.to_json())
+        return room
+
+    async def delete_room(self, room_id: str) -> bool:
+        room = self.rooms.get(room_id)
+        if room is None or room.kind != "group":
+            return False
+        await self.cancel(room_id)
+        for key in [k for k in self.sessions if k[0] == room_id]:
+            await self.sessions.pop(key).session.close()
+        for key in [k for k in self.pipes if k[1] == room_id]:
+            del self.pipes[key]
+        ok = self.rooms.delete(room_id)
+        if ok:
+            self.emit("room.deleted", {"room_id": room_id})
+        return ok
+
+    def focus_room(self, room_id: str) -> dict[str, Any]:
+        """ユーザーが表示ルームを切り替えた。立ち絵の出し入れ用に表面ログへ room_change を書く（05 §3）。"""
+        room = self.rooms.get(room_id)
+        if room is None:
+            raise errors.TTLError("F280", "router", "focus", f"room_not_found:{room_id}")
+        rec = self.surface.write({"type": "room_change", "room_id": room_id, "members": list(room.members)})
+        self.ext.on_room_change({"room_id": room_id}, room_id, list(room.members))
+        return rec
+
+    # ------------------------------------------------------------------ ワークスペース（01 §4）
+
+    def workspace_roots(self) -> dict[str, Path]:
+        """名前 → フォルダ。default はインストール時に作った場所（settings の workspaces.default で変えられる）。"""
+        conf = dict(self.settings.get("workspaces") or {})
+        roots = {"default": Path(conf.pop("default", None) or self.paths.workspace)}
+        for name, path in conf.items():
+            if path:
+                roots[str(name)] = Path(path)
+        return roots
+
+    def workspace_for(self, room: Optional[Room] = None, name: Optional[str] = None) -> Path:
+        roots = self.workspace_roots()
+        want = name or (room.workspace if room else "default") or "default"
+        if want not in roots:
+            errors.minor("M040", "kernel", "workspace", want, "unknown_workspace_use_default")
+            want = "default"
+        root = roots[want]
+        root.mkdir(parents=True, exist_ok=True)
+        return root
+
+    def add_workspace(self, name: str, path: str) -> dict[str, str]:
+        if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_-]{0,31}", name or ""):
+            raise ValueError(f"ワークスペースの名前は英数字・_・- だけ: {name}")
+        p = Path(path).expanduser()
+        if not p.is_absolute():
+            raise ValueError(f"絶対パスで: {path}")
+        p.mkdir(parents=True, exist_ok=True)
+        conf = dict(self.settings.get("workspaces") or {})
+        conf[name] = str(p)
+        self.settings.set("workspaces", conf)
+        return {k: str(v) for k, v in self.workspace_roots().items()}
+
+    def remove_workspace(self, name: str) -> dict[str, str]:
+        """登録を外すだけ。フォルダの中身は消さない。使っていたルームは default に戻る。"""
+        if name == "default":
+            raise ValueError("default は外せない")
+        conf = dict(self.settings.get("workspaces") or {})
+        conf.pop(name, None)
+        self.settings.set("workspaces", conf)
+        return {k: str(v) for k, v in self.workspace_roots().items()}
 
     # ------------------------------------------------------------------ ルーター
 
@@ -236,19 +332,53 @@ class Kernel:
         if room_id in self.runs:
             await self.cancel(room_id)
         attachments = list(attachments or [])
+        images = self._attachment_images(room, attachments)
         body = text
         if body.lstrip().startswith("/work"):
             body = body.lstrip()[5:].lstrip()
         shown = body + "".join(_format_attachment(a) for a in attachments)
         start = len(self.rooms.history(room_id))
-        self.rooms.append(room_id, speaker="user", name=name or self._user_name(room), text=shown, kind=kind)
+        user_msg = self.rooms.append(room_id, speaker="user", name=name or self._user_name(room), text=shown, kind=kind,
+                                     extra={"images": len(images)} if images else None)
         kind_model = self._model_kind(room, text, attachments)
         responders = [target] if target else self.responders(room, body, mentions)
-        turn = Turn(room=room, start_index=start)
+        turn = Turn(room=room, start_index=start, images=images, user_msg_id=user_msg["id"])
         task = asyncio.create_task(self._run(turn, responders, kind_model, body))
         self.runs[room_id] = RoomRun(task=task)
         task.add_done_callback(lambda t, rid=room_id: self._finish_run(rid, t))
         return task
+
+    def _attachment_images(self, room: Room, attachments: list[dict[str, Any]]) -> list[tuple[str, bytes]]:
+        """kind: image の添付を読む（ワークスペースの path か、画面から来た data）。読めないものは捨てる。"""
+        import base64
+
+        from .tools import IMAGE_TYPES, MAX_IMAGE_BYTES, ToolError, safe_path
+
+        out: list[tuple[str, bytes]] = []
+        for a in attachments:
+            if a.get("kind") != "image":
+                continue
+            try:
+                if a.get("data"):
+                    raw = str(a["data"])
+                    mime = str(a.get("mime") or "")
+                    if raw.startswith("data:"):
+                        head, raw = raw.split(",", 1)
+                        mime = mime or head[5:].split(";", 1)[0]
+                    data = base64.b64decode(raw)
+                else:
+                    p = safe_path(self.workspace_for(room), str(a.get("path", "")))
+                    mime = IMAGE_TYPES.get(p.suffix.lower(), "")
+                    data = p.read_bytes()
+            except (ToolError, OSError, ValueError) as exc:
+                errors.minor("M040", "router", "attachment", str(a.get("path") or a.get("name") or "-"), repr(exc))
+                continue
+            if mime not in IMAGE_TYPES.values() or not data or len(data) > MAX_IMAGE_BYTES:
+                errors.minor("M040", "router", "attachment", str(a.get("name") or a.get("path") or "-"),
+                             f"image_rejected mime={mime} size={len(data)}")
+                continue
+            out.append((mime, data))
+        return out
 
     def _finish_run(self, room_id: str, task: asyncio.Task) -> None:
         run = self.runs.get(room_id)
@@ -276,10 +406,14 @@ class Kernel:
     async def ext_event(self, payload: dict[str, Any]) -> Optional[asyncio.Task]:
         """拡張機能からの入力（docs/spec/06 §2.2）。宣言して有効化した拡張だけ受け付ける。"""
         ext = payload.get("extension_id", "")
+        etype = payload.get("type")
         if ext not in self.settings.get("extensions.enabled", []):
             errors.minor("M260", "ext", "event", ext or "-", "extension_not_enabled")
             return None
-        etype = payload.get("type")
+        if not self.ext.can_send(ext, str(etype)):
+            # 宣言（extension.json の sends_events と capabilities: post_ext_event）が無い入力は受け取らない
+            errors.minor("M260", "ext", "event", ext, f"not_declared:{etype}")
+            return None
         char = self.registry.resolve(str(payload.get("character_id", "")))
         if char is None:
             return None
@@ -403,8 +537,11 @@ class Kernel:
         effort_key = "effort_work" if kind == "work" else "effort_chat"
         if char.provider.get(effort_key):
             opts["effort"] = char.provider[effort_key]
+        opts.setdefault("context_cache", bool(self.settings.get("adapters.context_cache", True)))
+        opts.setdefault("cache_ttl_sec", int(self.settings.get("adapters.cache_ttl_sec", 3600)))
         spec = SessionSpec(model=model, model_kind=kind, system_context=system,
-                           cache_key=f"{char.character_id}:{kind}", options=opts)
+                           cache_key=f"{char.character_id}:{kind}", cache_prefix=context.stable_prefix(char),
+                           options=opts)
         session = adapter.open_session(spec)
         live = LiveSession(session=session, kind=kind, last_seen=turn.start_index)
         self.sessions[key] = live
@@ -432,6 +569,9 @@ class Kernel:
         tools = toolbox.specs_for(kind, auto=room.purpose == "custom" and room.model == "auto")
         force_tool = _force_tool(tools, new_msgs, state)
         prompt = f"{hint_block}\n\n{heard}" if hint_block else heard
+        # ユーザーが添えた画像は、そのユーザー発言をまだ受け取っていないキャラにだけ付ける
+        images = turn.images if turn.images and any(m.get("id") == turn.user_msg_id for m in new_msgs) else None
+        ext_ctx = {"room_id": room.room_id, "speaker": char.character_id}
 
         turn_id = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:4]
         shaper = Shaper(
@@ -444,13 +584,13 @@ class Kernel:
                             "speaker": char.character_id, "speaker_name": char.display_name})
         reason = "done"
         try:
-            stream = live.session.send(prompt, tools, force_tool=force_tool)
+            stream = live.session.send(prompt, tools, force_tool=force_tool, images=images)
             for _ in range(MAX_TOOL_ROUNDS):
                 calls = []
                 async for d in stream:
                     if d.kind == "text":
-                        for rec in shaper.feed(d.text):
-                            self.surface.write(rec)
+                        for rec in shaper.feed(self.ext.on_raw_text(ext_ctx, d.text)):
+                            self._write_speech(ext_ctx, rec)
                     elif d.kind == "tool_call" and d.tool_call:
                         calls.append(d.tool_call)
                 if not calls:
@@ -460,7 +600,7 @@ class Kernel:
                     self.work_sticky[room.room_id] = True
                 stream = live.session.send_tool_results(results, tools)
             for rec in shaper.finish():
-                self.surface.write(rec)
+                self._write_speech(ext_ctx, rec)
         except asyncio.CancelledError:
             reason = "cancel"
             await live.session.cancel()
@@ -485,6 +625,12 @@ class Kernel:
         await self._maybe_rotate(char, room.room_id, live)
         return said
 
+    def _write_speech(self, ctx: dict[str, Any], rec: dict[str, Any]) -> None:
+        """表面ログへ書く前に、モジュール型拡張の on_speech_chunk を通す（06 §2.3）。"""
+        if rec.get("type") == "speech":
+            rec = self.ext.on_speech_chunk(ctx, rec)
+        self.surface.write(rec)
+
     def _auto_log(self, turn: Turn, char: Character, pipes: ToxicPipes, heard: list[dict[str, Any]],
                   said: str, interrupted: bool) -> None:
         """全メモ：受け取った発言と自分の発言を、整形済みのまま手元メモへ機械的に追記する。"""
@@ -506,12 +652,13 @@ class Kernel:
         ctx = ToolContext(
             character=char,
             room_id=turn.room.room_id,
-            workspace=self.paths.workspace,
+            workspace=self.workspace_for(turn.room),
             run_cmd_policy=self.settings.get("tools.run_cmd.policy", "allow_all"),
             run_cmd_allowlist=list(self.settings.get("tools.run_cmd.allowlist", [])),
             run_cmd_timeout=int(self.settings.get("tools.run_cmd.timeout_sec", 120)),
             request_distill=lambda: turn.distill_requests.add(char.character_id),
-            open_artifact=lambda payload: self.emit("artifact.open", payload),
+            open_artifact=lambda payload: self.emit("artifact.open", {**payload, "room_id": turn.room.room_id,
+                                                                      "workspace": turn.room.workspace}),
             request_approval=self.request_approval,
             nickname_tools=self._nickname_tools(turn.room, char),
             pipes=self.pipes_for(char, turn.room.room_id),
@@ -673,8 +820,15 @@ def _force_tool(tools: list[Any], new_msgs: list[dict[str, Any]], state: dict[st
 
 
 def _format_attachment(a: dict[str, Any]) -> str:
-    """選択範囲メンション（docs/spec/07）をプロンプト用の文字にする。"""
-    if a.get("kind") != "selection":
+    """添付をプロンプト用の文字にする。選択範囲メンション（docs/spec/07）・ファイル・画像。"""
+    kind = a.get("kind")
+    if kind == "file":
+        note = "（ワークスペースの外なので read_artifact では読めない）" if a.get("outside_workspace") \
+            else "（中身は read_artifact で読める）"
+        return f"\n\n[📎 {a.get('path', '?')}]{note}"
+    if kind == "image":
+        return f"\n\n[🖼 {a.get('path') or a.get('name') or '画像'}]"
+    if kind != "selection":
         return ""
     path = a.get("path", "?")
     s, e = a.get("start_line"), a.get("end_line")

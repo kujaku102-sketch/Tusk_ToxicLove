@@ -48,7 +48,8 @@ def test_gui_config_and_talk_screen_over_ws(kernel, paths):
     with TestClient(create_app(kernel)) as client:
         with client.websocket_connect("/ws") as ws:
             cfg = _ws_call(ws, 1, "gui.config")["result"]
-            assert cfg == {"monaco_base": None, "workspace": str(paths.workspace)}
+            assert cfg == {"monaco_base": None, "workspace": str(paths.workspace),
+                           "workspaces": {"default": str(paths.workspace)}}
             rooms = {r["room_id"]: r for r in _ws_call(ws, 2, "room.list")["result"]}
             assert talk_screen_name(rooms["dm:nanakiba_iroha"]["talk_screen"]) == "iroha"
             assert rooms["dm:claude"]["talk_screen"] == "vanilla"

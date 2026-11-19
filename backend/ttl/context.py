@@ -58,6 +58,25 @@ def _scratch_tail(char: Character, room_id: str) -> str:
             + buf[-SCRATCH_TAIL_CHARS:])
 
 
+SEP = "\n\n---\n\n"
+
+
+def _join(parts: list[str]) -> str:
+    return SEP.join(p.strip() for p in parts if p and p.strip())
+
+
+def stable_parts(char: Character) -> list[str]:
+    """変化が少ない 1〜3（ペルソナ・地雷・フォーカス）。プロバイダーの文脈キャッシュに載せる（02 §4.2）。"""
+    parts: list[str] = [_read(p) for p in char.persona_files()]
+    parts.append("# 地雷リスト（landmine.md）\n" + _read(char.focus / "landmine.md"))
+    parts.append("# 現在のフォーカス（current_focus.md）\n" + _read(char.focus / "current_focus.md"))
+    return parts
+
+
+def stable_prefix(char: Character) -> str:
+    return _join(stable_parts(char))
+
+
 def build_system_context(
     char: Character,
     room: Any,
@@ -67,11 +86,7 @@ def build_system_context(
     model_kind: str,
 ) -> str:
     """ペルソナ → 地雷 → フォーカス → クリップボード → 状態値 → 手元メモ（末尾） → 直近の会話 の順で結合する。"""
-    parts: list[str] = []
-    for p in char.persona_files():
-        parts.append(_read(p))
-    parts.append("# 地雷リスト（landmine.md）\n" + _read(char.focus / "landmine.md"))
-    parts.append("# 現在のフォーカス（current_focus.md）\n" + _read(char.focus / "current_focus.md"))
+    parts: list[str] = stable_parts(char)
     clips = memory.clipboard_entries(char)[-8:]
     if clips:
         parts.append("# 絶対覚えておくこと（クリップボード、新しい8件）\n" + "\n".join(clips))
@@ -91,6 +106,6 @@ def build_system_context(
     if recent:
         lines = [f"{m.get('name', m.get('speaker'))}: {m.get('text', '')}" for m in recent]
         parts.append("# このルームの直近の会話\n" + "\n".join(lines))
-    return "\n\n---\n\n".join(p.strip() for p in parts if p and p.strip())
+    return _join(parts)
 
 

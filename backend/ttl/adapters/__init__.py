@@ -47,6 +47,7 @@ class SessionSpec:
     model_kind: str = "chat"  # chat / work
     history: list[dict[str, str]] = field(default_factory=list)
     cache_key: str = ""
+    cache_prefix: str = ""  # system_context の頭の、変化が少ない部分（ペルソナ・地雷・フォーカス）。文脈キャッシュ用
     options: dict[str, Any] = field(default_factory=dict)
 
 
@@ -62,8 +63,10 @@ class Delta:
 
 
 class ProviderSession(Protocol):
-    def send(self, text: str, tools: list[ToolSpec], force_tool: Optional[str] = None) -> AsyncIterator[Delta]:
-        """force_tool：このメッセージでそのツールを必ず呼ばせる（できるアダプタだけ。できなければ無視）。"""
+    def send(self, text: str, tools: list[ToolSpec], force_tool: Optional[str] = None,
+             images: Optional[list[tuple[str, bytes]]] = None) -> AsyncIterator[Delta]:
+        """force_tool：このメッセージでそのツールを必ず呼ばせる（できるアダプタだけ。できなければ無視）。
+        images：ユーザーが発言に添えた画像（(mime, 中身)）。"""
         ...
 
     def send_tool_results(self, results: list[ToolResult], tools: list[ToolSpec]) -> AsyncIterator[Delta]: ...
