@@ -144,7 +144,9 @@ def test_bundle_import_upload_character_extension_screens_icons(kernel, paths, t
             assert _call(ws, 4, "bundle.import", files=_files(icons))["result"]["added"] == [
                 {"kind": "ui_icon", "id": "send"}]
             # 同じキャラをもう一度は断る・パスの抜け道は断る
-            assert "error" in _call(ws, 5, "bundle.import", files=_files(tmp_path / "kit" / "hiro", "hiro/"))
+            dup = _call(ws, 5, "bundle.import", files=_files(tmp_path / "kit" / "hiro", "hiro/"))["result"]
+            assert dup["added"] == [] and not dup["check"]["ok"]
+            assert any("もういる" in (i["why"] or "") for i in dup["check"]["items"])
             assert "error" in _call(ws, 6, "bundle.import", files=[{"path": "../x/character.json", "data": "e30="}])
             assert "error" in _call(ws, 7, "bundle.import", files=[{"path": "/etc/character.json", "data": "e30="}])
     assert (paths.talk_screens / "night.css").is_file()
@@ -182,3 +184,51 @@ def test_untouched_old_vanilla_is_replaced_but_edits_are_kept(paths):
     dst.write_text(":root{--talk-accent:#123456}", encoding="utf-8")
     paths.ensure()
     assert "#123456" in dst.read_text(encoding="utf-8")
+
+
+def test_check_lists_what_is_missing(kernel, paths, tmp_path):
+    """足りない物は例外でなく check で返し、何も入れない。"""
+    src = tmp_path / "bad" / "mio"
+    src.mkdir(parents=True)
+    (src / "character.json").write_text(json.dumps({"character_id": "mio"}), encoding="utf-8")
+    with TestClient(create_app(kernel)) as client:
+        with client.websocket_connect("/ws") as ws:
+            res = _call(ws, 1, "bundle.import", files=_files(src, "mio/"))["result"]
+    assert res["added"] == []
+    bad = {i["path"] for i in res["check"]["items"] if not i["ok"] and not i["optional"]}
+    assert bad == {"character.json › display_name", "character.json › provider.adapter", "00_AGENT/00_PERSONA_*.md"}
+    assert not (paths.characters / "mio").exists()
+    # 何か分からないフォルダは形の一覧を返す
+    junk = tmp_path / "junk"
+    junk.mkdir()
+    (junk / "a.txt").write_text("?")
+    (junk / "b.txt").write_text("?")
+    check = bundles.check_folder(junk)
+    assert check["kind"] is None and set(check["formats"]) == set(bundles.KIT_KINDS)
+
+
+@pytest.mark.parametrize("kind", ["character", "extension", "talk_screens", "ui_icons"])
+def test_kit_has_readme_and_imports_as_is(kernel, paths, tmp_path, kind):
+    """雛形は説明書つきで、そのまま落としても取り込める。"""
+    import io
+    import zipfile
+
+    name, data = bundles.build_kit(kernel, kind, {"gear": SVG})
+    z = zipfile.ZipFile(io.BytesIO(data))
+    names = z.namelist()
+    assert any(n.endswith("README.md") for n in names)
+    if kind == "character":
+        assert any(n.endswith("INSTRUCTIONS.md") for n in names)
+    z.extractall(tmp_path)
+    top = tmp_path / name[:-4]
+    check = bundles.check_folder(top, paths.characters, paths.extensions)
+    assert check["ok"], check
+    added = bundles.import_folder(kernel, top)
+    assert added and {a["kind"] for a in added} <= {"character", "extension", "talk_screen", "ui_icon"}
+
+
+def test_cli_kit_writes_folder(paths, tmp_path, capsys):
+    assert cli_main(["kit", "character", str(tmp_path)]) == 0
+    assert (tmp_path / "ttl_character_kit" / "new_char" / "character.json").is_file()
+    assert (tmp_path / "ttl_character_kit" / "README.md").is_file()
+    assert cli_main(["kit", "character", str(tmp_path)]) == 1  # 上書きしない

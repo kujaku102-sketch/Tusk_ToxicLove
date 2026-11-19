@@ -247,6 +247,8 @@ function showCharForm(which) {
   if (which === "import") {
     $("form-import").reset();
     $("ni-err").textContent = "";
+    $("ni-check").hidden = true;
+    renderKits(false);
     $("form-import").elements.path.focus();
   }
 }

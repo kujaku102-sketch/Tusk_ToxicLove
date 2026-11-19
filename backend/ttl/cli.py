@@ -19,6 +19,7 @@
   ttl room rm <id>                   グループを消す（会話履歴は残す）
   ttl workspace list | add <名前> <絶対パス> | rm <名前>   ワークスペースの登録
   ttl import <フォルダ>               フォルダごと取り込む（キャラ・拡張・トーク画面の .css・画面アイコンの .svg を見分ける）
+  ttl kit character|extension|talk_screens|ui_icons [保存先]   取り込み用の雛形（説明書つき）を書き出す
   ttl icon set <キャラID|ルームID> <画像> | rm <キャラID|ルームID>   アイコンを変える・頭文字に戻す
   ttl config get [key] | set <key> <value>
   ttl setup [--cli]                  API キーを入れる窓（--cli ならターミナルで伏せ字入力）
@@ -618,6 +619,10 @@ def _import(args: argparse.Namespace) -> int:
     kernel = Kernel()
     try:
         added = bundles.import_folder(kernel, Path(args.path).expanduser(), enable=not args.no_enable)
+    except bundles.ImportCheckError as exc:
+        for line in _import_check_lines(exc.check):
+            _out(line)
+        return 1
     except (OSError, ValueError) as exc:
         _out(errors.minor_line("M040", "cli", "import", args.path, str(exc)))
         return 1
@@ -626,6 +631,41 @@ def _import(args: argparse.Namespace) -> int:
     if any(a["kind"] == "extension" for a in added):
         _out("拡張は入れただけ。使うなら設定 > 拡張 で有効にする")
     return 0
+
+
+def _kit(args: argparse.Namespace) -> int:
+    import io
+    import zipfile
+    from pathlib import Path
+
+    from . import bundles
+    from .kernel import Kernel
+
+    try:
+        name, data = bundles.build_kit(Kernel(), args.kind)
+    except ValueError as exc:
+        _out(errors.minor_line("M040", "cli", "kit", args.kind, str(exc)))
+        return 1
+    dest = Path(args.dest or ".").expanduser()
+    top = dest / name[:-4]
+    if top.exists():
+        _out(f"もうある: {top}")
+        return 1
+    zipfile.ZipFile(io.BytesIO(data)).extractall(dest)
+    _out(str(top))
+    return 0
+
+
+def _import_check_lines(check: dict) -> list[str]:
+    lines = []
+    for c in check.get("children") or [check]:
+        lines.append(f"[{c.get('kind') or '?'}] {c.get('id') or ''}")
+        for i in c["items"]:
+            mark = "OK" if i["ok"] else ("--" if i.get("optional") else "NG")
+            lines.append(f"  {mark} {i['path']}" + (f"  {i['why']}" if i.get("why") and not i["ok"] else ""))
+        if c.get("formats"):
+            lines += [f"  {k}: {v}" for k, v in c["formats"].items()]
+    return lines
 
 
 def _icon(args: argparse.Namespace) -> int:
@@ -767,6 +807,9 @@ def build_parser() -> argparse.ArgumentParser:
     im = sub.add_parser("import", help="フォルダごと取り込む")
     im.add_argument("path")
     im.add_argument("--no-enable", action="store_true", help="キャラを有効にしない")
+    kt = sub.add_parser("kit", help="取り込み用の雛形を書き出す")
+    kt.add_argument("kind", choices=["character", "extension", "talk_screens", "ui_icons"])
+    kt.add_argument("dest", nargs="?")
     ic = sub.add_parser("icon", help="キャラ・グループのアイコン")
     ic.add_argument("action", choices=["set", "rm"])
     ic.add_argument("id")
@@ -828,6 +871,8 @@ def main(argv: Optional[list[str]] = None) -> int:
             return _import(args)
         if args.command == "icon":
             return _icon(args)
+        if args.command == "kit":
+            return _kit(args)
         if args.command == "memory":
             return _memory(args)
         if args.command == "reminder":

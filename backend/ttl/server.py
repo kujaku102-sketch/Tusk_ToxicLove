@@ -190,6 +190,13 @@ async def dispatch(kernel: Kernel, cmd: str, args: dict[str, Any]) -> Any:
         return {"ok": True}
     if cmd == "bundle.import":
         return await _bundle_import(kernel, args)
+    if cmd == "bundle.kit":
+        import base64
+
+        from . import bundles
+
+        name, data = await asyncio.to_thread(bundles.build_kit, kernel, args["kind"], args.get("icons"))
+        return {"name": name, "data": base64.b64encode(data).decode("ascii")}
     if cmd == "extension.list":
         return kernel.ext.list()
     if cmd == "extension.set":
@@ -261,10 +268,14 @@ async def _bundle_import(kernel: Kernel, args: dict[str, Any]) -> dict[str, Any]
     from . import bundles
 
     enable = args.get("enable", True)
-    if args.get("files"):
-        added = await asyncio.to_thread(bundles.import_upload, kernel, args["files"], enable)
-    else:
-        added = await asyncio.to_thread(bundles.import_folder, kernel, Path(args["path"]).expanduser(), enable)
+    try:
+        if args.get("files"):
+            added = await asyncio.to_thread(bundles.import_upload, kernel, args["files"], enable)
+        else:
+            added = await asyncio.to_thread(bundles.import_folder, kernel, Path(args["path"]).expanduser(), enable)
+    except bundles.ImportCheckError as exc:
+        # 足りない物を画面に出せるように、例外にせず中身で返す（何も入れていない）
+        return {"added": [], "check": exc.check}
     if any(a["kind"] == "character" for a in added):
         kernel.emit("characters.changed", {"added": [a["id"] for a in added if a["kind"] == "character"]})
     return {"added": added}
