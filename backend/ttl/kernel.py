@@ -162,6 +162,7 @@ class Kernel:
                                 "aliases": c.aliases, "talk_screen": c.meta.get("talk_screen"),
                                 "icon": c.meta.get("icon"), "memory_git": c.meta.get("memory_git", True),
                                 "heartbeat": self._heartbeat_brief(c),
+                                "affection": affection.enabled(c.meta, self._template_meta(c.character_id)),
                                 "icon_v": bundles.icon_version(bundles.char_icon_file(c.root, c.meta))})
         return out
 
@@ -589,6 +590,27 @@ class Kernel:
         memory.save_state(char, state)
         self.emit("character.affection", {"character_id": char_id, **res})
         return res
+
+    def set_affection_enabled(self, char_id: str, on: bool) -> dict[str, Any]:
+        """キャラごとの好感度の段階の ON/OFF（character.json の affection.enabled）。数値や段階は消さない。
+
+        初めて ON にしたキャラ（段階を書いていない Claude など）は、affection を affection.initial から始める。
+        """
+        root = self.paths.characters / char_id
+        if not re.match(r"^[A-Za-z0-9_-]+$", char_id) or not (root / "character.json").is_file():
+            raise ValueError(f"not_found:{char_id}")
+        tmpl = self._template_meta(char_id)
+        meta = affection.write_enabled(root, tmpl, on)
+        live = self.registry.get(char_id)
+        if live is not None:
+            live.meta["affection"] = meta["affection"]
+        if on and live is not None:
+            state = memory.load_state(live)
+            if "affection_since" not in state:  # 有効化していないキャラは、最初に話しかけた時に始まる
+                affection.start(state, meta, tmpl)
+                memory.save_state(live, state)
+        self.emit("character.updated", {"character_id": char_id, "affection": bool(on)})
+        return {"affection": bool(on)}
 
     def _member_names(self, room: Room) -> list[str]:
         names = []

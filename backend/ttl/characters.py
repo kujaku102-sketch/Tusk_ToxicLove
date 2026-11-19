@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from . import errors
+from .affection import DEFAULT_GROWTH, DEFAULT_INITIAL, DEFAULT_LEVELS
 
 REQUIRED_DIRS = ("00_AGENT", "10_SOURCE", "20_INTERPRETATION", "focus_cache", "long_term_memory")
 CHAR_ID_RE = re.compile(r"^[a-z0-9_][a-z0-9_-]{0,63}$")
@@ -137,7 +138,8 @@ def migrate_layout(char: Character) -> None:
 # クリップボード・日記）は触らない。上書きする前の物は backups/<キャラ>-<日時>/ に残す。
 REFRESH_DIRS = ("00_AGENT", "10_SOURCE", "20_INTERPRETATION")
 REFRESH_FILES = ("focus_cache/landmine.md", "focus_cache/state_simulation_rule.md", "focus_cache/distillation_rule.md")
-REFRESH_META_KEYS = ("affection_levels", "affection_growth", "greetings", "affection_cheats")
+REFRESH_META_KEYS = ("affection", "affection_levels", "affection_growth", "greetings", "affection_cheats")
+LEGACY_AFFECTION_KEYS = ("affection_levels", "affection_growth", "affection_cheats")  # 前の版はトップに置いていた
 REFRESH_HEARTBEAT_KEYS = ("directives", "anxiety_directives")  # ON/OFF・性格・上限はユーザーが決めたまま
 
 
@@ -146,9 +148,11 @@ def refresh_from_template(templates: Path, dest: Path, char_id: str, *, reset_af
     """テンプレートのペルソナ・ルール・character.json の一部をユーザーデータのキャラへ写す。何を変えたかを返す。
 
     * ペルソナ（00_AGENT / 10_SOURCE / 20_INTERPRETATION）と地雷・状態ルール・蒸留ルールは、中身が違えば上書き。
-    * character.json は affection_levels / affection_growth / greetings と、emotion_modes の足りないモード、
-      heartbeat の directives だけ写す（モデル・ON/OFF・性格・上限はそのまま）。
-    * reset_affection=True の時だけ state.json の affection と current_mode をテンプレートの初期値に戻す。
+    * character.json は affection（段階・上がり方・裏コード。ON/OFF はユーザーが決めたまま）/ greetings と、
+      emotion_modes の足りないモード、heartbeat の directives だけ写す（モデル・ON/OFF・性格・上限はそのまま）。
+      テンプレートが affection ブロックなら、前の版のトップの affection_levels などは消す。
+    * reset_affection=True の時だけ state.json の affection と current_mode をテンプレートの初期値に戻す
+      （affection は character.json の affection.initial、無ければテンプレートの state.json）。
     """
     src = templates / char_id
     root = dest / char_id
@@ -182,9 +186,16 @@ def refresh_from_template(templates: Path, dest: Path, char_id: str, *, reset_af
     tmeta = json.loads((src / "character.json").read_text(encoding="utf-8"))
     meta = json.loads((root / "character.json").read_text(encoding="utf-8"))
     before = json.dumps(meta, ensure_ascii=False, sort_keys=True)
+    user_on = (meta.get("affection") or {}).get("enabled") if isinstance(meta.get("affection"), dict) else None
     for k in REFRESH_META_KEYS:
         if k in tmeta:
             meta[k] = tmeta[k]
+    if isinstance(tmeta.get("affection"), dict):
+        for k in LEGACY_AFFECTION_KEYS:
+            if k not in tmeta:
+                meta.pop(k, None)
+        if user_on is not None:
+            meta["affection"] = {**tmeta["affection"], "enabled": user_on}
     modes = dict(meta.get("emotion_modes") or {})
     for k, v in (tmeta.get("emotion_modes") or {}).items():
         modes.setdefault(k, v)
@@ -209,6 +220,11 @@ def refresh_from_template(templates: Path, dest: Path, char_id: str, *, reset_af
         keep("focus_cache/state.json")
         state_note = {"affection": [state.get("affection"), tstate.get("affection")],
                       "current_mode": [state.get("current_mode"), tstate.get("current_mode")]}
+        from .affection import pick, initial
+
+        if pick("initial", tmeta) is not None:
+            tstate = {**tstate, "affection": initial(tmeta)}
+            state_note["affection"][1] = tstate["affection"]
         for k in ("affection", "current_mode"):
             if k in tstate:
                 state[k] = tstate[k]
@@ -281,7 +297,6 @@ def scaffold(
                 "private_mode_unlocked": False,
                 "current_mode": "default",
                 "boredom": 0.0,
-                "affection": 0.3,
                 "curiosity_wait": 0.0,
                 "anxiety": 0.0,
                 "last_chat_time": 0,
@@ -309,6 +324,14 @@ def scaffold(
         "talk_screen": "vanilla",
         "sleep_words": DEFAULT_SLEEP_WORDS,
         "routes_file": "focus_cache/associative_routes.json",
+        # 好感度の段階（既定 OFF）。enabled を true にすると使う。affection はここに無く、最初に話した時に initial から始まる
+        "affection": {
+            "enabled": False,
+            "initial": DEFAULT_INITIAL,
+            "levels": [dict(lv) for lv in DEFAULT_LEVELS],
+            "growth": dict(DEFAULT_GROWTH),
+            "cheats": {},
+        },
     }
     (root / "character.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
     return root

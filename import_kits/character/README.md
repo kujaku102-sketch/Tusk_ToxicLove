@@ -34,6 +34,39 @@ new_char/                      ← フォルダ名はキャラID（英小文字�
 | `talk_screen` | 任意 | トーク画面の名前（`vanilla` など） |
 | `sleep_words` | 任意 | 蒸留のきっかけになる言葉 |
 | `icon` | 任意 | アイコン画像のファイル名（`icon.png` を置くなら書かなくていい） |
+| `affection` | 任意 | 好感度の段階。下を見て |
+
+## 好感度の段階（character.json の `affection`）
+
+話すほど距離が縮むキャラにしたい時に使う。雛形では OFF（`"enabled": false`）。キャラの一覧の ♡ でも切り替えられる。
+
+```json
+"affection": {
+  "enabled": true,
+  "initial": 0.12,
+  "levels": [
+    {"min": 0.0,  "label": "Lv.1 はじめまして", "tone": "まだ距離を置いて、なれなれしくしない。"},
+    {"min": 0.35, "label": "Lv.2 話し慣れてきた", "tone": "軽い冗談を少し足してよい。"},
+    {"min": 0.7,  "label": "Lv.3 気心の知れた仲", "tone": "くだけた言い方を自然に足してよい。"}
+  ],
+  "growth": {"per_message": 0.01, "per_day_max": 0.05},
+  "cheats": {}
+}
+```
+
+| 項目 | 中身 |
+| :--- | :--- |
+| `enabled` | ON/OFF |
+| `initial` | 好感度の初期値（0〜1）。最初に話しかけた時にここから始まる |
+| `levels[].min` | その段階に入る好感度（閾値） |
+| `levels[].label` | 段階の名前（キャラは口に出さない） |
+| `levels[].tone` | その段階の口調・距離感。毎ターン発言の前に添わる |
+| `levels[].mode` | 任意：その段階の基本の話し方モード（`emotion_modes` の名前） |
+| `levels[].heartbeat_directives` | 任意：その段階だけ、放っておかれた時の話しかけ方を上書き（`{"1": "…", "2": "…"}`） |
+| `growth.per_message` / `per_day_max` | 話しかけるたびに上がる量と、1日に上がる上限 |
+| `cheats` | 任意：合言葉 → 好感度。チャットにその言葉だけ打つとその値になる |
+
+`levels` を書かずに `enabled` だけ true にすると、控えめな共通の3段階を使う。
 
 ## ペルソナ（00_AGENT/00_PERSONA_*.md）
 
