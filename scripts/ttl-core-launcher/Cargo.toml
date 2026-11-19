@@ -1,0 +1,13 @@
+[package]
+name = "ttl-core"
+version = "0.1.0"
+edition = "2021"
+description = "配布物の ttl-core.exe：隣の core/ にある同梱 Python で `python -m ttl` を呼ぶだけ"
+
+[[bin]]
+name = "ttl-core"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = "z"
+strip = true
