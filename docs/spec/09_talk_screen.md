@@ -39,6 +39,14 @@
 | `--talk-name-color` | 発言者名の色 |
 | `--talk-time-color` | 時刻の色 |
 | `--talk-chip-bg` | 選択範囲メンションのチップ |
+| `--talk-head-bg` / `--talk-head-text` | トーク欄のヘッダー（既定は `--talk-accent` と白） |
+| `--talk-input-bar` / `--talk-input-bg` / `--talk-input-text` / `--talk-input-border` / `--talk-input-focus` / `--talk-send-bg` | 入力バー・入力欄・送信ボタン |
+| `--ui-rail` / `--ui-rail-icon` | 左端のバーとそのアイコン |
+| `--ui-list` / `--ui-list-active` / `--ui-list-text` | ルーム一覧（地・選択中・文字） |
+| `--ui-panel` / `--ui-sub` / `--ui-text` / `--ui-dim` / `--ui-line` / `--ui-focus` | 右画面とダイアログ（地・面・文字・薄い文字・線・強調） |
+| `--ui-log-bg` / `--ui-log-text` | 表面ログ |
+
+`--ui-*`（枠）は書かなければ既定のまま。書けば、そのトーク画面を使うルームを開いている間だけ枠の色も変わる（個チャならキャラごと、グループなら部屋ごと）。
 
 ```css
 /* talk_screens/iroha.css（例：白×虹×灰青色×オレンジ〜レッド） */

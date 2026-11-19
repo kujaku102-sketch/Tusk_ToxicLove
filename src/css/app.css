@@ -10,6 +10,11 @@
   --talk-head-bg: var(--talk-accent);
   --talk-head-text: #ffffff;
   --talk-input-bar: #eeeeee;
+  --talk-input-bg: #ffffff;
+  --talk-input-text: #334155;
+  --talk-input-border: #dce5ec;
+  --talk-input-focus: #ffb342;
+  --talk-send-bg: #bdbdbd;
   --talk-bubble-user-bg: #4a8ac6;
   --talk-bubble-user-text: #ffffff;
   --talk-bubble-char-bg: #4b5a6f;
@@ -28,6 +33,8 @@
   --ui-rail-hover: #5a6a81;
   --ui-list: #f3f7f8;
   --ui-list-active: #e1e7ec;
+  --ui-list-text: var(--ui-text);
+  --ui-rail-icon: #b4bdca;
   --ui-panel: #ffffff;
   --ui-sub: #f3f7f8;
   --ui-line: #cdd3dc;
@@ -80,7 +87,7 @@ ul { list-style: none; padding: 0; }
 .brand i { position: absolute; right: -2px; bottom: -2px; width: 12px; height: 12px; border-radius: 50%; background: var(--ui-danger); box-shadow: 0 0 0 2px var(--ui-rail); transition: background .3s; }
 .brand.ok i { background: var(--ui-ok); }
 
-.roomlist { background: var(--ui-list); border-right: 1px solid var(--ui-line); display: flex; flex-direction: column; min-height: 0; }
+.roomlist { color: var(--ui-list-text); background: var(--ui-list); border-right: 1px solid var(--ui-line); display: flex; flex-direction: column; min-height: 0; }
 .roomlist-head { height: 60px; flex: none; display: flex; align-items: center; justify-content: space-between; padding: 0 8px 0 16px; border-bottom: 1px solid var(--ui-line); font-size: 15px; }
 .roomlist-body { flex: 1; overflow-y: auto; padding-bottom: 10px; }
 .room-section { padding: 10px 16px 4px; font-size: 12px; color: var(--ui-dim); }
@@ -169,11 +176,11 @@ ul { list-style: none; padding: 0; }
 .mchip button { border: 0; background: none; padding: 2px 4px; border-radius: 50%; display: grid; place-items: center; color: var(--talk-name-color); }
 .mchip button:hover { color: var(--talk-accent); }
 .input-row { display: flex; align-items: flex-end; gap: 8px; }
-#text { flex: 1; min-width: 0; resize: none; border: 2px solid #dce5ec; border-radius: 20px; outline: none; background: #fff; font: inherit; color: #334155; line-height: 22px; padding: 5px 12px; max-height: 200px; }
-#text:focus-visible { border-color: #ffb342; }
+#text { flex: 1; min-width: 0; resize: none; border: 2px solid var(--talk-input-border); border-radius: 20px; outline: none; background: var(--talk-input-bg); font: inherit; color: var(--talk-input-text); line-height: 22px; padding: 5px 12px; max-height: 200px; }
+#text:focus-visible { border-color: var(--talk-input-focus); }
 .round { width: 36px; height: 36px; border-radius: 50%; border: 0; display: grid; place-items: center; flex: none; color: #fff; }
 .round .ic { width: 19px; height: 19px; }
-.send { background: #bdbdbd; transition: background .15s; }
+.send { background: var(--talk-send-bg); transition: background .15s; }
 .send:hover { background: var(--talk-accent); }
 .stop { background: var(--ui-danger); }
 .stop:hover { filter: brightness(1.08); }
@@ -211,7 +218,7 @@ ul { list-style: none; padding: 0; }
 .file-list { flex: 1; overflow-y: auto; padding: 0 6px 10px; font-size: 12px; }
 .file-list li { padding: 4px 8px; border-radius: 6px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .file-list li:hover { background: rgba(0, 0, 0, .05); }
-.file-list li.active { background: #fff; box-shadow: 0 0 0 1px var(--ui-line); font-weight: 700; }
+.file-list li.active { background: var(--ui-panel); box-shadow: 0 0 0 1px var(--ui-line); font-weight: 700; }
 .file-list li .dir { color: var(--ui-dim); font-weight: 400; }
 .file-list li.empty { color: var(--ui-dim); cursor: default; text-align: center; display: grid; place-items: center; }
 .editor-box { flex: 1; min-width: 0; display: flex; flex-direction: column; }
@@ -219,7 +226,7 @@ ul { list-style: none; padding: 0; }
 .editor-note { font-size: 11px; color: var(--ui-dim); padding: 3px 10px; border-top: 1px solid var(--ui-line); background: var(--ui-sub); }
 .editor-note:empty { display: none; }
 .fallback { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; outline: none; resize: none; padding: 8px 12px; font-family: var(--ui-mono); font-size: 13px; line-height: 1.5; tab-size: 4; white-space: pre; }
-.placeholder { position: absolute; inset: 0; display: grid; place-items: center; color: var(--ui-dim); font-size: 13px; text-align: center; padding: 20px; background: #fff; }
+.placeholder { position: absolute; inset: 0; display: grid; place-items: center; color: var(--ui-dim); font-size: 13px; text-align: center; padding: 20px; background: var(--ui-panel); }
 .placeholder:empty::before {
   content: ""; width: 56px; height: 70px; border-radius: 6px; opacity: .14;
   background: linear-gradient(var(--ui-text) 0 0) 12px 22px / 32px 3px no-repeat, linear-gradient(var(--ui-text) 0 0) 12px 32px / 26px 3px no-repeat,
@@ -285,7 +292,7 @@ button:focus-visible { outline: 2px solid var(--ui-focus); outline-offset: 2px; 
 
 /* ------------------------------------------------------------ 足した部品（ルーム設定・キャラ・設定・🎤・プレビュー） */
 .rail-fill { flex: 1; min-height: 8px; }
-.rail-btn { width: 40px; height: 40px; border: 0; border-radius: 12px; background: transparent; color: #8f99ab; display: grid; place-items: center; flex: none; }
+.rail-btn { width: 40px; height: 40px; border: 0; border-radius: 12px; background: transparent; color: var(--ui-rail-icon); display: grid; place-items: center; flex: none; }
 .rail-btn:hover { background: var(--ui-rail-hover); color: #fff; }
 
 .icon.bell { position: relative; color: var(--talk-accent) !important; }
@@ -318,7 +325,7 @@ button:focus-visible { outline: 2px solid var(--ui-focus); outline-offset: 2px; 
 
 /* 右画面：プレビュー・浮きピン */
 .editor-box { position: relative; }
-.viewer { position: absolute; inset: 0; overflow: auto; background: #fff; z-index: 2; }
+.viewer { position: absolute; inset: 0; overflow: auto; background: var(--ui-panel); color: var(--ui-text); z-index: 2; }
 .viewer.image { display: grid; place-items: center; background: repeating-conic-gradient(#f1f2f5 0 25%, #fff 0 50%) 0 0 / 16px 16px; cursor: zoom-in; }
 .viewer.image img { max-width: 100%; max-height: 100%; object-fit: contain; }
 .viewer.image.actual { place-items: start; cursor: zoom-out; }
@@ -381,8 +388,8 @@ input.narrow { flex: 0 0 120px; }
 
 .swatches { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
 .swatch { display: flex; flex-direction: column; align-items: center; gap: 4px; border: 0; background: none; padding: 2px; font-size: 11px; color: var(--ui-dim); }
-.swatch i { width: 46px; height: 32px; border-radius: 9px; background: linear-gradient(135deg, var(--sw-bubble) 0 38%, transparent 38%), var(--sw-bg); box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .1), inset -12px -10px 0 -4px var(--sw-accent); }
-.swatch.on i { box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .1), inset -12px -10px 0 -4px var(--sw-accent), 0 0 0 2px var(--ui-panel), 0 0 0 4px var(--ui-focus); }
+.swatch i { width: 46px; height: 32px; border-radius: 9px; background: linear-gradient(135deg, var(--sw-bubble) 0 38%, transparent 38%), var(--sw-bg); box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .1), inset 7px 0 0 var(--sw-rail, transparent), inset -12px -10px 0 -4px var(--sw-accent); }
+.swatch.on i { box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .1), inset 7px 0 0 var(--sw-rail, transparent), inset -12px -10px 0 -4px var(--sw-accent), 0 0 0 2px var(--ui-panel), 0 0 0 4px var(--ui-focus); }
 .swatch.on span { color: var(--ui-text); font-weight: 700; }
 
 .char-list { margin: 12px 20px 0; display: flex; flex-direction: column; gap: 4px; max-height: 52vh; overflow-y: auto; }
@@ -443,6 +450,10 @@ dialog .set-body input:not([type=radio]):not([type=checkbox]):not([type=color]) 
 .ts-var input { margin: 0 !important; padding: 4px 6px !important; font-size: 12px; }
 .ts-var input[type=color] { width: 32px !important; height: 28px; padding: 1px !important; flex: none; }
 .ts-var input:not([type=color]) { flex: 1; width: auto !important; min-width: 0; }
+.ts-var.inherit input[type=color] { opacity: .45; }
+.ts-sep { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; color: var(--ui-dim); margin-top: 8px; }
+.ts-sep::after { content: ""; flex: 1; height: 1px; background: var(--ui-line); }
+.ts-sep .ic { width: 16px; height: 16px; }
 .ok { animation: okflash 1.2s; }
 .bad { animation: badflash 1.2s; }
 @keyframes okflash { 0%, 40% { box-shadow: 0 0 0 2px var(--ui-ok); } }

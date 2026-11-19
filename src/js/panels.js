@@ -32,6 +32,7 @@ function swatch(name, active, onPick) {
   b.style.setProperty("--sw-bg", v["--talk-bg"] || "#f5f6f8");
   b.style.setProperty("--sw-accent", v["--talk-accent"] || "#4a7bd0");
   b.style.setProperty("--sw-bubble", v["--talk-bubble-char-bg"] || "#fff");
+  b.style.setProperty("--sw-rail", v["--ui-rail"] || UI_DEFAULTS["--ui-rail"] || "#4b5a6f");
   b.append(el("i"), el("span", null, name));
   b.onclick = () => onPick(name, b);
   return b;
@@ -480,7 +481,17 @@ const TS_VARS = [
   ["--talk-font-body", "text"], ["--talk-font-name", "text"],
   ["--talk-name-color", "color"], ["--talk-time-color", "color"], ["--talk-chip-bg", "color"],
   ["--talk-head-bg", "color"], ["--talk-head-text", "color"], ["--talk-input-bar", "color"],
+  ["--talk-input-bg", "color"], ["--talk-input-text", "color"], ["--talk-input-border", "color"],
+  ["--talk-input-focus", "color"], ["--talk-send-bg", "color"],
+  // 枠（左端のバー・ルーム一覧・右画面・ダイアログ）。書かなければ app.css の既定のまま
+  ["--ui-rail", "color"], ["--ui-rail-icon", "color"],
+  ["--ui-list", "color"], ["--ui-list-active", "color"], ["--ui-list-text", "color"],
+  ["--ui-panel", "color"], ["--ui-sub", "color"], ["--ui-text", "color"], ["--ui-dim", "color"],
+  ["--ui-line", "color"], ["--ui-focus", "color"], ["--ui-log-bg", "color"], ["--ui-log-text", "color"],
 ];
+// 既定値（app.css の値）。トーク画面が読み込まれる前に覚えておき、書いていない項目の見本にする
+const UI_DEFAULTS = {};
+for (const [k] of TS_VARS) UI_DEFAULTS[k] = getComputedStyle(document.documentElement).getPropertyValue(k).trim();
 const tse = { name: null, base: {}, vars: {}, creating: false };
 
 async function loadScreenEditor() {
@@ -499,20 +510,29 @@ function editScreen(name, creating) {
   document.querySelector(".ts-name").hidden = !creating;
   $("ts-err").textContent = "";
   const box = $("ts-vars");
-  box.replaceChildren(...TS_VARS.map(([key, kind]) => {
-    const row = el("label", "ts-var");
+  const rows = [];
+  for (const [key, kind] of TS_VARS) {
+    if (key === "--ui-rail") {  // ここから下は枠
+      const sep = el("div", "ts-sep");
+      sep.append(icon("side"));
+      sep.title = "枠";
+      rows.push(sep);
+    }
+    const row = el("label", "ts-var" + (!tse.vars[key] ? " inherit" : ""));
     row.title = key;
-    const short = key.replace("--talk-", "");
+    const short = key.replace(/^--(talk|ui)-/, "");
     row.append(el("span", "mono", short));
     const val = tse.vars[key] || "";
+    const shown = val || UI_DEFAULTS[key] || "";
     if (kind === "color") {
       const c = el("input");
       c.type = "color";
-      c.value = toHex(val);
+      c.value = toHex(shown);
       const t = el("input", "mono");
       t.value = val;
-      c.oninput = () => { t.value = c.value; setVar(key, c.value); };
-      t.onchange = () => { c.value = toHex(t.value); setVar(key, t.value.trim()); };
+      t.placeholder = shown;
+      c.oninput = () => { t.value = c.value; row.classList.remove("inherit"); setVar(key, c.value); };
+      t.onchange = () => { c.value = toHex(t.value || shown); row.classList.toggle("inherit", !t.value.trim()); setVar(key, t.value.trim()); };
       row.append(c, t);
     } else {
       const t = el("input", "mono wide");
@@ -520,8 +540,9 @@ function editScreen(name, creating) {
       t.onchange = () => setVar(key, t.value.trim());
       row.append(t);
     }
-    return row;
-  }));
+    rows.push(row);
+  }
+  box.replaceChildren(...rows);
   preview();
 }
 
