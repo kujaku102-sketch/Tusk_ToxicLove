@@ -8,7 +8,7 @@ API キーは環境変数 ANTHROPIC_API_KEY だけ [A8]。
 from __future__ import annotations
 
 import os
-from typing import Any, AsyncIterator
+from typing import Any, AsyncIterator, Optional
 
 from .. import errors
 from . import Delta, SessionSpec, ToolCall, ToolResult, ToolSpec
@@ -159,7 +159,8 @@ class AnthropicSession:
                            "is_error": r.is_error})
         return blocks
 
-    async def send(self, text: str, tools: list[ToolSpec]) -> AsyncIterator[Delta]:
+    async def send(self, text: str, tools: list[ToolSpec], force_tool: Optional[str] = None) -> AsyncIterator[Delta]:
+        # force_tool は使わない（Claude は頼まれたツールをちゃんと呼ぶ。tool_choice で縛ると thinking とぶつかる）
         self.messages.append({"role": "user", "content": text})
         async for d in self._run(tools):
             yield d

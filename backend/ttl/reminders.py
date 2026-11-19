@@ -73,6 +73,25 @@ def parse_when(text: str, now: Optional[datetime] = None) -> datetime:
     raise ValueError(f"時刻が読めない: {text}（例：30分後 / 21:00 / 明日 8:00 / 2026-11-20 09:30）")
 
 
+# 「30分後に言って」「8時に起こして」のような頼みごとを見つける（対話モデルが set_reminder を
+# 呼ばずに「言ってあげる」とだけ返すのを防ぐため、kernel がそのメッセージで set_reminder を必ず呼ばせる）
+_ASK_WHEN = re.compile(
+    r"[\d０-９一二三四五六七八九十半]+\s*(?:秒|分|時間|日)\s*(?:後|ご|経った|たった)"
+    r"|[\d０-９]{1,2}\s*(?:時|[:：][\d０-９]{2})"
+    r"|\+\s*\d+\s*[smhd]\b"
+    r"|明日の?朝|あしたの?朝"
+)
+_ASK_VERB = re.compile(
+    r"(?:言って|いって|起こして|おこして|教えて|知らせて|リマインドして|通知して|声かけて|呼んで|思い出させて)"
+    r"(?:ね|よ|な|ほしい|欲しい|くれ|ください|下さい|ちょうだい|[!！。♡〜ー~]|\s|$)"
+    r"|リマインド(?:よろしく|お願い|頼む)?\s*[!！。]?\s*$"
+)
+
+
+def looks_like_reminder_request(text: str) -> bool:
+    return bool(_ASK_WHEN.search(text) and _ASK_VERB.search(text))
+
+
 @dataclass
 class Reminder:
     reminder_id: str

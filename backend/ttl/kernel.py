@@ -17,6 +17,7 @@ from typing import Any, Awaitable, Callable, Optional
 
 from . import characters as chars_mod
 from . import context, errors, memory
+from . import reminders as reminders_mod
 from .adapters import AdapterRegistry, ProviderSession, SessionSpec, ToolResult
 from .characters import Character, CharacterRegistry
 from .paths import Paths
@@ -427,6 +428,12 @@ class Kernel:
         private = room.kind == "private" and bool(state.get("private_mode_unlocked"))
         pipes.denied_scopes = set() if private else {"PRIVATE_CORE"}
         hint_block = pipes.bookmark_hint.format_hint_block(pipes.find_bookmark_hints(heard))
+        toolbox = self._toolbox(turn, char)
+        tools = toolbox.specs_for(kind, auto=room.purpose == "custom" and room.model == "auto")
+        # 「30分後に言って」は set_reminder を必ず呼ばせる（対話モデルは呼ばずに「言ってあげる」とだけ返しがち）
+        force_tool = "set_reminder" if any(t.name == "set_reminder" for t in tools) and any(
+            m.get("kind") == "user" and reminders_mod.looks_like_reminder_request(str(m.get("text", ""))) for m in new_msgs
+        ) else None
         prompt = f"{hint_block}\n\n{heard}" if hint_block else heard
 
         turn_id = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:4]
@@ -436,13 +443,11 @@ class Kernel:
             tag_deltas=char.meta.get("emotion_tags"), extra_filters=char.surface_filters,
             on_mode=lambda m: memory.set_mode(char, m),
         )
-        toolbox = self._toolbox(turn, char)
-        tools = toolbox.specs_for(kind, auto=room.purpose == "custom" and room.model == "auto")
         self.surface.write({"type": "turn_start", "room_id": room.room_id, "turn_id": turn_id,
                             "speaker": char.character_id, "speaker_name": char.display_name})
         reason = "done"
         try:
-            stream = live.session.send(prompt, tools)
+            stream = live.session.send(prompt, tools, force_tool=force_tool)
             for _ in range(MAX_TOOL_ROUNDS):
                 calls = []
                 async for d in stream:

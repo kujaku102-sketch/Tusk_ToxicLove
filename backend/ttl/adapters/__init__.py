@@ -62,7 +62,9 @@ class Delta:
 
 
 class ProviderSession(Protocol):
-    def send(self, text: str, tools: list[ToolSpec]) -> AsyncIterator[Delta]: ...
+    def send(self, text: str, tools: list[ToolSpec], force_tool: Optional[str] = None) -> AsyncIterator[Delta]:
+        """force_tool：このメッセージでそのツールを必ず呼ばせる（できるアダプタだけ。できなければ無視）。"""
+        ...
 
     def send_tool_results(self, results: list[ToolResult], tools: list[ToolSpec]) -> AsyncIterator[Delta]: ...
 
