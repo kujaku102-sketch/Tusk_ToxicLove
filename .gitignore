@@ -14,3 +14,4 @@ keys.env
 
 # Monaco の同梱分（scripts/fetch_monaco.py で置く）と Tauri のビルド物
 src/vendor/
+scripts/ttl-core-launcher/target/
