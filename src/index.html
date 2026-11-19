@@ -54,6 +54,8 @@
   <symbol id="i-puzzle" viewBox="0 0 24 24"><path d="M5 8h3.5a2 2 0 1 1 4 0H16v3.5a2 2 0 1 1 0 4V19H5v-3.5a2 2 0 1 0 0-4z"/></symbol>
   <symbol id="i-cloud" viewBox="0 0 24 24"><path d="M7 18.5h10.5a4 4 0 0 0 .6-8 6 6 0 0 0-11.6 1.6A3.3 3.3 0 0 0 7 18.5z"/></symbol>
   <symbol id="i-sync" viewBox="0 0 24 24"><path d="M4.5 12a7.5 7.5 0 0 1 13-5.1M19.5 12a7.5 7.5 0 0 1-13 5.1"/><path d="M17.5 3v4h-4M6.5 21v-4h4"/></symbol>
+  <symbol id="i-pen" viewBox="0 0 24 24"><path d="M15.5 5.5l3 3L8 19H5v-3z"/><path d="M13.5 7.5l3 3"/></symbol>
+  <symbol id="i-shapes" viewBox="0 0 24 24"><circle cx="7.5" cy="7.5" r="3.5"/><rect x="13" y="13" width="7" height="7" rx="1"/><path d="M17 3.5l3.5 6h-7z"/><path d="M4 20l6-6"/></symbol>
   <symbol id="i-import" viewBox="0 0 24 24"><path d="M12 4v11M7.5 10.5 12 15l4.5-4.5M5 19.5h14"/></symbol>
   <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5.5A1.5 1.5 0 0 0 14.5 4h-9A1.5 1.5 0 0 0 4 5.5v9A1.5 1.5 0 0 0 5.5 16H8"/></symbol>
   <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="10" rx="2"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/></symbol>
@@ -238,6 +240,7 @@
     </div>
   </form>
   <form id="form-import" class="char-new" method="dialog" hidden>
+    <label class="drop-zone pick-dir" title="フォルダを選ぶ・落とす"><svg class="ic"><use href="#i-folder"/></svg><input type="file" hidden></label>
     <label class="pick"><svg class="ic"><use href="#i-import"/></svg><input name="path" required placeholder="フォルダのパス" autocomplete="off"></label>
     <div class="err" id="ni-err"></div>
     <div class="dlg-btns">
@@ -264,6 +267,7 @@
       <button data-set="memory" title="記憶の保管庫"><svg class="ic"><use href="#i-cloud"/></svg></button>
       <button data-set="ext" title="拡張機能"><svg class="ic"><use href="#i-puzzle"/></svg></button>
       <button data-set="screens" title="トーク画面"><svg class="ic"><use href="#i-palette"/></svg></button>
+      <button data-set="icons" title="アイコン"><svg class="ic"><use href="#i-shapes"/></svg></button>
       <span class="grow"></span>
       <button id="set-close" title="閉じる"><svg class="ic"><use href="#i-x"/></svg></button>
     </nav>
@@ -317,7 +321,16 @@
         </form>
         <div class="err" id="mem-err"></div>
       </div>
-      <div data-pane="ext" hidden><ul id="ext-list" class="kv-list"></ul></div>
+      <div data-pane="ext" hidden>
+        <ul id="ext-list" class="kv-list"></ul>
+        <div class="err"></div>
+        <div class="dlg-btns"><label class="icon pick-dir" title="フォルダから取り込む"><svg class="ic"><use href="#i-import"/></svg><input type="file" hidden></label></div>
+      </div>
+      <div data-pane="icons" hidden>
+        <div id="ui-icon-grid" class="ui-icon-grid"></div>
+        <div class="err" id="ui-icon-err"></div>
+        <div class="dlg-btns"><label class="icon pick-dir" title="SVG のフォルダから取り込む"><svg class="ic"><use href="#i-import"/></svg><input type="file" hidden></label></div>
+      </div>
       <div data-pane="screens" hidden>
         <div class="row">
           <div id="ts-list" class="swatches grow"></div>
@@ -327,6 +340,8 @@
         <div id="ts-vars" class="ts-vars"></div>
         <div class="err" id="ts-err"></div>
         <div class="dlg-btns">
+          <label class="icon pick-dir" title="CSS のフォルダから取り込む"><svg class="ic"><use href="#i-import"/></svg><input type="file" hidden></label>
+          <span class="grow"></span>
           <button id="ts-reset" class="plain" title="元に戻す"><svg class="ic"><use href="#i-refresh"/></svg></button>
           <button id="ts-save" class="primary">保存</button>
         </div>
@@ -369,6 +384,7 @@
 <script src="js/dialogs.js"></script>
 <script src="js/panels.js"></script>
 <script src="js/voice.js"></script>
+<script src="js/assets.js"></script>
 <script src="js/main.js"></script>
 </body>
 </html>

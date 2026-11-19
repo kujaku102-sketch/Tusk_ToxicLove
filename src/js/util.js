@@ -49,9 +49,20 @@ function colorOf(key) {
   return COLORS[h % COLORS.length];
 }
 
-function avatar(key, label, cls) {
+// 絵があれば絵（src を渡さなければキャラの絵を探す）、無ければ頭文字に色
+function avatar(key, label, cls, src) {
   const e = el("div", "avatar" + (cls ? " " + cls : ""), (label || key || "?").trim().slice(0, 1));
   e.style.background = key === "user" ? "#8792a2" : colorOf(key);
+  if (src === undefined && key !== "user" && typeof charIconSrc === "function") src = charIconSrc(key);
+  if (src) {
+    const img = el("img");
+    img.alt = "";
+    img.draggable = false;
+    img.src = src;
+    img.onerror = () => { img.remove(); e.classList.remove("pic"); };
+    e.classList.add("pic");
+    e.append(img);
+  }
   return e;
 }
 

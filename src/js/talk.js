@@ -20,7 +20,7 @@ function renderRooms() {
 
 function roomAvatar(r, cls) {
   if (r.kind === "private") return avatar(r.members[0], charName(r.members[0]), cls);
-  return avatar(r.room_id, r.display_name, "group" + (cls ? " " + cls : ""));
+  return avatar(r.room_id, r.display_name, "group" + (cls ? " " + cls : ""), roomIconSrc(r));
 }
 
 async function refreshRooms() {

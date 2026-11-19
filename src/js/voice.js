@@ -125,6 +125,11 @@ function setupAttachInput() {
     e.preventDefault();
     depth = 0;
     talk.classList.remove("dropping");
+    const entries = droppedEntries(e.dataTransfer);  // フォルダならキャラ・拡張などの取り込み
+    if (entries.some((x) => x.isDirectory)) {
+      await importBundle(await readEntries(entries));
+      return;
+    }
     const ttl = e.dataTransfer.getData("application/x-ttl-file");
     if (ttl) {
       const f = JSON.parse(ttl);

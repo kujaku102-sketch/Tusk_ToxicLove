@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable, Optional
 
 from . import characters as chars_mod
-from . import context, errors, memory
+from . import bundles, context, errors, memory
 from .extensions import ExtensionHost
 from . import reminders as reminders_mod
 from .adapters import AdapterRegistry, ProviderSession, SessionSpec, ToolResult
@@ -145,6 +145,7 @@ class Kernel:
         for r in self.rooms.list():
             d = r.to_json()
             d["busy"] = r.room_id in self.runs
+            d["icon_v"] = self.room_icon_version(r)
             out.append(d)
         return out
 
@@ -160,8 +161,15 @@ class Kernel:
                                 "adapter": c.adapter_id, "enabled": c.character_id in enabled,
                                 "model_chat": c.model_for("chat"), "model_work": c.model_for("work"),
                                 "aliases": c.aliases, "talk_screen": c.meta.get("talk_screen"),
-                                "icon": c.meta.get("icon")})
+                                "icon": c.meta.get("icon"),
+                                "icon_v": bundles.icon_version(bundles.char_icon_file(c.root, c.meta))})
         return out
+
+    def room_icon_version(self, room: Room) -> Optional[int]:
+        if room.kind == "private":
+            c = self.registry.get(room.members[0]) if room.members else None
+            return bundles.icon_version(bundles.char_icon_file(c.root, c.meta)) if c else None
+        return bundles.icon_version(bundles.room_icon_file(self.paths.rooms, room.icon))
 
     def find_room(self, name: str) -> Optional[Room]:
         """ルームID か、キャラ名（→ そのキャラの個チャ）で引く。"""
@@ -202,8 +210,10 @@ class Kernel:
             await self.sessions.pop(key).session.close()
         for key in [k for k in self.pipes if k[1] == room_id]:
             del self.pipes[key]
+        icon = room.icon
         ok = self.rooms.delete(room_id)
         if ok:
+            bundles.set_room_icon(self.paths.rooms, room_id, None) if icon else None
             self.emit("room.deleted", {"room_id": room_id})
         return ok
 

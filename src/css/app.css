@@ -443,3 +443,32 @@ dialog .set-body input:not([type=radio]):not([type=checkbox]):not([type=color]) 
 .md-body li > input[type=checkbox] { margin: 0 6px 0 -1.3em; vertical-align: -1px; }
 .md-body li:has(> input[type=checkbox]) { list-style: none; }
 .set-body form > *, #dlg-chars form.char-new .row > * { margin-left: 0 !important; margin-right: 0 !important; }
+
+/* ------------------------------------------------------------ アイコンの絵・差し替え・フォルダ取り込み */
+.avatar { position: relative; overflow: hidden; }
+.avatar.pic { color: transparent; }
+.avatar > img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.av-edit { position: relative; display: inline-grid; flex: none; cursor: pointer; border-radius: 50%; }
+.av-edit .av-pen { position: absolute; inset: 0; display: grid; place-items: center; border-radius: inherit; background: rgba(0, 0, 0, .45); color: #fff; opacity: 0; transition: opacity .12s; pointer-events: none; }
+.av-edit .av-pen .ic { width: 16px; height: 16px; }
+.av-edit:hover .av-pen, .av-edit.over .av-pen { opacity: 1; }
+.av-edit.over .avatar { box-shadow: 0 0 0 2px var(--ui-focus); }
+.av-edit.busy .av-pen { opacity: 1; animation: breathe 1s ease-in-out infinite; }
+.av-edit.bad .avatar { box-shadow: 0 0 0 2px var(--ui-danger); }
+.av-clear { position: absolute; top: -4px; right: -4px; width: 18px; height: 18px; border-radius: 50%; border: none; padding: 0; display: none; place-items: center; background: var(--ui-panel); color: var(--ui-text); box-shadow: 0 0 0 1px var(--ui-line); cursor: pointer; }
+.av-clear .ic { width: 12px; height: 12px; stroke-width: 2.4; }
+.av-edit:hover .av-clear, .ui-icon:hover .av-clear { display: grid; }
+#rs-avatar .av-edit .avatar, #rs-avatar .av-edit { border-radius: inherit; }
+
+.ui-icon-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); gap: 6px; margin-top: 4px; }
+.ui-icon { position: relative; display: grid; place-items: center; height: 44px; border-radius: 10px; cursor: pointer; color: var(--ui-text); }
+.ui-icon:hover { background: var(--ui-sub); }
+.ui-icon.custom { box-shadow: inset 0 0 0 2px var(--ui-focus); }
+.ui-icon .av-clear { top: 2px; right: 2px; }
+
+.pick-dir { cursor: pointer; }
+.drop-zone { display: grid; place-items: center; height: 96px; border: 2px dashed var(--ui-line); border-radius: 14px; color: var(--ui-dim); margin-bottom: 10px; }
+.drop-zone:hover { border-color: var(--ui-focus); color: var(--ui-focus); }
+.drop-zone .ic { width: 34px; height: 34px; stroke-width: 1.4; }
+body.importing { cursor: progress; }
+body.importing #app { opacity: .7; }

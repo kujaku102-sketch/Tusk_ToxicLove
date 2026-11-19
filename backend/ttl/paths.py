@@ -118,13 +118,18 @@ class Paths:
         return self.user_data / "extensions"
 
     @property
+    def ui_icons(self) -> Path:
+        """画面のアイコンの差し替え（ui_icons/<名前>.svg）。同じ名前の組み込みより先に使う。"""
+        return self.user_data / "ui_icons"
+
+    @property
     def talk_screen_templates(self) -> Path:
         return _default_talk_screens()
 
     def ensure(self) -> None:
         """インストール時（初回起動時）にワークスペースとユーザーデータを作る [C6]。"""
         for p in (self.user_data, self.characters, self.rooms, self.runtime, self.workspace, self.talk_screens,
-                  self.extensions):
+                  self.extensions, self.ui_icons):
             p.mkdir(parents=True, exist_ok=True)
         # 配布するトーク画面は、無い時だけ置く（ユーザーが編集したものは上書きしない）
         if self.talk_screen_templates.is_dir():

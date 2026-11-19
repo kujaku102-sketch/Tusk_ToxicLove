@@ -161,6 +161,20 @@ async def dispatch(kernel: Kernel, cmd: str, args: dict[str, Any]) -> Any:
         except voice.VoiceError as exc:
             raise ValueError(f"M330 {exc}") from None
         return {"text": text}
+    if cmd == "icon.set":
+        return _icon_set(kernel, args)
+    if cmd == "ui_icons.list":
+        from . import bundles
+
+        return bundles.ui_icons(kernel.paths.ui_icons)
+    if cmd == "ui_icons.save":
+        from . import bundles
+
+        bundles.save_ui_icon(kernel.paths.ui_icons, args["name"], args.get("svg"))
+        kernel.emit("ui_icons.changed", {"names": [args["name"]]})
+        return {"ok": True}
+    if cmd == "bundle.import":
+        return await _bundle_import(kernel, args)
     if cmd == "extension.list":
         return kernel.ext.list()
     if cmd == "extension.set":
@@ -171,6 +185,55 @@ async def dispatch(kernel: Kernel, cmd: str, args: dict[str, Any]) -> Any:
         kernel.ext = type(kernel.ext).load(kernel.paths.extensions, enabled)
         return kernel.ext.list()
     raise ValueError(f"unknown_command:{cmd}")
+
+
+# ---------------------------------------------------------------- アイコン・フォルダごと取り込み
+
+def _icon_set(kernel: Kernel, args: dict[str, Any]) -> dict[str, Any]:
+    """キャラ（character_id）かグループ（room_id）のアイコンを置く。data が無ければ消して頭文字に戻す。"""
+    from . import bundles
+    from .characters import load_character
+
+    data = args.get("data") or None
+    if args.get("character_id"):
+        cid = args["character_id"]
+        char = load_character(kernel.paths.characters / cid) if re.match(r"^[A-Za-z0-9_-]+$", cid) else None
+        if char is None:
+            raise ValueError(f"not_found:{cid}")
+        name = bundles.set_char_icon(char.root, data)
+        live = kernel.registry.get(cid)
+        if live is not None:
+            live.meta["icon"] = name
+        room = kernel.rooms.get(f"dm:{cid}")
+        if room is not None:
+            room.icon = name
+        kernel.emit("icon.updated", {"character_id": cid})
+        return {"icon": name}
+    room = kernel.rooms.get(args.get("room_id") or "")
+    if room is None:
+        raise ValueError(f"not_found:{args.get('room_id')}")
+    if room.kind == "private":
+        return _icon_set(kernel, {"character_id": room.members[0], "data": data})
+    name = bundles.set_room_icon(kernel.paths.rooms, room.room_id, data)
+    kernel.rooms.update(room.room_id, {"icon": name}, known=None)
+    kernel.emit("icon.updated", {"room_id": room.room_id})
+    return {"icon": name}
+
+
+async def _bundle_import(kernel: Kernel, args: dict[str, Any]) -> dict[str, Any]:
+    """フォルダごと取り込む。画面からは files（[{path, data}]）、CUI やローカルからは path。"""
+    from pathlib import Path
+
+    from . import bundles
+
+    enable = args.get("enable", True)
+    if args.get("files"):
+        added = await asyncio.to_thread(bundles.import_upload, kernel, args["files"], enable)
+    else:
+        added = await asyncio.to_thread(bundles.import_folder, kernel, Path(args["path"]).expanduser(), enable)
+    if any(a["kind"] == "character" for a in added):
+        kernel.emit("characters.changed", {"added": [a["id"] for a in added if a["kind"] == "character"]})
+    return {"added": added}
 
 
 # ---------------------------------------------------------------- 画面の設定・トーク画面（docs/spec/09）
@@ -388,6 +451,23 @@ def create_app(kernel: Kernel) -> Starlette:
         return Response(p.read_text(encoding="utf-8"), media_type="text/css; charset=utf-8",
                         headers={"Cache-Control": "no-cache"})
 
+    async def rest_icon(req: Request) -> Response:
+        from . import bundles
+        from .characters import load_character
+
+        kind, key = req.path_params["kind"], req.path_params["key"]
+        p = None
+        if kind == "char" and re.match(r"^[A-Za-z0-9_-]+$", key):
+            c = load_character(kernel.paths.characters / key)
+            p = bundles.char_icon_file(c.root, c.meta) if c else None
+        elif kind == "room":
+            room = kernel.rooms.get(key)
+            p = bundles.room_icon_file(kernel.paths.rooms, room.icon) if room and room.kind == "group" else None
+        if p is None:
+            return Response(status_code=404)
+        return Response(p.read_bytes(), media_type=bundles.IMAGE_EXTS[p.suffix.lower()],
+                        headers={"Cache-Control": "max-age=31536000"})
+
     async def root(_: Request) -> RedirectResponse:
         return RedirectResponse("/gui/")
 
@@ -402,6 +482,7 @@ def create_app(kernel: Kernel) -> Starlette:
         Route("/api/health", rest_health),
         Route("/api/gui/config", rest_gui_config),
         Route("/api/talk_screens/{name}", rest_talk_screen),
+        Route("/api/icons/{kind}/{key}", rest_icon),
         Route("/api/rooms", rest_rooms),
         Route("/api/rooms/{room_id:path}/history", rest_history),
         Route("/api/rooms/{room_id:path}/post", rest_post, methods=["POST"]),

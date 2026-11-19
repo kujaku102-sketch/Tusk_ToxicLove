@@ -14,6 +14,7 @@ Core.onOpen = async () => {
   try {
     const cfg = await Core.call("gui.config");
     startEditor(cfg.monaco_base ? [Core.url(cfg.monaco_base)] : []);
+    applyUiIcons();
     state.chars = await Core.call("character.list");
     await refreshRooms();
     const want = state.current || load("room");
@@ -96,6 +97,10 @@ Core.onEvent = (ev, d) => {
   } else if (ev === "reminder.fired") {
     addSys(rid, "bell", d.text);
     refreshReminders();
+  } else if (ev === "icon.updated" || ev === "characters.changed") {
+    refreshIcons();
+  } else if (ev === "ui_icons.changed") {
+    applyUiIcons();
   } else if (ev === "room.updated" || ev === "room.deleted") {
     refreshRooms().then(() => {
       if (!roomOf(state.current) && state.rooms[0]) selectRoom(state.rooms[0].room_id);

@@ -55,7 +55,7 @@ async function openRoomSettings() {
   $("rs-err").textContent = "";
   const group = r.kind === "group";
   for (const n of document.querySelectorAll("#dlg-rs .group-only")) n.hidden = !group;
-  $("rs-avatar").replaceChildren(roomAvatar(r));
+  $("rs-avatar").replaceChildren(editAvatar(roomAvatar(r), { room_id: r.room_id }));
   const name = $("rs-name");
   name.value = r.display_name;
   name.readOnly = !group;
@@ -193,7 +193,7 @@ async function renderChars() {
       sw.classList.remove("busy");
     };
     sw.append(box, el("i"));
-    li.append(avatar(c.character_id, charName(c.character_id)), info, sw);
+    li.append(editAvatar(avatar(c.character_id, charName(c.character_id)), { character_id: c.character_id }), info, sw);
     return li;
   }));
 }
@@ -249,13 +249,9 @@ async function createChar(ev) {
 async function importChar(ev) {
   ev.preventDefault();
   const path = new FormData($("form-import")).get("path").trim();
-  try {
-    const res = await Core.call("character.import", { path, enable: true });
-    showCharForm(null);
-    await renderChars();
-    await refreshRooms();
-    selectRoom(`dm:${res.character_id}`);
-  } catch (e) { $("ni-err").textContent = e.message; }
+  $("ni-err").textContent = "";
+  const added = await importPath(path, $("ni-err"));
+  if (added.length) showCharForm(null);
 }
 
 // ------------------------------------------------------------ 設定
@@ -270,7 +266,7 @@ function setTab(name) {
   for (const b of document.querySelectorAll(".set-tabs [data-set]")) b.classList.toggle("active", b.dataset.set === name);
   for (const p of document.querySelectorAll(".set-body [data-pane]")) p.hidden = p.dataset.pane !== name;
   store("setTab", name);
-  const load = { keys: loadKeys, general: loadGeneral, cmd: loadCmd, ws: loadWs, memory: loadMemory, ext: loadExt, screens: loadScreenEditor }[name];
+  const load = { keys: loadKeys, general: loadGeneral, cmd: loadCmd, ws: loadWs, memory: loadMemory, ext: loadExt, screens: loadScreenEditor, icons: loadUiIcons }[name];
   if (load) load().catch((e) => console.warn("[TTL]", e));
 }
 

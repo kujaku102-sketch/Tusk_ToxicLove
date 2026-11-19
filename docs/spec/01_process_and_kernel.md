@@ -92,6 +92,9 @@ flowchart LR
 | `keys.status` / `keys.set` | — / `name`, `value` | API キーが入っているか（値は返さない、末尾4文字だけ）・保存（`ttl setup` と同じ置き場。空で消す） |
 | `voice.transcribe` | `data`（data: URL か base64）, `mime` | 🎤 の音声を文字にする（Gemini、`voice.model`、失敗は M330）。文字は画面が入力欄に入れる |
 | `extension.list` / `extension.set` | — / `extension_id`, `enabled` | 拡張機能の一覧（宣言の問題も）と有効化（06 §3） |
+| `icon.set` | `character_id` か `room_id`, `data`（data: URL、png/jpg/webp/gif、2MB まで。null で消す） | キャラ（キャラフォルダの `icon.<拡張子>`、character.json の `icon`）・グループ（`rooms/icons/<room_id>.<拡張子>`）のアイコン。個チャはキャラのアイコン。絵は REST `/api/icons/char/<id>`・`/api/icons/room/<id>`、一覧の `icon_v`（更新時刻）が変われば読み直す。キャラフォルダに `icon.png` などを置くだけでも効く |
+| `ui_icons.list` / `ui_icons.save` | — / `name`, `svg`（null で組み込みに戻す） | 画面の線画アイコンの差し替え（ユーザーデータの `ui_icons/<名前>.svg`、名前は組み込みの `i-<名前>` と同じ）。script・href・外の参照は断る。画面側でも線と形の要素だけ写す |
+| `bundle.import` | `files`（[{`path`, `data`}]、50MB まで）か `path`, `enable` | フォルダごと取り込む。`character.json` → キャラ（有効化）、`extension.json` → 拡張（有効化はしない）、`*.css` → トーク画面、`*.svg` → 画面のアイコン。キャラ・拡張のフォルダが並んだフォルダもまとめて入る。返り値 `added`：[{`kind`, `id`}] |
 | `gui.config` | — | 画面が最初に聞くこと（`monaco_base`：手元の Monaco の置き場、無ければ null。`workspace`：既定のワークスペースの絶対パス。`workspaces`：名前 → 絶対パス）。Tauri の殻はカーネルと別オリジンなので REST でなくこれを使う |
 
 **カーネル → クライアント（イベント）**
@@ -103,6 +106,7 @@ flowchart LR
 | `turn.end` | `turn_id`, `reason`（`done` / `cancel` / `error`） |
 | `artifact.open` | キャラが `open_in_artifact` を呼んだ時（`path`, `range?`, `room_id`, `workspace`） |
 | `room.updated` / `room.deleted` | `room.update` / `room.delete` の後（中身はルーム定義 / `room_id`） |
+| `icon.updated` / `characters.changed` / `ui_icons.changed` | アイコンを変えた（`character_id` か `room_id`）/ 取り込みでキャラが増えた（`added`）/ 画面のアイコンを差し替えた（`names`） |
 | `approval.request` | `request_id`, `timeout_sec`, `command`, `cwd`, `character_id`, `room_id`（`tools.run_cmd.policy = ask` の時） |
 | `approval.done` | `request_id`, `approved`, `room_id`（答え・時間切れのどちらでも出る。画面は確認ダイアログを閉じる） |
 | `reminder.fired` | `reminder_id`, `room_id`, `character_id`, `text`, `late` |
@@ -136,6 +140,8 @@ ttl char list | enable <id> | disable <id> | new <id>
 ttl room set <id> key=value...    # 部屋の設定を変える（room.update と同じ）
 ttl room rm <id>                  # グループを消す
 ttl workspace list | add <名前> <絶対パス> | rm <名前>
+ttl import <フォルダ> [--no-enable]
+ttl icon set <キャラID|ルームID> <画像> | rm <キャラID|ルームID>
 ttl config get <key> | set <key> <value>
 ```
 
