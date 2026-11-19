@@ -31,6 +31,8 @@ DEFAULTS: dict[str, Any] = {
                     "ask_timeout_sec": 300},
         # search: auto（Gemini のキーがあれば Google 検索、無ければ Claude の web_search）/ gemini / anthropic / off
         "web": {"enabled": True, "search": "auto", "search_model": None, "fetch_max_chars": 20000},
+        # generate_image（Gemini の画像モデル。GEMINI_API_KEY が要る）
+        "image": {"enabled": True, "model": "gemini-3.1-flash-image"},
     },
     "reminders": {"enabled": True, "check_interval_sec": 20},
     # 放っておかれたキャラが個チャで自分から話しかける（backend/ttl/heartbeat.py）。

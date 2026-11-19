@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import fnmatch
 import os
+import re
 import shlex
 import subprocess
 from dataclasses import dataclass, field
@@ -42,6 +43,15 @@ READ_ONLY_COMMANDS = {"ls", "dir", "cat", "type", "head", "tail", "wc", "pwd", "
                       "where", "which"}
 READ_ONLY_GIT = {"status", "diff", "log", "show"}
 SHELL_META = set(";&|<>`$()\n\r^")
+# 「〜描いて」「画像生成して」のような頼み。対話モデルが口だけで断らないよう、当たったら generate_image を必ず呼ばせる
+_IMAGE_ASK = re.compile(r"(絵|イラスト|画像|アイコン|壁紙|ロゴ|立ち絵|ポスター|サムネ)[^。\n]{0,20}?(描いて|かいて|作って|つくって|生成|出して)"
+                        r"|(描いて|画像生成|画像を?生成|イラスト(に|化)して)")
+
+
+def looks_like_image_request(text: str) -> bool:
+    return bool(_IMAGE_ASK.search(text or ""))
+
+
 WRITE_TOOLS = {"write_artifact", "edit_artifact", "run_cmd"}  # auto 部屋で作業モデルへ切り替えるきっかけ
 
 SPECS: list[ToolSpec] = [
@@ -168,6 +178,17 @@ SPECS: list[ToolSpec] = [
          "required": ["query"]},
     ),
     ToolSpec(
+        "generate_image",
+        "絵を描く（画像生成）。ワークスペースに PNG で保存して、右の画面に開く。描いた画像はそのまま見られる。"
+        "source に画像を渡すと、それを元に描き直す。",
+        {"type": "object", "properties": {
+            "prompt": {"type": "string", "description": "何を描くか（構図・雰囲気・色など、具体的に）"},
+            "path": {"type": "string", "description": "保存先（省略すると images/<日時>.png）"},
+            "aspect_ratio": {"type": "string", "description": "1:1 / 3:4 / 4:3 / 9:16 / 16:9 など（省略可）"},
+            "source": {"type": "string", "description": "元にする画像のパス（ワークスペース内、省略可）"},
+        }, "required": ["prompt"]},
+    ),
+    ToolSpec(
         "web_fetch",
         "http(s) の URL のページを読んで本文のテキストを返す。",
         {"type": "object", "properties": {"url": {"type": "string"}}, "required": ["url"]},
@@ -223,6 +244,8 @@ class ToolContext:
     web_enabled: bool = True
     web_search_backend: str = "auto"
     web_search_model: Optional[str] = None
+    image_enabled: bool = True
+    image_model: str = "gemini-3.1-flash-image"
     web_fetch_max_chars: int = 20_000
     reminders: Any = None  # reminders.ReminderStore（無ければ set_reminder は出さない）
     pipes: Any = None  # toxic_pipes.ToxicPipes（remember / read_memory）
@@ -273,6 +296,8 @@ class Toolbox:
         specs = list(SPECS)
         if not self.ctx.web_enabled:
             specs = [s for s in specs if s.name not in WEB_TOOLS]
+        if not self.ctx.image_enabled:
+            specs = [s for s in specs if s.name != "generate_image"]
         if self.ctx.reminders is None:
             specs = [s for s in specs if s.name != "set_reminder"]
         if self.ctx.nickname_tools:
@@ -381,6 +406,65 @@ class Toolbox:
         if size > MAX_IMAGE_BYTES:
             raise ToolError(f"画像が大きすぎる（{size // 1000} KB、{MAX_IMAGE_BYTES // 1_000_000} MB まで）")
         return f"画像: {_rel(self.ctx.workspace, p)}（{size // 1000} KB）", [(mime, p.read_bytes())]
+
+    # ---- 画像生成
+
+    async def _t_generate_image(self, prompt: str, path: str | None = None, aspect_ratio: str | None = None,
+                                source: str | None = None):
+        """Gemini の画像モデルで描いて、ワークスペースに保存して右の画面に開く。描いた画像はキャラにも返す。"""
+        if not self.ctx.image_enabled:
+            raise ToolError("画像生成は設定で切ってある")
+        key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
+        if not key:
+            errors.minor("M302", "tools", "generate_image", self.ctx.image_model, "no_gemini_key")
+            raise ToolError("画像生成には GEMINI_API_KEY が要る（ttl setup で入れられる）")
+        import time as _time
+
+        from google import genai
+        from google.genai import types
+
+        out = safe_path(self.ctx.workspace, path or f"images/{_time.strftime('%Y%m%d-%H%M%S')}.png")
+        if out.suffix.lower() not in (".png", ".jpg", ".jpeg", ".webp"):
+            out = out.with_suffix(".png")
+        contents: list[Any] = [prompt]
+        if source:
+            sp = safe_path(self.ctx.workspace, source)
+            mime = IMAGE_TYPES.get(sp.suffix.lower())
+            if not sp.is_file() or not mime:
+                raise ToolError(f"元にする画像が読めない: {source}")
+            contents.append(types.Part.from_bytes(data=sp.read_bytes(), mime_type=mime))
+        cfg: dict[str, Any] = {"response_modalities": ["IMAGE", "TEXT"]}
+        if aspect_ratio:
+            cfg["image_config"] = types.ImageConfig(aspect_ratio=aspect_ratio)
+        try:
+            client = genai.Client(api_key=key)
+            resp = await client.aio.models.generate_content(
+                model=self.ctx.image_model, contents=contents, config=types.GenerateContentConfig(**cfg))
+        except Exception as exc:  # SDK の例外はまとめて「描けなかった」にする
+            errors.minor("M302", "tools", "generate_image", self.ctx.image_model, repr(exc)[:200])
+            raise ToolError(f"描けなかった（{self.ctx.image_model}）: {type(exc).__name__}")
+        data, mime, note = None, "image/png", []
+        for cand in resp.candidates or []:
+            for part in (cand.content.parts if cand.content and cand.content.parts else []):
+                inline = getattr(part, "inline_data", None)
+                if inline is not None and inline.data and data is None:
+                    data, mime = inline.data, inline.mime_type or "image/png"
+                elif getattr(part, "text", None):
+                    note.append(part.text.strip())
+        if not data:
+            errors.minor("M302", "tools", "generate_image", self.ctx.image_model, "no_image_in_response")
+            raise ToolError("画像が返ってこなかった" + (f"：{' '.join(note)[:200]}" if note else ""))
+        ext = {"image/jpeg": ".jpg", "image/webp": ".webp"}.get(mime, ".png")
+        if out.suffix.lower() != ext and not path:
+            out = out.with_suffix(ext)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_bytes(data)
+        rel = _rel(self.ctx.workspace, out)
+        if self.ctx.open_artifact:
+            r = self.ctx.open_artifact({"path": rel})
+            if asyncio.iscoroutine(r):
+                await r
+        return f"描いて保存した: {rel}（{len(data) // 1000} KB、右の画面に開いた）", [(mime, data)]
 
     # ---- ウェブ
 

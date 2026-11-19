@@ -54,5 +54,6 @@ Tusk_core `ERROR_POLICY.md` / `ERROR_CODES.md` に従う `[A5]`。共通コー�
 | `M282` | tool_step_limit | 1回の発言でツールを呼べる回数（`agent.max_steps`）に達したので、言葉で答えさせた |
 | `M300` | web_fetch_blocked | web_fetch がローカル・社内向けのアドレスを読もうとしたので断った |
 | `M301` | web_search_failed | web_search の検索元が使えなかった（キーが無い・失敗した） |
+| `M302` | image_generate_failed | generate_image で描けなかった（GEMINI_API_KEY が無い・モデルが断った・画像が返ってこない） |
 | `M320` | reminder_fired_late | カーネルが止まっていた間にリマインダーの時刻が過ぎたので、遅れて話しかけた |
 | `M330` | voice_transcribe_failed | 🎤 の文字起こしに失敗した（GEMINI_API_KEY が無い・読めない音声など） |

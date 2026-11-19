@@ -148,6 +148,7 @@ sequenceDiagram
 | `distill` | 確定 | — | 自分の手元メモを蒸留する |
 | `git_commit` | 確定 | `message`, `paths?` | ワークスペースが git 管理下の時だけ |
 | `list_files` / `search_files` | 確定 | `glob` / `query` | 一覧と全文検索 |
+| `generate_image` | 確定（2026-11-19） | `prompt` / `path` / `aspect_ratio` / `source` | 絵を描く。会話モデルとは別の画像専用モデル（Gemini、`tools.image.model`）を呼び、ワークスペースに保存して右の画面に開く |
 | `web_search` / `web_fetch` | 確定（v1.1） | `query` / `url` | 調べ物。検索は Gemini（Google 検索）か Claude（web_search）に頼む。web_fetch はローカル・社内向けのアドレスを読まない |
 | `view_image` | 確定（v1.1） | `path` | ワークスペース内の画像を見る |
 | `open_in_artifact` | 確定 | `path`, `range?` | ユーザーにファイルを見せる |

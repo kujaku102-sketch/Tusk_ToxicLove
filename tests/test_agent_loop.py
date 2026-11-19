@@ -107,3 +107,49 @@ def test_old_saved_default_steps_are_upgraded(tmp_path):
     assert Settings(f).get("agent.max_steps.chat") == 24
     f.write_text(json.dumps({"agent": {"max_steps": {"chat": 5, "work": 24}}}), encoding="utf-8")
     assert Settings(f).get("agent.max_steps.chat") == 5  # 自分で変えた値はそのまま
+
+
+class _FakeModels:
+    def __init__(self, sink):
+        self.sink = sink
+
+    async def generate_content(self, model, contents, config):
+        from types import SimpleNamespace as NS
+
+        self.sink.append((model, contents, config))
+        part = NS(inline_data=NS(data=b"\x89PNG fake", mime_type="image/png"), text=None)
+        return NS(candidates=[NS(content=NS(parts=[part]))])
+
+
+async def test_generate_image_calls_dedicated_model_from_chat(kernel, paths, monkeypatch):
+    """画像生成は会話モデルに関係なく専用の画像モデルを呼ぶ。雑談（flash-lite）からでも使える。"""
+    from types import SimpleNamespace as NS
+
+    import google.genai as genai
+
+    calls = []
+    monkeypatch.setenv("GEMINI_API_KEY", "test")
+    monkeypatch.setattr(genai, "Client", lambda api_key=None: NS(aio=NS(models=_FakeModels(calls))))
+    opened = []
+    kernel.subscribe(lambda ev, d: opened.append(d) if ev == "artifact.open" else None)
+    mock.SCRIPT.extend([{"tool": "generate_image", "args": {"prompt": "猫", "path": "art/cat.png"}}, "描けたよ♡"])
+    await kernel.post("dm:nanakiba_iroha", "猫の絵描いて")
+    await kernel.wait("dm:nanakiba_iroha")
+    sess = kernel.sessions[("dm:nanakiba_iroha", "nanakiba_iroha", "chat")].session
+    assert sess.forced[-1] == "generate_image"  # 口だけで断らないよう必ず呼ばせる
+    assert calls and calls[0][0] == "gemini-3.1-flash-image"  # 会話モデルとは別の画像モデル
+    assert (paths.workspace / "art" / "cat.png").read_bytes() == b"\x89PNG fake"
+    assert opened and opened[0]["path"] == "art/cat.png"
+    assert "画像 1 枚" in sess.received[-1]  # 描いた画像はキャラにも見える
+
+
+async def test_generate_image_without_key_is_tool_error(kernel, monkeypatch):
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
+    from ttl.adapters import ToolCall
+    from ttl.kernel import Turn
+
+    box = kernel._toolbox(Turn(room=kernel.rooms.get("dm:nanakiba_iroha"), start_index=0),
+                          kernel.registry.get("nanakiba_iroha"))
+    r = await box.run(ToolCall("1", "generate_image", {"prompt": "x"}))
+    assert r.is_error and "GEMINI_API_KEY" in r.content
