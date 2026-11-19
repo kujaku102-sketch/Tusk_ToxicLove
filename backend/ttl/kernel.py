@@ -52,6 +52,7 @@ class Turn:
     start_index: int
     work_sticky: bool = False
     distill_requests: set[str] = field(default_factory=set)
+    full_logs: set[str] = field(default_factory=set)  # 全メモが閾値を超えたキャラ（蒸留できなければ退避する）
     unlocked: set[str] = field(default_factory=set)
     images: list[tuple[str, bytes]] = field(default_factory=list)  # ユーザーが発言に添えた画像
     user_msg_id: str = ""
@@ -497,7 +498,9 @@ class Kernel:
         for cid in sorted(targets):
             char = self.registry.get(cid)
             if char:
-                await self.run_distill(char, room.room_id, reason="sleep_word")
+                full = cid in turn.full_logs
+                await self.run_distill(char, room.room_id, reason="full_log" if full else "sleep_word",
+                                       archive_on_fail=full)
 
     def _input_for(self, room: Room, char: Character, live: LiveSession) -> tuple[str, list[dict[str, Any]]]:
         """このキャラがまだ受け取っていない発言をまとめて入力にする。全メモ用に元の発言も返す。"""
@@ -691,6 +694,7 @@ class Kernel:
                          str(res.get("message", "")))
         elif res.get("needs_distill_hint"):
             turn.distill_requests.add(char.character_id)  # 全メモが閾値を超えたので、このターンの後に蒸留する
+            turn.full_logs.add(char.character_id)
 
     def _toolbox(self, turn: Turn, char: Character):
         from .tools import ToolContext, Toolbox
@@ -851,7 +855,10 @@ class Kernel:
 
     # ------------------------------------------------------------------ 蒸留
 
-    async def run_distill(self, char: Character, room_id: Optional[str] = None, *, reason: str = "manual") -> bool:
+    async def run_distill(self, char: Character, room_id: Optional[str] = None, *, reason: str = "manual",
+                          archive_on_fail: bool = False) -> bool:
+        """archive_on_fail：蒸留できなかったら手元メモの未蒸留分を sessions/archive/ へ退避して空に戻す。
+        全メモが閾値を超えた時に使う（キーが無い・落ちている間に手元メモが膨らみ続けて、毎ターン蒸留し直すのを止める）。"""
         distill = importlib.import_module("ttl.distill")  # 呼ばれた時だけ読み込む
         rooms = [room_id] if room_id else memory.all_room_ids_with_buffer(char)
         done = False
@@ -863,7 +870,9 @@ class Kernel:
                 except errors.TTLError as exc:
                     exc.record()
                     self.notice(exc.marker)
-                    self.emit("distill.end", {"character_id": char.character_id, "room_id": rid, "ok": False})
+                    archived = self._archive_scratchpad(char, rid) if archive_on_fail else None
+                    self.emit("distill.end", {"character_id": char.character_id, "room_id": rid, "ok": False,
+                                              "archived": str(archived) if archived else None})
                     continue
                 done = done or path is not None
                 if path is not None:
@@ -871,6 +880,18 @@ class Kernel:
                 self.emit("distill.end", {"character_id": char.character_id, "room_id": rid, "ok": True,
                                           "diary": str(path) if path else None})
         return done
+
+    def _archive_scratchpad(self, char: Character, room_id: str) -> Optional[Path]:
+        try:
+            path = memory.archive_scratchpad(char, room_id)
+        except OSError as exc:
+            errors.minor("M227", "memory", "archive", f"{char.character_id}@{room_id}", str(exc))
+            return None
+        if path is not None:
+            errors.minor("M226", "memory", "archive", f"{char.character_id}@{room_id}",
+                         path.relative_to(char.root).as_posix())
+            self.drop_pipes(char.character_id)  # turn 番号を数え直させる
+        return path
 
     async def check_idle_distill(self, now: Optional[float] = None) -> list[str]:
         now = now or time.time()
@@ -884,7 +905,9 @@ class Kernel:
                 rooms = memory.all_room_ids_with_buffer(char)
                 if not rooms:
                     continue
-                last = min(memory.scratchpad_path(char, r).stat().st_mtime for r in rooms)
+                files = [memory.scratchpad_path(char, r) for r in rooms]
+                files += [a for r in rooms for a in memory.pending_archives(char, r)]
+                last = min(f.stat().st_mtime for f in files if f.exists())
             if now - last < hours * 3600 or not memory.all_room_ids_with_buffer(char):
                 continue
             if any(rid in self.runs for rid in memory.all_room_ids_with_buffer(char)):

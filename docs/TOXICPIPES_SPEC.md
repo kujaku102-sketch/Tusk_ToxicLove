@@ -103,6 +103,7 @@ flowchart TD
   - **iroha**: ほんと！？声ちゃんと届いてよかったぁ！
   ```
 - **ローテーション**: 1ファイルが閾値（例: 500行または64KB）を超えた場合、未蒸留分を `sessions/archive/` へ退避するか、自動 `distill` 推奨フラグを立てる。
+  - TTL はフラグを立ててそのターンの後に蒸留し、蒸留できなかった時だけ `sessions/archive/<room_key>/<日時>-NN.md`（`status: pending`）へ退避して手元メモを空に戻す（M226）。
 
 ---
 

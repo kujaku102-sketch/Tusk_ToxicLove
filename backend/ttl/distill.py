@@ -60,17 +60,11 @@ def _parse_json(text: str) -> dict[str, Any]:
     return data
 
 
-async def distill(kernel: Any, char: Character, room_id: str, *, reason: str = "manual") -> Optional[Path]:
-    """1キャラ × 1ルームの蒸留。手元メモが空なら何もしない。成功したら日記のパスを返す。"""
-    buffer = memory.scratchpad_buffer(char, room_id)
-    if not buffer:
-        return None
+async def _generate(kernel: Any, char: Character, room_id: str, buffer: str, clips: list[str]) -> dict[str, Any]:
     rule = (char.focus / "distillation_rule.md")
     rule_text = rule.read_text(encoding="utf-8") if rule.exists() else "日記にまとめ、フォーカスを更新する。"
     focus_path = memory.current_focus_path(char)
     focus = focus_path.read_text(encoding="utf-8") if focus_path.exists() else ""
-    clips = memory.clipboard_entries(char)
-
     try:
         adapter = kernel.adapters.get(char.adapter_id)
         spec = SessionSpec(
@@ -81,20 +75,69 @@ async def distill(kernel: Any, char: Character, room_id: str, *, reason: str = "
         )
         raw = await one_shot(adapter, spec, DISTILL_USER.format(room_id=room_id, focus=focus, buffer=buffer,
                                                                  clips="\n".join(clips) or "（なし）"))
-        data = _parse_json(raw)
+        return _parse_json(raw)
     except errors.TTLError as exc:
         raise errors.TTLError("F221", "distill", "generate", f"{exc.code}:{exc.reason}") from exc
     except (ValueError, json.JSONDecodeError) as exc:
         raise errors.TTLError("F221", "distill", "parse", str(exc)) from exc
 
+
+def _write(char: Character, room_id: str, data: dict[str, Any]) -> Path:
+    """Step 1-3：日記へ追記（感情タグは本文に入っている）して current_focus.md を差し替える。"""
+    person = memory.target_person(char)
+    diary = memory.append_diary(char, person, room_id, str(data["diary"]))
+    new_focus = str(data.get("current_focus") or "").strip()
+    if new_focus:
+        memory.current_focus_path(char).write_text(new_focus + "\n", encoding="utf-8")
+    return diary
+
+
+async def distill(kernel: Any, char: Character, room_id: str, *, reason: str = "manual") -> Optional[Path]:
+    """1キャラ × 1ルームの蒸留。未蒸留分が無ければ何もしない。成功したら日記のパスを返す。
+
+    退避したままの分（sessions/archive/、status: pending）があれば古い順に1本ずつ先に蒸留し、
+    最後に今の手元メモを蒸留する。1本ずつなので、途中で失敗しても済んだ分は済んだまま残る。
+    """
+    keep_raw = bool(kernel.settings.get("distill.keep_raw", True))
+    clips = memory.clipboard_entries(char)
+    diary: Optional[Path] = None
+    failure: Optional[errors.TTLError] = None
     try:
-        # Step 1-2：日記へ追記（感情タグは本文に入っている）
-        person = memory.target_person(char)
-        diary = memory.append_diary(char, person, room_id, str(data["diary"]))
-        # Step 3：current_focus.md
-        new_focus = str(data.get("current_focus") or "").strip()
-        if new_focus:
-            focus_path.write_text(new_focus + "\n", encoding="utf-8")
+        for path in memory.pending_archives(char, room_id):
+            buffer = memory.archive_buffer(path)
+            if buffer:
+                data = await _generate(kernel, char, room_id, buffer, clips)
+                try:
+                    diary = _write(char, room_id, data)
+                    clips = _promote_clips(char, clips)
+                except OSError as exc:
+                    raise errors.TTLError("F221", "distill", "write", str(exc)) from exc
+            try:
+                memory.mark_archive_distilled(path, keep=keep_raw)
+            except OSError as exc:
+                raise errors.TTLError("F221", "distill", "archive", str(exc)) from exc
+        buffer = memory.scratchpad_buffer(char, room_id)
+        if buffer:
+            data = await _generate(kernel, char, room_id, buffer, clips)
+            try:
+                diary = _write(char, room_id, data)
+                # Step 5：手元メモを初期テンプレートへ（生ログは distilled として退避に残す）。
+                # 昇格したクリップボードも空に戻す（ToxicPipes Phase 2）
+                if keep_raw:
+                    memory.archive_scratchpad(char, room_id, status=memory.ARCHIVE_DISTILLED)
+                else:
+                    memory.reset_scratchpad(char, room_id)
+                clips = _promote_clips(char, clips)
+            except OSError as exc:
+                raise errors.TTLError("F221", "distill", "write", str(exc)) from exc
+    except errors.TTLError as exc:
+        if diary is None:
+            raise
+        failure = exc  # 済んだ分の後始末はしてから止める
+    if diary is None:
+        return None
+
+    try:
         # Step 4：state.json
         state = memory.load_state(char)
         state["last_chat_time"] = int(time.time())
@@ -102,10 +145,6 @@ async def distill(kernel: Any, char: Character, room_id: str, *, reason: str = "
         state["boredom"] = 0.0
         state["curiosity_wait"] = 0.0
         memory.save_state(char, state)
-        # Step 5：手元メモを初期テンプレートへ。昇格したクリップボードも空に戻す（ToxicPipes Phase 2）
-        memory.reset_scratchpad(char, room_id)
-        if clips:
-            memory.clear_clipboard(char)
     except OSError as exc:
         raise errors.TTLError("F221", "distill", "write", str(exc)) from exc
 
@@ -122,4 +161,13 @@ async def distill(kernel: Any, char: Character, room_id: str, *, reason: str = "
         except errors.TTLError as exc:
             exc.record()
             kernel.notice(exc.marker)
+    if failure is not None:
+        raise failure
     return diary
+
+
+def _promote_clips(char: Character, clips: list[str]) -> list[str]:
+    """クリップボードは最初に蒸留できた1本で昇格させて空に戻す。後の分には渡さない。"""
+    if clips:
+        memory.clear_clipboard(char)
+    return []
