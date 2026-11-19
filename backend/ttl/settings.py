@@ -74,6 +74,10 @@ class Settings:
         if self.path.exists():
             raw = json.loads(self.path.read_text(encoding="utf-8") or "{}")
             self.data = _merge(DEFAULTS, raw)
+            # 前の既定（雑談3／作業24）のまま保存されていたら、今の既定（どちらも24）に読み替える
+            steps = (self.data.get("agent") or {}).get("max_steps") or {}
+            if steps.get("chat") == 3 and steps.get("work") == 24:
+                steps["chat"] = 24
         else:
             self.data = copy.deepcopy(DEFAULTS)
 

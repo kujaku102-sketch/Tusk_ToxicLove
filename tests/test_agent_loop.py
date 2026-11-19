@@ -94,3 +94,16 @@ async def test_cancel_kills_running_command(kernel, paths):
     assert await kernel.cancel("dm:nanakiba_iroha")
     await asyncio.sleep(3.5)
     assert not marker.exists()  # ■ で待つのをやめただけでなく、コマンドも止まっている
+
+
+
+def test_old_saved_default_steps_are_upgraded(tmp_path):
+    import json
+
+    from ttl.settings import Settings
+
+    f = tmp_path / "settings.json"
+    f.write_text(json.dumps({"agent": {"max_steps": {"chat": 3, "work": 24}}}), encoding="utf-8")
+    assert Settings(f).get("agent.max_steps.chat") == 24
+    f.write_text(json.dumps({"agent": {"max_steps": {"chat": 5, "work": 24}}}), encoding="utf-8")
+    assert Settings(f).get("agent.max_steps.chat") == 5  # 自分で変えた値はそのまま
