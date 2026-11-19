@@ -22,7 +22,7 @@ flowchart LR
         SessMgr["セッション管理"]
         Surface["表面ログ書き出し<br/>（整形・分割）"]
         Loader["モジュール呼び出し口"]
-        Timer["タイマー<br/>（24時間蒸留チェック等）"]
+        Timer["時計（1本）<br/>（リマインダー・24時間蒸留チェック・Heartbeat）"]
     end
 
     subgraph Modules["オンデマンドモジュール"]
@@ -185,6 +185,10 @@ ttl config get <key> | set <key> <value>
 | `agent.max_steps.chat` / `.work` | `3` / `24` | 1回の発言でツールを呼べる往復の上限 |
 | `memory.sync` | `"local"` | `local` / `github` `[D5]` |
 | `distill.idle_hours` | `24` | この時間蒸留がなければ強制実行 `[D4]` |
+| `heartbeat.enabled` | `true` | 放っておかれたキャラが個チャで自分から話しかける（全体の ON/OFF） |
+| `heartbeat.characters` | `["nanakiba_iroha"]` | Heartbeat を ON にするキャラ（character.json の `heartbeat.enabled` が優先） |
+| `heartbeat.tick_sec` | `60` | キャラへ Tick を配る間隔。確率は Tick の長さで割り戻すので、変えても鳴る頻度は変わらない |
+| `heartbeat.recent_input_guard_sec` / `global_cooldown_sec` | `180` / `300` | 割り込み禁止（直近にユーザー入力があったら鳴らさない）／誰かが鳴った後は誰も鳴らさない時間 |
 
 ## 6. エラーコード
 
