@@ -10,6 +10,14 @@ from ttl.settings import Settings
 REPO = Path(__file__).resolve().parents[1]
 
 
+@pytest.fixture(autouse=True)
+def _testclient_host(monkeypatch):
+    """TestClient は Host: testserver で来るので、テストの間だけ通す（guard.py の規則はそれ以外そのまま）。"""
+    from ttl import guard
+
+    monkeypatch.setattr(guard, "LOOPBACK_HOSTS", guard.LOOPBACK_HOSTS | {"testserver"})
+
+
 @pytest.fixture
 def paths(tmp_path, monkeypatch):
     monkeypatch.setenv("TTL_HOME", str(tmp_path / "home"))

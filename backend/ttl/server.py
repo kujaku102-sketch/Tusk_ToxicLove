@@ -16,6 +16,7 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 from starlette.applications import Starlette
+from starlette.middleware import Middleware
 from starlette.requests import Request
 from starlette.responses import JSONResponse, RedirectResponse, Response
 from starlette.routing import Mount, Route, WebSocketRoute
@@ -23,6 +24,7 @@ from starlette.staticfiles import StaticFiles
 from starlette.websockets import WebSocket, WebSocketDisconnect
 
 from . import errors
+from .guard import OriginGuard
 from .kernel import Kernel
 from .paths import Paths
 from .tools import ToolError, _is_text, safe_path
@@ -492,7 +494,9 @@ def create_app(kernel: Kernel) -> Starlette:
         routes += [Route("/", root), Mount("/gui", StaticFiles(directory=kernel.paths.gui, html=True), name="gui")]
     if monaco_local:
         routes.append(Mount("/vendor/monaco", StaticFiles(directory=kernel.paths.monaco), name="monaco"))
-    return Starlette(routes=routes, lifespan=lifespan)
+    # 別のサイトのページからは話しかけさせない（guard.py）
+    guard = Middleware(OriginGuard, extra_origins=lambda: kernel.settings.get("server.allowed_origins") or [])
+    return Starlette(routes=routes, lifespan=lifespan, middleware=[guard])
 
 
 def pick_port(host: str, preferred: int) -> int:

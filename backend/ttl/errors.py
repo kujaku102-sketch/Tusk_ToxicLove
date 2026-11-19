@@ -46,6 +46,7 @@ CODES: dict[str, str] = {
     "M240": "filtered_text",
     "M241": "forced_split",
     "M260": "extension_error",
+    "M261": "api_origin_refused",
     "M280": "a2a_hop_limit",
     "M281": "turn_cancelled",
     "M202": "context_cache_unavailable",

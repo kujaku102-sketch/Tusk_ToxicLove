@@ -31,7 +31,7 @@ DEFAULTS: dict[str, Any] = {
     "reminders": {"enabled": True, "check_interval_sec": 20},
     "memory": {"sync": "local"},
     "distill": {"idle_hours": 24, "check_interval_sec": 3600},
-    "server": {"host": "127.0.0.1", "port": 8765},
+    "server": {"host": "127.0.0.1", "port": 8765, "allowed_origins": []},
 }
 
 

@@ -35,7 +35,7 @@ ttl gui
 
 カーネル（`ttl serve`）を立てて、ブラウザで `http://127.0.0.1:8765/gui/` を開く。もう `ttl serve` が動いていればその画面を開くだけ。`gui\mock\open_mock.bat` も同じことをする。
 
-`index.html` をブラウザで直接開いてもいい（ポートは 8765〜8774 を順に探す。別のポートなら `index.html?port=8800`）。その場合 Monaco は CDN から読む。
+`index.html` をブラウザで直接開くと、カーネルが断る（Origin が `null` になるので、別のサイトの iframe と見分けがつかない）。どうしても直開きしたい時は `ttl config set server.allowed_origins '["null"]'` を入れる（ポートは 8765〜8774 を順に探す。別のポートなら `index.html?port=8800`。Monaco は CDN から読む）。
 
 ### Monaco の読み込み
 
