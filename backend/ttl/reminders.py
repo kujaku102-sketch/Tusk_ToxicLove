@@ -3,6 +3,9 @@
 リマインダーはユーザーデータの reminders.json に貯める。カーネルが動いている間、
 時刻が来たらそのキャラがそのルームで話しかける。止まっていた間に過ぎた分は、
 次に起動した時に「遅れて」話しかける（M320）。
+
+notifier（os_notify.Notifier）があれば、足した時に OS のスケジューラへ予約するので、
+TTL を閉じていても時刻に OS の通知が出る。取り消した時は予約も外す。
 """
 
 from __future__ import annotations
@@ -14,7 +17,7 @@ import uuid
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 MAX_AHEAD_DAYS = 366
 MAX_PENDING = 50
@@ -100,14 +103,16 @@ class Reminder:
     at: float  # UNIX 秒
     text: str
     created: float
+    os_scheduled: bool = False  # OS のスケジューラに予約できたか（TTL を閉じていても通知が出る）
 
     def at_text(self) -> str:
         return datetime.fromtimestamp(self.at).strftime("%Y-%m-%d %H:%M")
 
 
 class ReminderStore:
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, notifier: Any = None):
         self.path = path
+        self.notifier = notifier
 
     def _load(self) -> list[Reminder]:
         try:
@@ -147,9 +152,26 @@ class ReminderStore:
         if len(items) >= MAX_PENDING:
             raise ValueError(f"リマインダーが多すぎる（{MAX_PENDING} 件まで）")
         r = Reminder(uuid.uuid4().hex[:8], character_id, room_id, ts, text[:500], now)
+        if self.notifier is not None:
+            r.os_scheduled = self.notifier.schedule(r)
         items.append(r)
         self._save(items)
         return r
+
+    def schedule_missing(self, now: Optional[float] = None) -> int:
+        """まだ OS に予約していない分（この機能の前に頼んだ分・前は予約に失敗した分）を予約し直す。"""
+        if self.notifier is None or not self.notifier.can_schedule:
+            return 0
+        now = now or time.time()
+        items = self._load()
+        n = 0
+        for r in items:
+            if not r.os_scheduled and r.at > now:
+                r.os_scheduled = self.notifier.schedule(r)
+                n += r.os_scheduled
+        if n:
+            self._save(items)
+        return n
 
     def cancel(self, reminder_id: str) -> bool:
         items = self._load()
@@ -157,6 +179,8 @@ class ReminderStore:
         if len(keep) == len(items):
             return False
         self._save(keep)
+        if self.notifier is not None:
+            self.notifier.unschedule(reminder_id)
         return True
 
     def pop_due(self, now: Optional[float] = None, busy: Optional[set[str]] = None) -> list[Reminder]:

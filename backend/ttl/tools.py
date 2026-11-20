@@ -501,6 +501,8 @@ class Toolbox:
             r = self.ctx.reminders.add(self.ctx.character.character_id, self.ctx.room_id, when, text)
         except ValueError as exc:
             raise ToolError(str(exc))
+        if r.os_scheduled:
+            return f"{r.at_text()} に話しかける（id={r.reminder_id}）。TTL を閉じていても OS の通知で届く。"
         return f"{r.at_text()} に話しかける（id={r.reminder_id}）。TTL が動いている間だけ届く。"
 
     # ---- コマンド
