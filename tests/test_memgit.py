@@ -220,3 +220,104 @@ async def test_kernel_tick_commits_and_toggle(kernel):
     assert lst["claude"]["memory_git"] is False and lst["nanakiba_iroha"]["memory_git"] is True
     st = await dispatch(kernel, "memory.status", {})
     assert {c["character_id"]: c["on"] for c in st["chars"]} == {"claude": False, "nanakiba_iroha": True}
+
+
+# ---------------------------------------------------------------- ぶつかりを画面で直す
+
+def _two_pcs_conflict(tmp_path):
+    """PC1・PC2 で同じ日記と state.json を書き換えて、PC1 で同期（合流）する。"""
+    remote = bare(tmp_path)
+    pc1 = tmp_path / "pc1"
+    c1 = make_char(pc1)
+    memsync.init(pc1, remote=str(remote), visibility=lambda u: None)
+    other = clone_pc(remote, tmp_path / "pc2", "iroha")
+    with (other / "long_term_memory/people/区民/diary_log.md").open("a", encoding="utf-8") as fh:
+        fh.write("\n## 11/19 PC2\n家で話した\n")
+    st2 = json.loads((other / "focus_cache/state.json").read_text(encoding="utf-8"))
+    st2.update(affection=0.7, last_updated_iso="2026-11-19T12:00:00+09:00")
+    (other / "focus_cache/state.json").write_text(json.dumps(st2, indent=2), encoding="utf-8")
+    (other / "long_term_memory/only_pc2.md").write_text("PC2だけ\n", encoding="utf-8")
+    git(other, "add", "-A")
+    git(other, "commit", "-m", "pc2")
+    git(other, "push", "origin", "HEAD:iroha")
+    with (c1 / "long_term_memory/people/区民/diary_log.md").open("a", encoding="utf-8") as fh:
+        fh.write("\n## 11/19 PC1\n会社で話した\n")
+    st1 = json.loads((c1 / "focus_cache/state.json").read_text(encoding="utf-8"))
+    st1.update(affection=0.1, last_updated_iso="2026-11-19T11:00:00+09:00")
+    (c1 / "focus_cache/state.json").write_text(json.dumps(st1, indent=2), encoding="utf-8")
+    memsync.sync(pc1, "memory(distill): test")
+    return remote, pc1, c1, other
+
+
+def test_conflicts_are_recorded_after_merge(tmp_path):
+    _, _, c1, _ = _two_pcs_conflict(tmp_path)
+    got = {x["path"]: x for x in memgit.conflicts(c1)}
+    diary = "long_term_memory/people/区民/diary_log.md"
+    assert set(got) == {diary, "focus_cache/state.json"}       # 片方だけで変わった only_pc2.md は入らない
+    assert got[diary]["how"] == "union" and got["focus_cache/state.json"]["how"] == "json"
+    one = memgit.conflict(c1, diary)
+    assert "会社で話した" in one["ours"] and "会社で話した" not in one["theirs"]
+    assert "家で話した" in one["theirs"] and "家で話した" in one["merged"]
+    assert one["base"].endswith("最初の日\n") and one["changed"] is False
+    assert git(c1, "status", "--porcelain").strip() == ""      # 記録は .git の中なので履歴に乗らない
+    with pytest.raises(ValueError):
+        memgit.conflict(c1, "nope.md")
+
+
+def test_resolve_pick_and_text(tmp_path):
+    remote, _, c1, other = _two_pcs_conflict(tmp_path)
+    diary = "long_term_memory/people/区民/diary_log.md"
+    out = memgit.resolve(c1, "focus_cache/state.json", pick="ours")
+    assert out["committed"] and out["left"] == 1
+    assert json.loads((c1 / "focus_cache/state.json").read_text(encoding="utf-8"))["affection"] == 0.1
+    assert "memory(fix)" in git(c1, "log", "-1", "--format=%s")
+    out = memgit.resolve(c1, diary, text="# 日記\n\n手で直した\n")
+    assert out["left"] == 0 and memgit.conflicts(c1) == []
+    assert (c1 / diary).read_text(encoding="utf-8") == "# 日記\n\n手で直した\n"
+    assert not (c1 / ".git" / memgit.CONFLICTS).exists()
+    # 直した分も送れて、向こうの PC に届く
+    assert memsync.sync_char(c1, "x")["result"] == "pushed"
+    git(other, "pull", "origin", "iroha")
+    assert (other / diary).read_text(encoding="utf-8") == "# 日記\n\n手で直した\n"
+
+
+def test_resolve_merged_without_change_does_not_commit(tmp_path):
+    _, _, c1, _ = _two_pcs_conflict(tmp_path)
+    head = git(c1, "rev-parse", "HEAD")
+    out = memgit.resolve(c1, "focus_cache/state.json", pick="merged")
+    assert out["committed"] is False and git(c1, "rev-parse", "HEAD") == head
+    with pytest.raises(ValueError):
+        memgit.resolve(c1, "long_term_memory/people/区民/diary_log.md", pick="mine")
+
+
+async def test_api_conflicts_and_resolve(kernel):
+    from ttl.server import dispatch
+
+    iroha = kernel.registry.get("nanakiba_iroha")
+    memgit.ensure_repo(iroha.root)
+    seen = []
+    kernel.emit = lambda ev, data: seen.append((ev, data))
+    # 別の端末の版を枝で作って合流させる
+    f = iroha.focus / "current_focus.md"
+    f.write_text("# base\n", encoding="utf-8")
+    memgit.commit(iroha.root, "base")
+    git(iroha.root, "checkout", "-q", "-b", "pc2")
+    f.write_text("# base\n向こう\n", encoding="utf-8")
+    memgit.commit(iroha.root, "pc2")
+    git(iroha.root, "checkout", "-q", "main")
+    f.write_text("# base\n手元\n", encoding="utf-8")
+    memgit.commit(iroha.root, "pc1")
+    memgit.merge(iroha.root, "pc2")
+    lst = await dispatch(kernel, "memory.conflicts", {})
+    assert lst == [{"character_id": "nanakiba_iroha", "path": "focus_cache/current_focus.md",
+                    "at": lst[0]["at"], "how": "union"}]
+    one = await dispatch(kernel, "memory.conflict", {"character_id": "nanakiba_iroha", "path": lst[0]["path"]})
+    assert "手元" in one["merged"] and "向こう" in one["merged"]
+    out = await dispatch(kernel, "memory.resolve", {"character_id": "nanakiba_iroha", "path": lst[0]["path"],
+                                                    "pick": "theirs"})
+    assert out["committed"] and out["synced"] is None
+    assert f.read_text(encoding="utf-8") == "# base\n向こう\n"
+    assert await dispatch(kernel, "memory.conflicts", {}) == []
+    assert ("memory.conflicts", {"count": 0}) in seen
+    with pytest.raises(ValueError):
+        await dispatch(kernel, "memory.conflict", {"character_id": "../x", "path": "a"})

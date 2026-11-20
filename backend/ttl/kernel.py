@@ -903,6 +903,19 @@ class Kernel:
 
         return await asyncio.to_thread(run)
 
+    def memory_conflicts(self) -> list[dict[str, Any]]:
+        """別の端末と両方で変わっていた記憶（画面で直せる、memgit.conflicts）。キャラごとに並べる。"""
+        from . import memgit, memsync
+
+        out = []
+        for root in memsync.char_roots(self.paths.characters, include_off=True):
+            if memgit.is_repo(root):
+                out += [{"character_id": root.name, **x} for x in memgit.conflicts(root)]
+        return out
+
+    def emit_memory_conflicts(self) -> None:
+        self.emit("memory.conflicts", {"count": len(self.memory_conflicts())})
+
     async def memory_git_tick(self) -> list[str]:
         """見回り：話し中でなければ、変わった記憶を commit する（state.json だけの変化は待つ）。"""
         if self.runs:

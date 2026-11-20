@@ -12,6 +12,10 @@ OFF のキャラは git を一切触らない（前と同じ、ファイルだ�
   それ以外 / 片方で消した：残っている方（両方あれば手元）
 
 合流させたファイルは M228 で記録する。合流できない壊れ方（merge 自体が始まらない）だけ F222。
+
+両方の端末で変わっていたファイルは、合流のあとも「ぶつかり」として .git/ttl-conflicts.json に残す
+（端末ごと。履歴にも同期にも乗らない）。画面で 手元／向こう／合流のまま／手で直す を選ぶと、
+その中身で書いて commit し、記録から消す（conflicts / conflict / resolve）。
 """
 
 from __future__ import annotations
@@ -129,7 +133,28 @@ def commit(char_root: Path, message: str, git: GitRunner = _git, *, skip_state_o
 # ---------------------------------------------------------------- 合流
 
 def merge(char_root: Path, ref: str, git: GitRunner = _git) -> list[str]:
-    """ref（fetch してきた別 PC の記憶）を今の記憶に合流させる。手で合わせたファイルの一覧を返す。"""
+    """ref（fetch してきた別 PC の記憶）を今の記憶に合流させる。手で合わせたファイルの一覧を返す。
+
+    両方で変わっていたファイルは、合流後に ぶつかりの記録（CONFLICTS）へ残す。
+    """
+    before = _rev(char_root, "HEAD", git)
+    theirs = _rev(char_root, ref, git)
+    out = _merge_with_attrs(char_root, ref, git)
+    after = _rev(char_root, "HEAD", git)
+    if before and theirs and after and after not in (before, theirs):
+        try:
+            _record(char_root, before, theirs, after, git)
+        except Exception as exc:  # 記録できなくても合流は済んでいる
+            errors.minor("M000", "memgit", "record", char_root.name, repr(exc)[:120])
+    return out
+
+
+def _rev(char_root: Path, ref: str, git: GitRunner) -> Optional[str]:
+    r = git(char_root, "rev-parse", "--verify", "-q", ref + "^{commit}")
+    return r.stdout.strip() if r.returncode == 0 and r.stdout.strip() else None
+
+
+def _merge_with_attrs(char_root: Path, ref: str, git: GitRunner) -> list[str]:
     # 履歴がつながっていない（別の PC で別々に始めた）時は共通の祖先が空なので、union だと
     # 同じ行が2回入る。その時だけ union を切って、下の _resolve で行ごとに重ねずに合わせる
     related = git(char_root, "merge-base", "HEAD", ref).returncode == 0
@@ -286,3 +311,140 @@ def _merge_list(base: list, ours: list, theirs: list, prefer_theirs: bool) -> li
     out = [x for x in ours if not (x in base and x not in theirs)]
     out += [x for x in theirs if x not in ours and x not in base]
     return out
+
+
+# ---------------------------------------------------------------- ぶつかりの記録と、画面からの直し
+
+CONFLICTS = "ttl-conflicts.json"  # .git の中。端末ごとのもので、履歴にも同期にも乗らない
+TEXT_MAX = 400_000                # これより大きいファイルは記録しない（画面で差分を見られない）
+PICKS = ("ours", "theirs", "merged", "base", "current")  # current：今のファイルのまま
+
+
+def _conflicts_file(char_root: Path) -> Path:
+    return char_root / ".git" / CONFLICTS
+
+
+def _load(char_root: Path) -> list[dict[str, Any]]:
+    f = _conflicts_file(char_root)
+    if not f.is_file():
+        return []
+    try:
+        data = json.loads(f.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return []
+    return [x for x in data if isinstance(x, dict) and isinstance(x.get("path"), str)] if isinstance(data, list) else []
+
+
+def _save(char_root: Path, items: list[dict[str, Any]]) -> None:
+    f = _conflicts_file(char_root)
+    if not items:
+        f.unlink(missing_ok=True)
+        return
+    tmp = f.with_suffix(".tmp")
+    tmp.write_text(json.dumps(items, ensure_ascii=False, indent=1), encoding="utf-8")
+    tmp.replace(f)
+
+
+def _names(char_root: Path, git: GitRunner, *args: str) -> set[str]:
+    r = git(char_root, *args, "-z")
+    return {p for p in r.stdout.split("\0") if p} if r.returncode == 0 else set()
+
+
+def _blob(char_root: Path, rev: Optional[str], path: str) -> Optional[bytes]:
+    if not rev:
+        return None
+    r = subprocess.run(["git", "show", f"{rev}:{path}"], cwd=str(char_root), capture_output=True)
+    return r.stdout if r.returncode == 0 else None
+
+
+def _text(b: Optional[bytes]) -> Optional[str]:
+    if b is None:
+        return None
+    try:
+        return b.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+
+
+def _how(path: str, related: bool) -> str:
+    if path.endswith(".json"):
+        return "json"
+    if path.endswith((".md", ".txt", ".jsonl")):
+        return "union" if related else "lines"
+    return "ours"
+
+
+def _record(char_root: Path, ours_rev: str, theirs_rev: str, merged_rev: str, git: GitRunner) -> list[str]:
+    """合流コミットを見て、両方の端末で変わっていたファイルを記録する。記録したパスを返す。"""
+    r = git(char_root, "merge-base", ours_rev, theirs_rev)
+    base_rev = r.stdout.strip() if r.returncode == 0 and r.stdout.strip() else None
+    if base_rev:
+        both = (_names(char_root, git, "diff", "--name-only", base_rev, ours_rev)
+                & _names(char_root, git, "diff", "--name-only", base_rev, theirs_rev))
+    else:  # 履歴がつながっていない：両方にあって中身が違うもの
+        both = (_names(char_root, git, "ls-tree", "-r", "--name-only", ours_rev)
+                & _names(char_root, git, "ls-tree", "-r", "--name-only", theirs_rev))
+    both &= _names(char_root, git, "diff", "--name-only", ours_rev, theirs_rev)
+    both -= {".gitignore", ".gitattributes"}
+    if not both:
+        return []
+    items = {x["path"]: x for x in _load(char_root)}
+    at = datetime.now().astimezone().isoformat(timespec="seconds")
+    got = []
+    for path in sorted(both):
+        vers = {k: _blob(char_root, rev, path) for k, rev in
+                (("base", base_rev), ("ours", ours_rev), ("theirs", theirs_rev), ("merged", merged_rev))}
+        if any(v is not None and len(v) > TEXT_MAX for v in vers.values()):
+            continue
+        texts = {k: _text(v) for k, v in vers.items()}
+        if any(vers[k] is not None and texts[k] is None for k in vers):
+            continue  # 文字でないファイルは記録しない（手元のまま）
+        # 直す前にまたぶつかったら、新しい方で置き換える（手元 = この合流の直前の手元）
+        items[path] = {"path": path, "at": at, "how": _how(path, base_rev is not None), **texts}
+        got.append(path)
+    _save(char_root, list(items.values()))
+    return got
+
+
+def conflicts(char_root: Path) -> list[dict[str, Any]]:
+    """残っているぶつかり（中身なし）。"""
+    return [{"path": x["path"], "at": x.get("at"), "how": x.get("how")} for x in _load(char_root)]
+
+
+def conflict(char_root: Path, path: str) -> dict[str, Any]:
+    """1つのぶつかりの中身：base / ours / theirs / merged と、今のファイル（current）。"""
+    for x in _load(char_root):
+        if x["path"] == path:
+            f = char_root / path
+            cur = f.read_text(encoding="utf-8", errors="replace") if f.is_file() else None
+            return {**x, "current": cur, "changed": cur != x.get("merged")}
+    raise ValueError(f"conflict_not_found:{path}")
+
+
+def resolve(char_root: Path, path: str, *, pick: Optional[str] = None, text: Optional[str] = None,
+            git: GitRunner = _git) -> dict[str, Any]:
+    """ぶつかりを直す。pick（ours / theirs / merged / base / current）か text（手で直した中身）。
+
+    書いた中身で commit して記録から消す。merged を選んで今のファイルも合流のままなら commit しない。
+    """
+    items = _load(char_root)
+    hit = next((x for x in items if x["path"] == path), None)
+    if hit is None:
+        raise ValueError(f"conflict_not_found:{path}")
+    if text is None and pick not in PICKS:
+        raise ValueError(f"bad_pick:{pick}")
+    target = char_root / path
+    if char_root.resolve() not in target.resolve().parents:
+        raise ValueError(f"bad_path:{path}")
+    if text is None and pick == "current":
+        pass  # 書かない（記録を消して、変わっていれば commit するだけ）
+    elif (body := text if text is not None else hit.get(pick)) is None:  # その版では消えていた
+        target.unlink(missing_ok=True)
+    else:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        cur = target.read_text(encoding="utf-8", errors="replace") if target.is_file() else None
+        if cur != body:
+            target.write_text(body, encoding="utf-8", newline="")
+    committed = commit(char_root, f"memory(fix): ぶつかりを直した {path} ({'text' if text is not None else pick})", git)
+    _save(char_root, [x for x in items if x["path"] != path])
+    return {"path": path, "committed": committed, "left": len(items) - 1}
