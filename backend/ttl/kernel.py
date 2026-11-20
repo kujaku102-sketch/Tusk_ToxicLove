@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable, Optional
 
 from . import characters as chars_mod
-from . import affection, bundles, context, errors, memory
+from . import actions, affection, bundles, context, errors, memory
 from .extensions import ExtensionHost
 from . import reminders as reminders_mod
 from .adapters import AdapterRegistry, ProviderSession, SessionSpec, ToolResult
@@ -372,6 +372,16 @@ class Kernel:
                 done: asyncio.Future = asyncio.get_running_loop().create_future()
                 done.set_result(res)
                 return done  # type: ignore[return-value]
+            act = actions.parse(text)
+            if act is not None:  # 遊びのしぐさ（/pat など、actions.py）。キャラへの action として渡す
+                key, who = act
+                if target is None:
+                    if room.kind == "private" and room.members:
+                        target = room.members[0]
+                    elif who:
+                        c = self.registry.resolve(who)
+                        target = c.character_id if c is not None and c.character_id in room.members else None
+                text, kind = actions.ACTIONS[key]["text"], "action"
         attachments = list(attachments or [])
         images = self._attachment_images(room, attachments)
         body = text

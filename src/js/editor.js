@@ -98,6 +98,7 @@ class ArtifactEditor {
       this.ed.onDidChangeCursorSelection(anchor);
       this.ed.onDidScrollChange(anchor);
       this.ed.onDidBlurEditorWidget(() => setTimeout(() => { if (!this.ed.hasTextFocus()) this.onSelect(null); }, 150));
+      this.setSkin(this.skinColors);
       const cdn = CDN_BASES.some((b) => got.base.startsWith(b));
       console.info(`[TTL] Monaco ${MONACO_VERSION}（${cdn ? "CDN" : "手元"}）: ${got.base}`);
     } else {
@@ -127,6 +128,27 @@ class ArtifactEditor {
     }
     this.overlay.classList.remove("loading");
     this.message("");  // 空の時は CSS で薄いファイルの絵を出す
+  }
+
+  // 画面の形（skin.js）に合わせて Monaco の色を変える。c が null なら素の vs
+  setSkin(c) {
+    this.skinColors = c || null;
+    if (this.kind !== "monaco") return;
+    const m = this.monaco.editor;
+    if (!c) { m.setTheme("vs"); return; }
+    const hex = (v, d) => (/^#[0-9a-f]{6}$/i.test(v || "") ? v : d);
+    m.defineTheme("ttl-skin", {
+      base: c.dark ? "vs-dark" : "vs", inherit: true, rules: [],
+      colors: {
+        "editor.background": hex(c.bg, c.dark ? "#1e1e1e" : "#ffffff"),
+        "editor.foreground": hex(c.text, c.dark ? "#d4d4d4" : "#000000"),
+        "editorLineNumber.foreground": hex(c.dim, "#858585"),
+        "editor.selectionBackground": hex(c.accent, "#264f78") + "55",
+        "editor.lineHighlightBackground": c.dark ? "#ffffff0a" : "#0000000a",
+        "editorCursor.foreground": hex(c.focus, "#aeafad"),
+      },
+    });
+    m.setTheme("ttl-skin");
   }
 
   message(text) {

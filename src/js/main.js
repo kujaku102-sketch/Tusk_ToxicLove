@@ -16,6 +16,9 @@ Core.onOpen = async () => {
     startEditor(cfg.monaco_base ? [Core.url(cfg.monaco_base)] : []);
     applyUiIcons();
     state.chars = await Core.call("character.list");
+    await loadGui();
+    loadCommands();
+    loadScreens().catch(() => {});
     await refreshRooms();
     const want = state.current || load("room");
     await selectRoom(roomOf(want) ? want : (state.rooms[0] || {}).room_id);
@@ -62,6 +65,7 @@ Core.onEvent = (ev, d) => {
   } else if (ev === "speech.chunk") {
     const t = state.live.get(d.turn_id);
     if (t && d.text) t.chunks.push(d.text);  // 溜めるだけ。turn.end で履歴から1本で描く
+    noteEmo(rid, d.voice_emotion);
     if (rid !== state.current && d.text) state.unread.set(rid, (state.unread.get(rid) || 0) + 1);
   } else if (ev === "surface.cancel") {
     const t = state.live.get(d.turn_id);
@@ -80,6 +84,8 @@ Core.onEvent = (ev, d) => {
       t.dots.before(chip);
     }
   } else if (ev === "turn.end") {
+    const t = state.live.get(d.turn_id);
+    if (t) flowSpeech(rid, t.speaker, t.name, t.chunks.join(""));  // チャットを見ていなければ画面に流す（play.js）
     state.live.delete(d.turn_id);
     // 履歴が正。終わった発言は履歴から描き直し、ルームがまだ動いているかも聞き直す
     if (rid === state.current) renderHistory();
@@ -155,6 +161,10 @@ function setupClose() {
 
 setupSide();
 setupDialogs();
+setupEmo();
+setupDanmaku();
+setupSlash();
+setupPalette();
 setupInput();
 setupClose();
 setConn(false);

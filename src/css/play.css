@@ -1,0 +1,59 @@
+/* 流れるコメント・遊びの見た目・スラッシュの候補・コマンドパレット（src/js/play.js）。どの形（skin）でも使う */
+
+.danmaku { position: fixed; inset: 0; z-index: 850; pointer-events: none; overflow: hidden; }
+.dm-item {
+  position: fixed; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;
+  border: 0; background: none; padding: 0 2px; font: inherit; font-size: 20px; font-weight: 800; letter-spacing: .03em;
+  text-shadow: -1px -1px 0 rgba(10, 4, 18, .9), 1px -1px 0 rgba(10, 4, 18, .9), -1px 1px 0 rgba(10, 4, 18, .9), 1px 1px 0 rgba(10, 4, 18, .9), 0 0 10px currentColor;
+  will-change: transform; pointer-events: auto; cursor: pointer;
+}
+.dm-item.deco { pointer-events: none; cursor: default; }
+.dm-item .avatar.xs { width: 24px; height: 24px; border-width: 1px; box-shadow: 0 0 8px currentColor; text-shadow: none; }
+.dm-item:hover { filter: brightness(1.15); }
+.dm-item.still { animation: dm-still 5s forwards; }
+@keyframes dm-still { 0% { opacity: 0; } 8%, 85% { opacity: 1; } 100% { opacity: 0; } }
+
+.pop-heart { position: fixed; width: 160px; height: 160px; image-rendering: pixelated; animation: pop-heart 1.6s ease-out forwards; }
+@keyframes pop-heart { 0% { transform: scale(.2); opacity: 0; } 18% { transform: scale(1.15); opacity: 1; } 30% { transform: scale(1); } 80% { opacity: 1; } 100% { transform: scale(1.3) translateY(-30px); opacity: 0; } }
+.float-heart { position: fixed; font-style: normal; font-size: 26px; font-weight: 800; text-shadow: 0 0 8px currentColor; opacity: 0; animation: float-heart 1.4s ease-out forwards; }
+@keyframes float-heart { 0% { transform: translateY(0) scale(.6); opacity: 0; } 20% { opacity: 1; } 100% { transform: translateY(-140px) scale(1.2); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .pop-heart, .float-heart { animation-duration: .01s; } }
+
+/* コマンドの一覧（入力欄の上の候補とパレットで共通） */
+.cmd-item { display: flex; align-items: center; gap: 10px; padding: 6px 10px; cursor: pointer; font-size: 13px; color: var(--ui-text); }
+.cmd-item .ic { width: 18px; height: 18px; color: var(--ui-dim); }
+.cmd-item .cl { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cmd-item .cs { font-family: var(--ui-mono); font-size: 11px; color: var(--ui-dim); }
+.cmd-item.at, .cmd-item:hover { background: var(--ui-sub); }
+.cmd-item.at .ic { color: var(--talk-accent); }
+.cmd-item.on::after, .cmd-item.off::after { content: ""; width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.cmd-item.on::after { background: var(--ui-ok); }
+.cmd-item.off::after { background: var(--ui-line); }
+
+.composer { position: relative; }
+.slash-pop {
+  position: absolute; left: 10px; right: 10px; bottom: calc(100% + 4px); z-index: 6; max-height: 300px; overflow-y: auto;
+  background: var(--ui-panel); border-radius: 10px; box-shadow: 0 10px 30px rgba(15, 20, 30, .25); padding: 4px; font-family: var(--ui-font);
+}
+.slash-pop .cmd-item { border-radius: 6px; }
+
+dialog.palette { width: min(520px, 92vw); margin-top: 12vh; padding: 0; }
+.pal-q { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: 1px solid var(--ui-line); color: var(--ui-dim); margin: 0 !important; }
+.pal-q input { flex: 1; border: 0 !important; outline: none; background: transparent !important; font: inherit; font-size: 15px; color: var(--ui-text); margin: 0 !important; padding: 2px 0 !important; box-shadow: none !important; width: auto !important; }
+.cmd-list { max-height: 50vh; overflow-y: auto; padding: 4px; margin: 0 !important; }
+.cmd-list .cmd-item { border-radius: 6px; }
+
+/* 設定 → トーク画面：全体のテーマと画面効果 */
+.ts-global { align-items: flex-start !important; }
+.ts-global .swatches { margin-top: 0; }
+.ts-g { display: grid; place-items: center; width: 34px; height: 46px; color: var(--ui-dim); flex: none; }
+.swatch.none i { background: repeating-linear-gradient(135deg, var(--ui-sub) 0 6px, var(--ui-panel) 6px 12px); box-shadow: inset 0 0 0 1px var(--ui-line); }
+.ts-fx { padding-left: 42px; }
+#dlg-settings .ts-sep { margin: 14px 0 0; }
+
+/* toxic の時：四角く立体に */
+html[data-skin="toxic"] .slash-pop, html[data-skin="toxic"] .slash-pop .cmd-item, html[data-skin="toxic"] .cmd-list .cmd-item { border-radius: 0; }
+html[data-skin="toxic"] .slash-pop { border: 2px solid; border-color: var(--bevel-out); box-shadow: 6px 6px 0 rgba(0, 0, 0, .45); }
+html[data-skin="toxic"] .cmd-item.at { background: rgba(223, 72, 144, .22); }
+html[data-skin="toxic"] .pal-q { background: var(--fx-title); color: #f6ecff; border-bottom: 2px solid var(--fx-lo); }
+html[data-skin="toxic"] .pal-q input { color: #f6ecff; }

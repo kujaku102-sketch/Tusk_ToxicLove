@@ -252,14 +252,14 @@ def test_talk_screen_save_and_list(kernel, paths):
             names = [t["name"] for t in _ws_call(ws, 1, "talk_screen.list")["result"]]
             assert names[0] == "vanilla" and "iroha" in names
             css = ":root { --talk-accent: #ff00aa; }"
-            assert _ws_call(ws, 2, "talk_screen.save", name="poison", css=css)["result"]["created"]
-            got = _ws_call(ws, 3, "talk_screen.read", name="poison")["result"]
+            assert _ws_call(ws, 2, "talk_screen.save", name="mine", css=css)["result"]["created"]
+            got = _ws_call(ws, 3, "talk_screen.read", name="mine")["result"]
             assert got["css"] == css and got["edited"]
             for bad_name, bad_css in (("../x", css), ("ok", "@import url(x.css);"),
                                       ("ok", ":root{--talk-bg-image:url('https://evil')}"),
                                       ("ok", "</style><script>")):
                 assert not _ws_call(ws, 4, "talk_screen.save", name=bad_name, css=bad_css)["ok"], bad_css
-        assert "#ff00aa" in client.get("/api/talk_screens/poison.css").text
+        assert "#ff00aa" in client.get("/api/talk_screens/mine.css").text
 
 
 async def test_character_disable_keeps_folder(kernel, paths):

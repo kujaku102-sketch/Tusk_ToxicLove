@@ -161,6 +161,10 @@ async def dispatch(kernel: Kernel, cmd: str, args: dict[str, Any]) -> Any:
     if cmd == "artifact.open":
         kernel.emit("artifact.open", {"path": args["path"], "range": args.get("range")})
         return {"ok": True}
+    if cmd == "command.list":
+        from . import actions
+
+        return actions.listing()
     if cmd == "gui.config":
         return _gui_config(kernel)
     if cmd == "workspace.list":

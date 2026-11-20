@@ -61,3 +61,23 @@
 
 * トーク画面が変えるのは中央のチャット欄と左バーの強調色まで。右のアーティファクト画面（Monaco）は自分のテーマのまま。
 * フォントはせんせーの美学に反する書体を既定に入れない（ARCHITECTURE.md §3.7）。
+
+## 4. 形（skin）と全体のテーマ
+
+* トーク画面に `--ttl-skin: toxic;` と書くと `<html data-skin="toxic">` になり、`src/css/toxic.css` の形（Win2000 風の立体枠・四角い角・タイトルバーのグラデーション・CRT・霧・紫のドット泡・ロゴのローポリ♡・ヘッダーの感情バー）が付く。形の色は `--fx-*`（`--fx-hi` / `--fx-lo` / `--fx-title` / `--fx-desk` / `--fx-editor-bg` / `--fx-purple` / `--fx-tint` / `--fx-vignette`）と `--ttl-dark`（1 なら Monaco も暗い色）。
+* 配布物に `poison`・`swamp`・`dream` を入れる（Nanakiba-Tasko の toxic_poison_love_mock.html の配色）。どれも形は toxic。トーク画面は CSS 変数だけのまま（形の中身は画面側の CSS）。
+* 全体のテーマ：settings.json の `gui.theme`（設定 → トーク画面のいちばん上）。部屋の既定（グループは vanilla、個チャはそのキャラのトーク画面）の代わりに使う。部屋で別のトーク画面を選んでいたら、部屋のほうが勝つ。
+* 画面効果の ON/OFF：`gui.fx.crt` / `gui.fx.tint` / `gui.fx.bubbles`。`prefers-reduced-motion` の時は泡と回転を止める。
+
+## 5. 流れるコメント（キャラの発言の知らせ）
+
+* 最後に触ったのが右画面（コードを読んでいる・レビュー中）の時、キャラが話し終えたら右画面の上を右から左へ流す。押すとそのルームへ飛ぶ。乗せると止まる。
+* チャットを触っている時・右画面を閉じている時・TTL が裏にいる時は流さない（チャットに出るか、見えないので）。
+* OS の通知（os_notify.py）はリマインダーだけ。TTL を閉じていても届く必要があるのはそっち。キャラの発言は TTL の中だけで知らせる。
+* 設定：`gui.danmaku`（設定 → 部屋の既定）。
+
+## 6. 遊びのコマンド
+
+* `/pat`（撫でる）・`/poke`・`/hug`・`/clap`（拍手）・`/heart` はカーネル（backend/ttl/actions.py）。「（頭を撫でられた）」のような kind=action の発言になり、キャラが反応する。日本語の別名（`/撫でる` など）も可。グループでは `/pat いろは` で相手を選ぶ。CUI の `ttl room post` でも同じ。
+* `/fx`・`/crt`・`/tint`・`/bubbles`・`/danmaku`・`/theme <名前|off>`・`/side`・`/distill` は画面だけ。
+* 入力欄で `/` を打つと候補、Ctrl+Shift+P（左バーのボタン）でコマンドパレット。一覧は `command.list`。裏コード（`/affection` など）は出さない。

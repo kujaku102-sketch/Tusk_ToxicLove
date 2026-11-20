@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Tusk_ToxicLove</title>
 <link rel="stylesheet" href="css/app.css">
+<link rel="stylesheet" href="css/toxic.css">
+<link rel="stylesheet" href="css/play.css">
 </head>
 <body>
 <!--
@@ -70,6 +72,17 @@
   <symbol id="i-diff" viewBox="0 0 24 24"><path d="M8 4v8M4 8h8"/><path d="M12 18h8"/><path d="M15 3.5l-6 17" opacity=".45"/></symbol>
   <symbol id="i-undo" viewBox="0 0 24 24"><path d="M8.5 13.5 4 9l4.5-4.5"/><path d="M4 9h10a5.5 5.5 0 0 1 0 11h-3.5"/></symbol>
   <symbol id="i-redo" viewBox="0 0 24 24"><path d="M15.5 13.5 20 9l-4.5-4.5"/><path d="M20 9H10a5.5 5.5 0 0 0 0 11h3.5"/></symbol>
+  <symbol id="i-hand" viewBox="0 0 24 24"><path d="M8 13V6.5a1.5 1.5 0 0 1 3 0V12M11 11V5a1.5 1.5 0 0 1 3 0v6M14 11V6.5a1.5 1.5 0 0 1 3 0V14a6.5 6.5 0 0 1-6.5 6.5h-.3a6 6 0 0 1-4.6-2.2L3.5 15a1.6 1.6 0 0 1 2.4-2.1L8 15"/></symbol>
+  <symbol id="i-poke" viewBox="0 0 24 24"><path d="M10 20.5V9a1.8 1.8 0 0 1 3.6 0v5l3.6.8a2.2 2.2 0 0 1 1.7 2.5l-.6 3.2"/><path d="M6.5 6.5 5 5M11.8 4V2.5M17 6.5 18.5 5"/></symbol>
+  <symbol id="i-hug" viewBox="0 0 24 24"><circle cx="12" cy="6.5" r="3"/><path d="M4 12c2.5 2.5 5 3.5 8 3.5s5.5-1 8-3.5M12 15.5v5"/><path d="M10.5 12.2 12 11l1.5 1.2"/></symbol>
+  <symbol id="i-clap" viewBox="0 0 24 24"><path d="M7.5 12.5 12 8a1.6 1.6 0 0 1 2.3 2.3l-1.8 1.8 2.8-2.8a1.6 1.6 0 0 1 2.3 2.3l-5 5a5 5 0 0 1-7.1 0l-.3-.3a3.5 3.5 0 0 1 0-5L8 8.4"/><path d="M15 3.5 15.5 2M18.5 5.5 20 4.5M19.5 9H21"/></symbol>
+  <symbol id="i-sparkle" viewBox="0 0 24 24"><path d="M12 3.5 13.8 10 20.5 12l-6.7 2L12 20.5 10.2 14 3.5 12l6.7-2z"/><path d="M19 3.5v3M17.5 5h3"/></symbol>
+  <symbol id="i-tv" viewBox="0 0 24 24"><rect x="3" y="6.5" width="18" height="13" rx="2"/><path d="m8.5 2.5 3.5 4 3.5-4M6 10.5h12M6 13.5h12M6 16.5h12" /></symbol>
+  <symbol id="i-fog" viewBox="0 0 24 24"><path d="M4 8.5h11M7 12h13M3.5 15.5h10M8 19h9"/><path d="M17.5 8.5h2.5M16 15.5h4.5" opacity=".5"/></symbol>
+  <symbol id="i-bubbles" viewBox="0 0 24 24"><circle cx="8.5" cy="14.5" r="4.5"/><circle cx="16.5" cy="8" r="3"/><circle cx="17.5" cy="16.5" r="1.8"/><path d="M6.5 12.5a2 2 0 0 1 1.5-1"/></symbol>
+  <symbol id="i-danmaku" viewBox="0 0 24 24"><path d="M3 7h10M8 12h13M4 17h9"/><path d="m17 5-2 2 2 2M20 15l-2 2 2 2"/></symbol>
+  <symbol id="i-command" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="m7.5 10 2.5 2-2.5 2M12.5 14.5H16"/></symbol>
+  <symbol id="i-frame" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="1"/><path d="M3 8h18"/><rect x="5.5" y="10.5" width="5" height="7"/><rect x="12.5" y="10.5" width="6" height="7"/></symbol>
 </svg>
 
 <div id="app" class="offline">
@@ -80,6 +93,7 @@
     </div>
     <div class="rail-fill"></div>
     <button id="btn-merge" class="rail-btn merge" hidden title="記憶のぶつかり"><svg class="ic"><use href="#i-branch"/></svg><b id="merge-count"></b></button>
+    <button id="btn-palette" class="rail-btn" title="コマンド（Ctrl+Shift+P）"><svg class="ic"><use href="#i-command"/></svg></button>
     <button id="btn-chars" class="rail-btn" title="キャラ"><svg class="ic"><use href="#i-users"/></svg></button>
     <button id="btn-settings" class="rail-btn" title="設定"><svg class="ic"><use href="#i-gear"/></svg></button>
   </nav>
@@ -104,6 +118,7 @@
         <div class="title"><span id="room-title"></span><span id="room-kind" class="kind"></span></div>
         <div id="members" class="members"></div>
       </div>
+      <div id="emo" class="emo-strip"></div>
       <button id="btn-reminders" class="icon bell" hidden title="リマインダー"><svg class="ic"><use href="#i-bell"/></svg><b id="reminder-count"></b></button>
       <button id="btn-distill" class="icon" hidden title="蒸留"><svg class="ic"><use href="#i-moon"/></svg></button>
       <button id="btn-room-settings" class="icon" title="ルーム設定"><svg class="ic"><use href="#i-sliders"/></svg></button>
@@ -114,6 +129,7 @@
     <div id="drop-mark" class="drop-mark"><svg class="ic"><use href="#i-image"/></svg></div>
     <div class="offline-mark" title="ttl-core"><svg class="ic"><use href="#i-plug"/></svg></div>
     <footer class="composer">
+      <ul id="slash-pop" class="slash-pop" hidden></ul>
       <div id="typing" class="typing" hidden></div>
       <div id="chips" class="chips"></div>
       <div class="input-row">
@@ -169,6 +185,18 @@
     </div>
   </aside>
 </div>
+
+<!-- 画面効果・流れるコメント（クリックは素通り。流れるコメントだけ押せる） -->
+<div class="fx" aria-hidden="true"><canvas id="fx-bubbles"></canvas></div>
+<div class="fx fx-tint" aria-hidden="true"></div>
+<div class="fx fx-crt" aria-hidden="true"></div>
+<div id="danmaku" class="danmaku"></div>
+
+<!-- コマンドパレット（Ctrl+Shift+P）。スラッシュコマンドと同じ一覧 -->
+<dialog id="dlg-palette" class="palette">
+  <label class="pal-q"><svg class="ic"><use href="#i-command"/></svg><input id="pal-q" autocomplete="off" placeholder="/"></label>
+  <ul id="pal-list" class="cmd-list"></ul>
+</dialog>
 
 <!-- グループを作る -->
 <dialog id="dlg-room">
@@ -309,6 +337,7 @@
           <label class="num wide" title="この時間蒸留が無ければ蒸留する（時間）"><svg class="ic"><use href="#i-moon"/></svg><input type="number" id="g-idle" min="1" max="720"><small>h</small></label>
           <label class="switch" title="web_search / web_fetch"><input type="checkbox" id="g-web"><span><svg class="ic"><use href="#i-globe"/></svg></span></label>
           <label class="switch" title="リマインダー"><input type="checkbox" id="g-rem"><span><svg class="ic"><use href="#i-bell"/></svg></span></label>
+          <label class="switch" title="流れるコメント（コードを見ている時のキャラの発言）"><input type="checkbox" id="g-danmaku"><span><svg class="ic"><use href="#i-danmaku"/></svg></span></label>
         </div>
         <div class="row">
           <label class="switch" title="Heartbeat（放っておかれたら自分から話しかける）"><input type="checkbox" id="g-hb"><span><svg class="ic"><use href="#i-pulse"/></svg></span></label>
@@ -359,6 +388,16 @@
         <div class="dlg-btns"><label class="icon pick-dir" title="SVG のフォルダから取り込む"><svg class="ic"><use href="#i-import"/></svg><input type="file" hidden></label></div>
       </div>
       <div data-pane="screens" hidden>
+        <div class="row ts-global">
+          <span class="ts-g" title="全体"><svg class="ic"><use href="#i-frame"/></svg></span>
+          <div id="ts-global" class="swatches grow"></div>
+        </div>
+        <div class="row ts-fx">
+          <label class="switch" title="CRT"><input type="checkbox" id="fxsw-crt"><span><svg class="ic"><use href="#i-tv"/></svg></span></label>
+          <label class="switch" title="霧"><input type="checkbox" id="fxsw-tint"><span><svg class="ic"><use href="#i-fog"/></svg></span></label>
+          <label class="switch" title="泡"><input type="checkbox" id="fxsw-bubbles"><span><svg class="ic"><use href="#i-bubbles"/></svg></span></label>
+        </div>
+        <div class="ts-sep"><svg class="ic"><use href="#i-pen"/></svg></div>
         <div class="row">
           <div id="ts-list" class="swatches grow"></div>
           <button id="ts-dup" class="icon" title="複製して新しく"><svg class="ic"><use href="#i-copy"/></svg></button>
@@ -459,6 +498,8 @@
 <script src="js/changes.js"></script>
 <script src="js/voice.js"></script>
 <script src="js/assets.js"></script>
+<script src="js/skin.js"></script>
+<script src="js/play.js"></script>
 <script src="js/main.js"></script>
 </body>
 </html>
