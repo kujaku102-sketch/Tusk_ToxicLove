@@ -154,7 +154,7 @@ sequenceDiagram
 | `open_in_artifact` | 確定 | `path`, `range?` | ユーザーにファイルを見せる |
 | `remember` | 確定 | `text`, `tag?`, `priority?` | 「これ覚えて」をクリップボード（`focus_cache/clipboard.md`）にピン留め。次の蒸留で長期記憶へ移して空にする（ToxicPipes の `clip_remember`） |
 | `read_memory` | 確定（ToxicPipes） | `path`, `start_line?`, `end_line?` | 自分の記憶ファイルの指定行を読む（読むだけ、1回80行・2500字まで）。キャラフォルダの外とペルソナは F042 |
-| `set_reminder` | 確定（v1.1） | `at`, `text` | 時間でキャラから話しかける（カーネルが動いている間） |
+| `set_reminder` | 確定（v1.1） | `at`, `text` | 時間でキャラから話しかける。TTL を閉じていても OS の通知で出す（キャラの返事は次に開いた時） |
 
 * v1.0 で後回しにした3つ（`web_search` / `web_fetch`、`view_image`、`set_reminder`）は v1.1 で入れた `[C5]`。
 

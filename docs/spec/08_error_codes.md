@@ -56,4 +56,6 @@ Tusk_core `ERROR_POLICY.md` / `ERROR_CODES.md` に従う `[A5]`。共通コー�
 | `M301` | web_search_failed | web_search の検索元が使えなかった（キーが無い・失敗した） |
 | `M302` | image_generate_failed | generate_image で描けなかった（GEMINI_API_KEY が無い・モデルが断った・画像が返ってこない） |
 | `M320` | reminder_fired_late | カーネルが止まっていた間にリマインダーの時刻が過ぎたので、遅れて話しかけた |
+| `M321` | reminder_os_schedule_failed | リマインダーを OS のスケジューラ（Windows はタスク スケジューラ）に予約できなかった。その分は TTL が動いている間だけ届く |
+| `M322` | reminder_os_notify_failed | OS の通知（トースト・notify-send）を出せなかった。チャットには今までどおり出す |
 | `M330` | voice_transcribe_failed | 🎤 の文字起こしに失敗した（GEMINI_API_KEY が無い・読めない音声など） |

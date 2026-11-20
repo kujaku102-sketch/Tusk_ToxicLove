@@ -35,6 +35,7 @@ backend/ttl/
 ├── memsync.py       記憶の GitHub 同期（ttl memory、v1.1。キャラごとのブランチ）
 ├── web.py           web_search / web_fetch の中身（v1.1）
 ├── reminders.py     set_reminder の置き場と時刻の読み取り（v1.1）
+├── os_notify.py     リマインダーを OS の通知で出す（Windows はタスク スケジューラに予約）
 ├── setup_window.py  API キーを入れる窓（tkinter）
 ├── paths.py         ワークスペース・ユーザーデータ・配布物の置き場
 └── adapters/        gemini / anthropic / mock（テスト用）
@@ -64,6 +65,12 @@ backend/ttl/
 * **`web_search` / `web_fetch`**：検索は各社の検索付きモデルに頼む形。`tools.web.search = auto` なら Gemini のキーがあれば Google 検索、無ければ Claude の web_search（`web_search_20260209`）。まとめと出典 URL をキャラに返す。`web_fetch` は http(s) だけ、ローカル・社内向けのアドレス（127.0.0.1 のカーネル自身の API を含む）は読まない（M300、リダイレクト先も確かめる）。HTML は本文のテキストにして `tools.web.fetch_max_chars`（既定2万字）で切る。`tools.web.enabled = false` で両方消える。
 * **`view_image`**：ワークスペース内の png / jpg / gif / webp（5MB まで）。Claude はツール結果の中に画像を入れ、Gemini は関数の答えの後ろに画像を付けて渡す。
 * **`set_reminder`**：`at` は「30分後」「+2h」「1時間半後」「21:00」「明日 8:00」「明日 午後3時半」「2026-11-20 09:30」を読む（PC の時刻）。ユーザーデータの `reminders.json` に貯めて、カーネルが動いている間（`ttl serve` か `ttl chat`）に20秒ごとに見回り、時刻が来たらそのキャラがそのルームで話しかける。止まっていた間に過ぎた分は次の起動で「遅れた」と言って話す（M320）。`ttl reminder list | cancel <id>`、API は `reminder.list` / `reminder.cancel`、イベントは `reminder.fired`。
+* **OS の通知**（`reminders.os_notify`、既定 ON）：頼まれた時に OS のスケジューラへ1件ずつ予約するので、TTL を閉じていても時刻に通知が出る。常駐方式にしなかったのは、自動起動の登録が要らず、再起動後や TTL を一度も開いていなくても OS が起こしてくれるから。
+  * Windows：`schtasks /Create /XML` で1回きりのタスク `TuskToxicLove-reminder-<id>`（管理者不要）。時刻に `pythonw` が `runtime/reminder_notify.pyw` を起こしてトーストを出す（黒い窓は出ない）。スリープ・電源オフで逃した分は戻った時にすぐ出す（7日まで）。終わったタスクは Windows が消す。トーストは押すまで残り、再通知／閉じるのボタンつき。差出人名のために HKCU に AppUserModelId を書く。
+  * Linux：`systemd-run --user` のタイマー → `notify-send`。macOS：予約はせず、TTL が動いている間だけ `osascript`。
+  * 予約から呼ばれる処理は通知を出すだけ（カーネルも LLM も立てない）。出したら `runtime/reminders_notified/<id>` に印を置き、次に TTL を開いた時にキャラがチャットで遅れて話しかける（M320）。TTL が動いている時は、カーネルが先に拾えば予約を外して自分で通知を出す（重ねない）。
+  * 取り消し（`ttl reminder cancel`・`reminder.cancel`）で予約も外す。この機能の前に頼んだ分は、次にカーネルを起動した時に予約し直す。`ttl reminder list` の `OS` 列が予約済みの印。`ttl reminder test` で通知を今1回出せる。
+  * 予約できない時は M321（その分は TTL が動いている間だけ）、通知を出せない時は M322。
 * 対話モデルにも全部のツールを出す（2026-11-19 後半から。違いはモデルの強さだけ）。
 
 ## Agent ループの切替（2026-11-19、たすこの追加設計メモ §1）
