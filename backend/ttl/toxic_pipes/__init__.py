@@ -4,7 +4,7 @@
 1. AutoLogPipe      — 全メモ（機械自動ログ / focus_cache/sessions/<room_key>.md）
 2. ClipboardPipe    — クリップボード（絶対覚えたいピン留め / focus_cache/clipboard.md）
 3. MemoryReaderPipe — 記憶層を見る・持つ（完全 Read-Only / F042 境界防御）
-4. BookmarkHintPipe — 記憶層に関連候補を出す（Pre-turn しおり出し装置）
+4. BookmarkHintPipe — 記憶層に関連候補を出す（Pre-turn しおり出し装置。辞書 → 全文検索 → 意味検索）
 """
 
 from __future__ import annotations
@@ -23,8 +23,11 @@ from .errors import (
     WARN_CLIP_LIMIT_EXCEEDED,
     WARN_LOG_WRITE_FAILED,
     WARN_MEMORY_NOT_FOUND,
+    WARN_SEMANTIC_FAILED,
+    WARN_SEMANTIC_UNAVAILABLE,
 )
 from .memory_reader import MemoryReaderPipe
+from .semantic import SemanticIndex, make_embedder
 
 __all__ = [
     "ToxicPipes",
@@ -41,6 +44,10 @@ __all__ = [
     "WARN_MEMORY_NOT_FOUND",
     "WARN_BOOKMARK_INDEX_BROKEN",
     "WARN_FULLTEXT_UNAVAILABLE",
+    "WARN_SEMANTIC_UNAVAILABLE",
+    "WARN_SEMANTIC_FAILED",
+    "SemanticIndex",
+    "make_embedder",
 ]
 
 
@@ -64,6 +71,7 @@ class ToxicPipes:
         max_clips_per_session: int = 20,
         session_header: Callable[[], str] | None = None,
         denied_scopes: set[str] | None = None,
+        semantic: SemanticIndex | None = None,
     ) -> None:
         self.char_dir = Path(char_dir).resolve()
         self.room_id = room_id
@@ -90,6 +98,7 @@ class ToxicPipes:
             char_dir=self.char_dir,
             max_hints=max_hints,
             allowed_scopes=allowed_scopes,
+            semantic=semantic,
         )
 
     # --- Pre-turn フック (Pipe 4) ---

@@ -14,6 +14,9 @@ WARN_CLIP_LIMIT_EXCEEDED = "M222"    # clipboard.md の1セッション上限超
 WARN_MEMORY_NOT_FOUND = "M223"       # read_memory の指定ファイルが存在しない
 WARN_BOOKMARK_INDEX_BROKEN = "M224"  # associative_routes.json の読み込み・パース失敗
 WARN_FULLTEXT_UNAVAILABLE = "M225"   # sqlite3 に FTS5 が無く、しおりの全文検索を使えない（Phase 1 だけで続ける）
+# M226〜M229 は記憶まわりで使用済み（scratchpad / memgit）
+WARN_SEMANTIC_UNAVAILABLE = "M230"   # しおりの意味検索を名指しで選んだのに使えない（キーが無い・fastembed が無い）
+WARN_SEMANTIC_FAILED = "M231"        # 埋め込みの呼び出しに失敗した（その回は意味検索なしで続ける）
 
 
 @dataclass(frozen=True)

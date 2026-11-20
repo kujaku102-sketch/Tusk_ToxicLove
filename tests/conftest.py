@@ -18,6 +18,17 @@ def _testclient_host(monkeypatch):
     monkeypatch.setattr(guard, "LOOPBACK_HOSTS", guard.LOOPBACK_HOSTS | {"testserver"})
 
 
+@pytest.fixture(autouse=True)
+def _no_real_embeddings(monkeypatch):
+    """クラウドの GEMINI_API_KEY で本物の埋め込み API を叩かないように、カーネルの意味検索は既定で切る。
+
+    意味検索のテストは test_semantic.py で偽の埋め込みを差し込む。
+    """
+    from ttl import kernel as kernel_mod
+
+    monkeypatch.setattr(kernel_mod, "make_embedder", lambda cfg, cache_dir=None: (None, None, "off"))
+
+
 class FakeOSBackend:
     """本物の schtasks / notify-send を叩かないように、OS の通知はここに記録だけする。"""
 

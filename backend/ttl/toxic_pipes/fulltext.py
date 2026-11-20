@@ -81,6 +81,41 @@ def _phrase(term: str) -> str:
     return '"' + joined.replace('"', "") + '"' if joined else ""
 
 
+def memory_files(char_dir: Path, index_dirs: tuple[str, ...] = DEFAULT_INDEX_DIRS) -> dict[str, Path]:
+    """検索に入れる記憶 Markdown（キャラフォルダ基準の相対パス → 実パス）。全文検索と意味検索で同じものを使う."""
+    found: dict[str, Path] = {}
+    for d in index_dirs:
+        base = (char_dir / d).resolve()
+        if not base.is_dir() or not base.is_relative_to(char_dir):
+            continue
+        for p in base.rglob("*.md"):
+            rp = p.resolve()
+            if rp.is_file() and rp.is_relative_to(char_dir):
+                found[rp.relative_to(char_dir).as_posix()] = rp
+    return found
+
+
+def chunk_lines(lines: list[str], window_lines: int) -> list[tuple[int, int, str, str]]:
+    """見出しごと、長い節は window_lines 行ごとの塊（開始行, 終了行, 見出し, 本文）に切る."""
+    total = len(lines)
+    if total == 0:
+        return []
+    heads = [(i, m.group(2)) for i, line in enumerate(lines, start=1) if (m := _HEADING_RE.match(line))]
+    if not heads or heads[0][0] != 1:
+        heads.insert(0, (1, ""))
+    out: list[tuple[int, int, str, str]] = []
+    for n, (start, title) in enumerate(heads):
+        end = heads[n + 1][0] - 1 if n + 1 < len(heads) else total
+        s = start
+        while s <= end:
+            e = min(end, s + window_lines - 1)
+            body = "\n".join(lines[s - 1 : e])
+            if body.strip():
+                out.append((s, e, title, body))
+            s = e + 1
+    return out
+
+
 @dataclass(frozen=True)
 class FullTextHit:
     path: str
@@ -121,16 +156,7 @@ class FullTextIndex:
     # --- 索引の更新 ---
 
     def _files(self) -> dict[str, Path]:
-        found: dict[str, Path] = {}
-        for d in self.index_dirs:
-            base = (self.char_dir / d).resolve()
-            if not base.is_dir() or not base.is_relative_to(self.char_dir):
-                continue
-            for p in base.rglob("*.md"):
-                rp = p.resolve()
-                if rp.is_file() and rp.is_relative_to(self.char_dir):
-                    found[rp.relative_to(self.char_dir).as_posix()] = rp
-        return found
+        return memory_files(self.char_dir, self.index_dirs)
 
     def refresh(self) -> None:
         if not self.available:
@@ -158,23 +184,7 @@ class FullTextIndex:
                 self._stamps[rel] = stamp
 
     def _chunk(self, lines: list[str]) -> list[tuple[int, int, str, str]]:
-        total = len(lines)
-        if total == 0:
-            return []
-        heads = [(i, m.group(2)) for i, line in enumerate(lines, start=1) if (m := _HEADING_RE.match(line))]
-        if not heads or heads[0][0] != 1:
-            heads.insert(0, (1, ""))
-        out: list[tuple[int, int, str, str]] = []
-        for n, (start, title) in enumerate(heads):
-            end = heads[n + 1][0] - 1 if n + 1 < len(heads) else total
-            s = start
-            while s <= end:
-                e = min(end, s + self.window_lines - 1)
-                body = "\n".join(lines[s - 1 : e])
-                if body.strip():
-                    out.append((s, e, title, body))
-                s = e + 1
-        return out
+        return chunk_lines(lines, self.window_lines)
 
     # --- 検索 ---
 

@@ -45,6 +45,8 @@ Tusk_core `ERROR_POLICY.md` / `ERROR_CODES.md` に従う `[A5]`。共通コー�
 | `M227` | scratchpad_archive_failed | 全メモの退避を書けなかった（手元メモは消さずに続ける） |
 | `M228` | memory_auto_merged | 別の端末の記憶とぶつかったので、git の履歴で自動で合流させた（合わせたファイルを記録） |
 | `M229` | memory_git_unavailable | git が入っていないので、裏の git が ON のキャラも git 無しで続ける |
+| `M230` | pipe_semantic_unavailable | ToxicPipes: しおりの意味検索を名指しで選んだのに使えない（`gemini` で GEMINI_API_KEY が無い・`local` で fastembed が入っていない）。辞書と全文検索だけで続ける |
+| `M231` | pipe_semantic_failed | ToxicPipes: 埋め込みの呼び出しに失敗した（タイムアウト・API エラー・モデルが落とせない）。その回は意味検索なしで続ける。落ちっぱなしの間は 1 回だけ記録 |
 | `M240` | filtered_text | 整形でキャラっぽくない文字を捨てた |
 | `M241` | forced_split | 句読点がなく25文字で強制分割した |
 | `M260` | extension_error | 拡張機能が例外を出したので、その拡張だけ止めた |
