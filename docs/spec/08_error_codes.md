@@ -27,6 +27,7 @@ Tusk_core `ERROR_POLICY.md` / `ERROR_CODES.md` に従う `[A5]`。共通コー�
 | `F240` | surface_log_write_failed | 表面ログに書けない |
 | `F260` | api_bind_failed | ローカル API のポートを開けない |
 | `F280` | room_invalid | ルーム定義が壊れている |
+| `F300` | secret_path_denied | AI のツールがワークスペース内の秘密の場所（`.env`・`.git`・`secrets`・`*.pem` など）を読み書きしようとしたので止めた。そのツール呼び出しだけ止まり、会話は続く |
 
 ## 軽度問題（M）
 
@@ -57,6 +58,8 @@ Tusk_core `ERROR_POLICY.md` / `ERROR_CODES.md` に従う `[A5]`。共通コー�
 | `M300` | web_fetch_blocked | web_fetch がローカル・社内向けのアドレスを読もうとしたので断った |
 | `M301` | web_search_failed | web_search の検索元が使えなかった（キーが無い・失敗した） |
 | `M302` | image_generate_failed | generate_image で描けなかった（GEMINI_API_KEY が無い・モデルが断った・画像が返ってこない） |
+| `M303` | secret_path_refused | 秘密の場所へのツール呼び出しを止めた（F300）、または秘密の場所が出てくる run_cmd を確認に回した |
+| `M304` | secret_redacted | ツールの結果に API キーなどの値が混ざっていたので伏せ字にした（値は記録しない） |
 | `M320` | reminder_fired_late | カーネルが止まっていた間にリマインダーの時刻が過ぎたので、遅れて話しかけた |
 | `M321` | reminder_os_schedule_failed | リマインダーを OS のスケジューラ（Windows はタスク スケジューラ）に予約できなかった。その分は TTL が動いている間だけ届く |
 | `M322` | reminder_os_notify_failed | OS の通知（トースト・notify-send）を出せなかった。チャットには今までどおり出す |

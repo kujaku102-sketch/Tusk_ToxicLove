@@ -35,6 +35,7 @@ CODES: dict[str, str] = {
     "F240": "surface_log_write_failed",
     "F260": "api_bind_failed",
     "F280": "room_invalid",
+    "F300": "secret_path_denied",
     # TTL 固有：軽度問題
     "M200": "rate_limited",
     "M201": "context_rotated",
@@ -61,6 +62,8 @@ CODES: dict[str, str] = {
     "M300": "web_fetch_blocked",
     "M301": "web_search_failed",
     "M302": "image_generate_failed",
+    "M303": "secret_path_refused",
+    "M304": "secret_redacted",
     "M320": "reminder_fired_late",
     "M321": "reminder_os_schedule_failed",
     "M322": "reminder_os_notify_failed",

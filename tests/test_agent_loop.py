@@ -86,6 +86,7 @@ async def test_ask_lets_read_only_through(kernel, paths):
 
 
 async def test_cancel_kills_running_command(kernel, paths):
+    kernel.settings.set("tools.run_cmd.policy", "allow_all")  # 確認の窓で止まらず、コマンドが走る状態で ■ を押す
     marker = paths.workspace / "done.txt"
     cmd = f'"{sys.executable}" -c "import time,pathlib; time.sleep(3); pathlib.Path(\\"done.txt\\").write_text(\\"x\\")"'
     mock.SCRIPT.extend([{"tool": "run_cmd", "args": {"command": cmd}}])
