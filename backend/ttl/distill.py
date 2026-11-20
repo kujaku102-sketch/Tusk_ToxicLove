@@ -159,6 +159,7 @@ async def distill(kernel: Any, char: Character, room_id: str, *, reason: str = "
         if kernel.settings.get("memory.sync") == "github" and kernel.memory_git_on(char):
             await asyncio.to_thread(memsync.sync_char, char.root, f"memory(distill): {room_id} ({reason})",
                                     remote=kernel.settings.get("memory.remote"))
+            kernel.emit_memory_conflicts()
     except errors.TTLError as exc:
         exc.record()
         kernel.notice(exc.marker)

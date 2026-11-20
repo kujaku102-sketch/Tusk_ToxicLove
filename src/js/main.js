@@ -21,6 +21,7 @@ Core.onOpen = async () => {
     await selectRoom(roomOf(want) ? want : (state.rooms[0] || {}).room_id);
     refreshFiles();
     refreshReminders();
+    refreshMerge();
   } catch (e) {
     console.warn("[TTL] 起動に失敗:", e);
   }
@@ -105,6 +106,8 @@ Core.onEvent = (ev, d) => {
     refreshReminders();
   } else if (ev === "icon.updated" || ev === "characters.changed") {
     refreshIcons();
+  } else if (ev === "memory.conflicts") {
+    refreshMerge();
   } else if (ev === "ui_icons.changed") {
     applyUiIcons();
   } else if (ev === "room.updated" || ev === "room.deleted") {

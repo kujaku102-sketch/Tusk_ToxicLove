@@ -538,3 +538,52 @@ body.importing #app { opacity: .7; }
 .typing-bubble i:nth-child(3) { animation-delay: .3s; }
 @keyframes typing { 0%, 60%, 100% { opacity: .35; transform: translateY(0); } 30% { opacity: 1; transform: translateY(-3px); } }
 .msg.live .typing-bubble::after { content: none !important; }
+
+/* ------------------------------------------------------------ 記憶のぶつかり（merge.js）
+   手元＝青、向こう＝灰、合流＝ピンク（既定の吹き出しと見出しの色）。文字は置かずに色で見分ける */
+:root { --mg-ours: #4a8ac6; --mg-theirs: #4b5a6f; --mg-merged: #fc96ab; }  /* トーク画面に左右されない固定色 */
+.rail-btn.merge { position: relative; color: var(--talk-accent); animation: want 1.6s ease-in-out 2; }
+.rail-btn.merge b { position: absolute; top: 3px; right: 3px; min-width: 15px; height: 15px; border-radius: 8px; background: var(--talk-accent); color: #fff; font-size: 10px; line-height: 15px; padding: 0 3px; font-style: normal; }
+.rail-btn.merge b:empty { width: 8px; min-width: 8px; height: 8px; padding: 0; top: 7px; right: 7px; }
+dialog.merge-dlg { width: min(1100px, 96vw); height: min(760px, 94vh); }
+dialog.merge-dlg[open] { display: flex; flex-direction: column; }
+.mg-wrap { flex: 1; min-height: 0; display: flex; gap: 12px; margin: 16px 20px 0 !important; }
+.mg-list { flex: 0 0 180px; overflow-y: auto; display: flex; flex-direction: column; gap: 2px; }
+.mg-item { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 9px; cursor: pointer; font-size: 13px; }
+.mg-item:hover { background: var(--ui-sub); }
+.mg-item.on { background: var(--ui-list-active); font-weight: 700; }
+.mg-item .avatar { width: 22px; height: 22px; font-size: 11px; flex: none; }
+.mg-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mg-main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.mg-heads { display: flex; align-items: center; gap: 8px; height: 22px; }
+.mg-path { flex: 1; text-align: center; font-family: var(--ui-mono); font-size: 12px; color: var(--ui-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mg-tag { flex: 1; height: 5px; border-radius: 3px; }
+.mg-tag.ours { background: var(--mg-ours); }
+.mg-tag.theirs { background: var(--mg-theirs); }
+.mg-diff, .mg-result { position: relative; border: 1px solid var(--ui-line); border-radius: 8px; overflow: hidden; }
+.mg-diff { flex: 3; min-height: 120px; margin-top: 4px; }
+.mg-result { flex: 2; min-height: 100px; border-width: 2px; border-color: var(--mg-merged); transition: border-color .15s; }
+.merge-dlg[data-pick="ours"] .mg-result { border-color: var(--mg-ours); }
+.merge-dlg[data-pick="theirs"] .mg-result { border-color: var(--mg-theirs); }
+.merge-dlg[data-pick="current"] .mg-result { border-color: var(--ui-dim); }
+.mg-picks { display: flex; align-items: center; gap: 8px; margin: 10px 0 6px; }
+.mg-pick { width: 46px; height: 30px; border: 0; border-radius: 9px; background: var(--ui-sub); display: flex; align-items: center; justify-content: center; gap: 0; color: var(--ui-dim); transition: box-shadow .15s, opacity .15s; }
+.mg-pick i { width: 22px; height: 12px; border-radius: 6px; }
+.mg-pick.ours i { background: var(--mg-ours); }
+.mg-pick.theirs i { background: var(--mg-theirs); }
+.mg-pick.merged i:first-child { background: var(--mg-ours); border-radius: 6px 0 0 6px; width: 12px; }
+.mg-pick.merged i:last-child { background: var(--mg-theirs); border-radius: 0 6px 6px 0; width: 12px; box-shadow: inset 0 0 0 1px var(--mg-merged); }
+.mg-pick.merged { box-shadow: inset 0 -3px 0 var(--mg-merged); }
+.mg-pick:disabled { opacity: .3; cursor: default; }
+.mg-pick.on { background: var(--ui-panel); box-shadow: 0 0 0 2px var(--ui-focus); }
+.mg-pick.merged.on { box-shadow: inset 0 -3px 0 var(--mg-merged), 0 0 0 2px var(--ui-focus); }
+.mg-edited { color: var(--ui-focus); display: grid; place-items: center; }
+.mg-picks .err { margin: 0; }
+.mg-text { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; resize: none; padding: 8px 10px; font: 12px/1.5 var(--ui-mono); outline: none; background: var(--ui-panel); color: var(--ui-text); }
+.mg-lines { position: absolute; inset: 0; overflow: auto; font: 12px/1.5 var(--ui-mono); padding: 4px 0; }
+.mg-lines .ln { white-space: pre-wrap; padding: 0 10px; border-left: 4px solid transparent; }
+.mg-lines .same { color: var(--ui-dim); }
+.mg-lines .ours { border-left-color: var(--mg-ours); background: rgba(74, 138, 198, .12); }
+.mg-lines .theirs { border-left-color: var(--mg-theirs); background: rgba(75, 90, 111, .12); }
+#mg-all { display: flex; gap: 0; }
+#mg-all .ic + .ic { margin-left: -9px; }

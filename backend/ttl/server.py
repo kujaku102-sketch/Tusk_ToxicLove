@@ -98,8 +98,20 @@ async def dispatch(kernel: Kernel, cmd: str, args: dict[str, Any]) -> Any:
     if cmd == "memory.sync":
         from . import memsync
 
-        return {"result": await asyncio.to_thread(memsync.sync, kernel.paths.characters, "memory(manual): memory.sync",
-                                                  remote=kernel.settings.get("memory.remote"))}
+        try:
+            return {"result": await asyncio.to_thread(memsync.sync, kernel.paths.characters,
+                                                      "memory(manual): memory.sync",
+                                                      remote=kernel.settings.get("memory.remote"))}
+        finally:
+            kernel.emit_memory_conflicts()
+    if cmd == "memory.conflicts":
+        return await asyncio.to_thread(kernel.memory_conflicts)
+    if cmd == "memory.conflict":
+        from . import memgit
+
+        return await asyncio.to_thread(memgit.conflict, _char_root(kernel, args["character_id"]), args["path"])
+    if cmd == "memory.resolve":
+        return await _memory_resolve(kernel, args)
     if cmd == "character.heartbeat":
         # キャラごとの Heartbeat：enabled（ON/OFF）と preset（clingy / normal / shy / quiet）。片方だけでもいい
         # 上限・間隔（max_pings / min_gap_min など）もキャラごとに。null を渡すと性格・設定のままに戻す
@@ -231,6 +243,37 @@ async def _memory_git(kernel: Kernel, cid: str, on: bool) -> dict[str, Any]:
         ready = True
     kernel.emit("character.updated", {"character_id": cid, "memory_git": on})
     return {"memory_git": on, "ready": ready or memgit.is_repo(root)}
+
+
+def _char_root(kernel: Kernel, cid: str):
+    root = kernel.paths.characters / cid
+    if not re.match(r"^[A-Za-z0-9_-]+$", cid) or not (root / "character.json").is_file():
+        raise ValueError(f"not_found:{cid}")
+    return root
+
+
+async def _memory_resolve(kernel: Kernel, args: dict[str, Any]) -> dict[str, Any]:
+    """記憶のぶつかりを1つ直す（pick：ours / theirs / merged / base、または text）。github 同期なら送る。"""
+    from . import memgit, memsync
+
+    cid = args["character_id"]
+    root = _char_root(kernel, cid)
+    text = args.get("text")
+    out = await asyncio.to_thread(memgit.resolve, root, args["path"], pick=args.get("pick"),
+                                  text=text if isinstance(text, str) else None)
+    out["synced"] = None
+    if out["committed"] and kernel.settings.get("memory.sync") == "github":
+        try:
+            r = await asyncio.to_thread(memsync.sync_char, root, "memory(fix): ぶつかりを直した",
+                                        remote=kernel.settings.get("memory.remote"))
+            out["synced"] = r["result"]
+        except errors.TTLError as exc:
+            exc.record()
+            out["synced"] = exc.marker
+    if out["committed"]:
+        kernel.drop_pipes(cid)  # しおりの索引などを数え直す
+    kernel.emit_memory_conflicts()
+    return out
 
 
 def _icon_set(kernel: Kernel, args: dict[str, Any]) -> dict[str, Any]:

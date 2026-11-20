@@ -76,6 +76,7 @@
       <i></i>
     </div>
     <div class="rail-fill"></div>
+    <button id="btn-merge" class="rail-btn merge" hidden title="記憶のぶつかり"><svg class="ic"><use href="#i-branch"/></svg><b id="merge-count"></b></button>
     <button id="btn-chars" class="rail-btn" title="キャラ"><svg class="ic"><use href="#i-users"/></svg></button>
     <button id="btn-settings" class="rail-btn" title="設定"><svg class="ic"><use href="#i-gear"/></svg></button>
   </nav>
@@ -387,6 +388,33 @@
   </div>
 </dialog>
 
+<!-- 記憶のぶつかり（別の端末と両方で変わったファイル）。上：手元と向こうの差分、下：残す中身 -->
+<dialog id="dlg-merge" class="merge-dlg">
+  <div class="mg-wrap">
+    <ul id="mg-list" class="mg-list"></ul>
+    <div class="mg-main">
+      <div class="mg-heads"><span class="mg-tag ours"></span><span id="mg-path" class="mg-path"></span><span class="mg-tag theirs"></span></div>
+      <div id="mg-diff" class="mg-diff"></div>
+      <div class="mg-picks">
+        <button type="button" data-pick="ours" class="mg-pick ours" title="手元"><i></i></button>
+        <button type="button" data-pick="merged" class="mg-pick merged" title="合流"><i></i><i></i></button>
+        <button type="button" data-pick="theirs" class="mg-pick theirs" title="向こう"><i></i></button>
+        <button type="button" data-pick="current" class="mg-pick current" hidden title="今のファイル"><svg class="ic"><use href="#i-clock"/></svg></button>
+        <span id="mg-edited" class="mg-edited" hidden title="手で直した"><svg class="ic"><use href="#i-pen"/></svg></span>
+        <span class="grow"></span>
+        <span id="mg-err" class="err"></span>
+      </div>
+      <div id="mg-result" class="mg-result"></div>
+    </div>
+  </div>
+  <div class="dlg-btns">
+    <button type="button" id="mg-all" class="icon" title="全部このまま"><svg class="ic"><use href="#i-check"/></svg><svg class="ic"><use href="#i-check"/></svg></button>
+    <span class="grow"></span>
+    <button type="button" id="mg-close" class="plain">閉じる</button>
+    <button type="button" id="mg-ok" class="primary">これにする</button>
+  </div>
+</dialog>
+
 <!-- 未保存のまま別のファイルを開く・閉じる時 -->
 <dialog id="dlg-unsaved">
   <h3>保存する？</h3>
@@ -406,6 +434,7 @@
 <script src="js/side.js"></script>
 <script src="js/dialogs.js"></script>
 <script src="js/panels.js"></script>
+<script src="js/merge.js"></script>
 <script src="js/voice.js"></script>
 <script src="js/assets.js"></script>
 <script src="js/main.js"></script>
