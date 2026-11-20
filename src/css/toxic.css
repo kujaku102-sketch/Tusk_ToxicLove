@@ -85,7 +85,9 @@ html[data-skin="toxic"] .drop-mark { border-radius: 0; background: rgba(10, 4, 1
 .emo-strip { display: none; align-items: center; gap: 4px; padding: 0 6px; cursor: help; }
 html[data-skin="toxic"] .emo-strip.on { display: flex; }
 .emo-strip i { display: block; width: 30px; height: 7px; background: rgba(0, 0, 0, .35); border: 1px solid var(--ui-line); position: relative; overflow: hidden; }
-.emo-strip i::after { content: ""; position: absolute; inset: 0 auto 0 0; width: var(--v, 0%); background: var(--c); transition: width .3s; }
+html[data-skin="toxic"] .member .memo.on { display: flex; flex-direction: column; gap: 1px; margin-left: 2px; }
+.member .memo i { display: block; width: 18px; height: 3px; background: rgba(0, 0, 0, .35); position: relative; overflow: hidden; }
+.member .memo i::after, .emo-strip i::after { content: ""; position: absolute; inset: 0 auto 0 0; width: var(--v, 0%); background: var(--c); transition: width .3s; }
 
 /* 右画面 */
 html[data-skin="toxic"] .editor { background: var(--fx-editor-bg); }
@@ -122,3 +124,7 @@ html[data-skin="toxic"] .fx { display: block; }
 .fx-crt { z-index: 901; opacity: .75; background: repeating-linear-gradient(0deg, transparent 0 2px, rgba(15, 5, 25, .07) 3px 4px); }
 html.no-crt .fx-crt, html.no-tint .fx-tint, html.no-bubbles #fx-bubbles { display: none; }
 @media (prefers-reduced-motion: reduce) { #fx-bubbles { display: none !important; } }
+
+/* グループのメンバー色（app.css の .tint を toxic の立体枠より前に） */
+html[data-skin="toxic"] .msg.tint .bubble { border-left: 3px solid var(--mc); }
+html[data-skin="toxic"] .msg.tint .who { color: var(--mc); }

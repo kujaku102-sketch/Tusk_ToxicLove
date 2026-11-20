@@ -99,7 +99,7 @@ function mentionChip(who, name) {
   const chip = el("span", "mention" + (who === "user" ? " me" : ""));
   chip.title = "@" + name;
   chip.append(avatar(who, name, "xs"), el("span", null, who === "user" ? name : charName(who)));
-  if (who !== "user") chip.style.setProperty("--mc", colorOf(who));
+  if (who !== "user") chip.style.setProperty("--mc", memberColor(who));
   return chip;
 }
 
@@ -123,6 +123,19 @@ function bubble(text) {
 function stripMentions(text) {
   const { re } = mentionTable();
   return re ? String(text || "").replace(re, "") : String(text || "");
+}
+
+// グループのメンバー色：メンバーの並び順で決め打ち（何番目なら何色）。個チャなどは今まで通り名前から
+const MEMBER_COLORS = ["#e0507f", "#3d8be0", "#3fae6a", "#e8962e", "#9a6ce0", "#2bb3c0", "#d4b02a", "#e06a4a"];
+function memberColor(cid, roomId) {
+  const r = roomOf(roomId || state.current);
+  const i = r && r.kind === "group" ? r.members.indexOf(cid) : -1;
+  return i >= 0 ? MEMBER_COLORS[i % MEMBER_COLORS.length] : colorOf(cid);
+}
+
+function isGroup(roomId) {
+  const r = roomOf(roomId || state.current);
+  return !!r && r.kind === "group";
 }
 
 function roomOf(id) { return state.rooms.find((r) => r.room_id === id); }

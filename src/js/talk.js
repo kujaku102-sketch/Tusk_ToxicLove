@@ -90,12 +90,17 @@ function renderMembers(r) {
   box.replaceChildren();
   if (r.kind !== "group") return;
   for (const cid of r.members) {
-    const b = el("button", "member");
+    const b = el("button", "member tint");
     b.title = `@${charName(cid)}`;
-    b.append(avatar(cid, charName(cid), "xs"), el("span", null, charName(cid)));
+    b.dataset.cid = cid;
+    b.style.setProperty("--mc", memberColor(cid, r.room_id));
+    const emo = el("span", "memo");  // そのキャラの感情（toxic の時だけ見える。skin.js の renderEmo）
+    for (const [k, c] of EMO_KEYS) { const i = el("i"); i.dataset.k = k; i.style.setProperty("--c", c); emo.append(i); }
+    b.append(avatar(cid, charName(cid), "xs"), el("span", null, charName(cid)), emo);
     b.onclick = () => mentionName(cid);
     box.append(b);
   }
+  renderEmo();
 }
 
 function mentionName(cid) {
@@ -144,8 +149,12 @@ function playable(btn, url) {
   return btn;
 }
 
-function msgRow(speaker, name, cls) {
+function msgRow(speaker, name, cls, roomId) {
   const row = el("div", "msg " + cls);
+  if (!cls.startsWith("user") && isGroup(roomId)) {  // グループはメンバーごとに色分け
+    row.classList.add("tint");
+    row.style.setProperty("--mc", memberColor(speaker, roomId));
+  }
   if (!cls.startsWith("user")) row.append(avatar(speaker, name));
   const col = el("div", "col");
   if (!cls.startsWith("user")) col.append(el("div", "who", name));

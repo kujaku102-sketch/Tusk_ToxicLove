@@ -145,6 +145,10 @@ ul { list-style: none; padding: 0; }
   font-size: 12px; font-weight: 700; cursor: default;
 }
 .mention .avatar.xs { width: 18px; height: 18px; font-size: 10px; border-width: 1px; box-shadow: none; }
+.msg.tint .who { color: var(--mc); }
+.msg.tint .bubble { border-left: 3px solid var(--mc); }
+.member.tint .avatar { box-shadow: 0 0 0 2px var(--mc); }
+.member .memo { display: none; }
 .msg .bubble + .bubble { border-top-left-radius: var(--talk-bubble-radius); }
 .msg .time { font-size: 11px; color: var(--talk-time-color); padding: 0 4px; }
 .msg.user { align-self: flex-end; }
