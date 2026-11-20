@@ -22,6 +22,7 @@
   ttl kit character|extension|talk_screens|ui_icons [保存先]   取り込み用の雛形（説明書つき）を書き出す
   ttl icon set <キャラID|ルームID> <画像> | rm <キャラID|ルームID>   アイコンを変える・頭文字に戻す
   ttl config get [key] | set <key> <value>
+  ttl cache [-n 20] [-f] [--clear]   文脈キャッシュが効いてるか（作成・使い回し・応答ごとのキャッシュ済みトークン数）
   ttl setup [--cli]                  API キーを入れる窓（--cli ならターミナルで伏せ字入力）
 
 `ttl chat` は、`ttl serve` が動いていればそこへ接続し、無ければ自前でカーネルを起動する。
@@ -788,6 +789,49 @@ def _setup(args: argparse.Namespace) -> int:
     return _setup_cli(paths.user_data)
 
 
+def _cache(args: argparse.Namespace) -> int:
+    import time
+
+    from . import usage_log
+
+    path = Paths.resolve().cache_log
+    if args.clear:
+        if path.exists():
+            path.unlink()
+        _out("消した")
+        return 0
+    rows = usage_log.read(path)
+    if not rows and not args.follow:
+        _out(f"まだ記録なし（{path}）。カーネル経由で何か話すと溜まる")
+        return 0
+    if rows:
+        for s in usage_log.summary(rows):
+            _out(s)
+        _out("")
+        for r in rows[-args.n:]:
+            _out(usage_log.line(r))
+    if not args.follow:
+        return 0
+    seen = path.stat().st_size if path.exists() else 0
+    while True:  # Ctrl+C で抜ける
+        time.sleep(0.5)
+        if not path.exists():
+            continue
+        size = path.stat().st_size
+        if size < seen:
+            seen = 0
+        if size > seen:
+            with path.open("rb") as fh:
+                fh.seek(seen)
+                chunk = fh.read().decode("utf-8", errors="replace")
+            seen = size
+            for ln in chunk.splitlines():
+                try:
+                    _out(usage_log.line(json.loads(ln)))
+                except ValueError:
+                    continue
+
+
 KEY_HINT = "APIキーが入ってない。`ttl setup` で入れて（Windows なら setup_api_keys.bat をダブルクリックでも可）"
 
 
@@ -861,6 +905,10 @@ def build_parser() -> argparse.ArgumentParser:
     ic.add_argument("file", nargs="?")
     st = sub.add_parser("setup", help="API キーを入れる")
     st.add_argument("--cli", action="store_true", help="窓を出さずターミナルで聞く")
+    ca = sub.add_parser("cache", help="文脈キャッシュが効いてるか見る")
+    ca.add_argument("-n", type=int, default=20, help="最後の何行を出すか")
+    ca.add_argument("-f", "--follow", action="store_true", help="出たそばから流す（Ctrl+C で終わる）")
+    ca.add_argument("--clear", action="store_true", help="記録を消す")
     cf = sub.add_parser("config", help="設定")
     cf.add_argument("action", choices=["get", "set"])
     cf.add_argument("key", nargs="?")
@@ -926,6 +974,8 @@ def main(argv: Optional[list[str]] = None) -> int:
             return _heartbeat(args)
         if args.command == "setup":
             return _setup(args)
+        if args.command == "cache":
+            return _cache(args)
     except errors.TTLError as exc:
         exc.record()
         _out(exc.marker)
