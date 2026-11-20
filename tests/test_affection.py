@@ -310,3 +310,23 @@ def test_refresh_from_pr17_copy_keeps_user_toggle(paths):
     meta = json.loads((root / "character.json").read_text(encoding="utf-8"))
     assert meta["affection"]["enabled"] is False and len(meta["affection"]["levels"]) == 3
     assert not any(k in meta for k in ("affection_levels", "affection_growth", "affection_cheats"))
+
+
+def test_refresh_gives_icon_only_when_user_has_none(paths):
+    chars_mod.install_templates(paths.templates, paths.characters, ["nanakiba_iroha"])
+    root = paths.characters / "nanakiba_iroha"
+    tpl = (paths.templates / "nanakiba_iroha" / "icon.png").read_bytes()
+    assert (root / "icon.png").read_bytes() == tpl  # 新しく入れたいろはは最初から顔つき
+    # 家PCの古いいろは：絵が無く、character.json は存在しない assets/icon.png を指している
+    (root / "icon.png").unlink()
+    meta = json.loads((root / "character.json").read_text(encoding="utf-8"))
+    meta["icon"] = "assets/icon.png"
+    (root / "character.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+    res = chars_mod.refresh_from_template(paths.templates, paths.characters, "nanakiba_iroha")
+    assert "icon.png" in res["changed"] and (root / "icon.png").read_bytes() == tpl
+    assert json.loads((root / "character.json").read_text(encoding="utf-8"))["icon"] == "icon.png"
+    # 自分で置いた絵は上書きしない
+    (root / "icon.png").unlink()
+    (root / "icon.webp").write_bytes(b"mine")
+    res = chars_mod.refresh_from_template(paths.templates, paths.characters, "nanakiba_iroha")
+    assert "icon.png" not in res["changed"] and not (root / "icon.png").exists()

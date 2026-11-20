@@ -151,6 +151,7 @@ def refresh_from_template(templates: Path, dest: Path, char_id: str, *, reset_af
     * character.json は affection（段階・上がり方・裏コード。ON/OFF はユーザーが決めたまま）/ greetings と、
       emotion_modes の足りないモード、heartbeat の directives だけ写す（モデル・ON/OFF・性格・上限はそのまま）。
       テンプレートが affection ブロックなら、前の版のトップの affection_levels などは消す。
+    * アイコンはユーザー側に絵が無い時だけテンプレートの絵を写す（自分で置いた絵はそのまま）。
     * reset_affection=True の時だけ state.json の affection と current_mode をテンプレートの初期値に戻す
       （affection は character.json の affection.initial、無ければテンプレートの state.json）。
     """
@@ -186,6 +187,15 @@ def refresh_from_template(templates: Path, dest: Path, char_id: str, *, reset_af
     tmeta = json.loads((src / "character.json").read_text(encoding="utf-8"))
     meta = json.loads((root / "character.json").read_text(encoding="utf-8"))
     before = json.dumps(meta, ensure_ascii=False, sort_keys=True)
+    from .bundles import char_icon_file
+
+    ticon = char_icon_file(src, tmeta)
+    if ticon and not char_icon_file(root, meta):  # ユーザーが置いた絵は触らない
+        rel = ticon.resolve().relative_to(src.resolve()).as_posix()
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(ticon, root / rel)
+        meta["icon"] = rel
+        changed.append(rel)
     user_on = (meta.get("affection") or {}).get("enabled") if isinstance(meta.get("affection"), dict) else None
     for k in REFRESH_META_KEYS:
         if k in tmeta:
