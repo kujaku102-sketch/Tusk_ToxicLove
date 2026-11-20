@@ -27,7 +27,7 @@ from .paths import Paths
 from .rooms import Room, RoomStore
 from .settings import Settings
 from .surface import Shaper, SurfaceLog
-from .toxic_pipes import ToxicPipes
+from .toxic_pipes import SemanticIndex, ToxicPipes, make_embedder
 
 Listener = Callable[[str, dict[str, Any]], Any]
 MAX_TOOL_ROUNDS = 24
@@ -82,6 +82,10 @@ class Kernel:
         self.runs: dict[str, RoomRun] = {}
         self.work_sticky: dict[str, bool] = {}
         self.pipes: dict[tuple[str, str], ToxicPipes] = {}  # (character_id, room_id) -> 記憶パイプ
+        # しおりの意味検索（キャラごと。ルームをまたいで同じ索引を使う）。設定が変わったら作り直す
+        self._semantic: dict[str, SemanticIndex] = {}
+        self._semantic_cfg: Any = object()
+        self._embedder: Any = None
         self._clock: Optional[asyncio.Task] = None
         self.last_user_input = 0.0  # どこかの部屋でユーザーが最後に打った時刻（Heartbeat の割り込み禁止に使う）
         self._last_ping_at = 0.0    # どのキャラでも、最後に Heartbeat が鳴った時刻
@@ -534,13 +538,39 @@ class Kernel:
         pipes = self.pipes.get(key)
         if pipes is None:
             pipes = ToxicPipes(char.root, room_id=room_id, char_name=char.short_name,
-                               session_header=lambda: memory.scratchpad_template(char, room_id))
+                               session_header=lambda: memory.scratchpad_template(char, room_id),
+                               semantic=self.semantic_for(char))
             if pipes.bookmark_hint.last_error_code:
                 errors.minor("M224", "pipes", "routes", char.character_id, "associative_routes.json")
             if pipes.bookmark_hint.fulltext_error_code:
                 errors.minor("M225", "pipes", "fulltext", char.character_id, "sqlite3 FTS5")
             self.pipes[key] = pipes
         return pipes
+
+    def semantic_for(self, char: Character) -> Optional[SemanticIndex]:
+        """しおりの意味検索の索引（memory.semantic が off・使えない時は None）。"""
+        cfg = dict(self.settings.get("memory.semantic", {}) or {})
+        if cfg != self._semantic_cfg:
+            self._semantic_cfg = cfg
+            self._semantic.clear()
+            for p in self.pipes.values():
+                p.bookmark_hint.semantic = None
+            self._embedder, code, why = make_embedder(cfg, cache_dir=self.paths.runtime / "models")
+            if code:
+                errors.minor(code, "pipes", "semantic", str(cfg.get("backend")), why)
+        if self._embedder is None:
+            return None
+        idx = self._semantic.get(char.character_id)
+        if idx is None:
+            cid = char.character_id
+            idx = SemanticIndex(
+                char.root, self._embedder,
+                cache_dir=self.paths.runtime / "embeddings" / cid,
+                min_score=cfg.get("min_score"), min_chars=int(cfg.get("min_chars") or 4),
+                on_issue=lambda code, detail: errors.minor(code, "pipes", "semantic", cid, detail),
+            )
+            self._semantic[cid] = idx
+        return idx
 
     def drop_pipes(self, char_id: str) -> None:
         """蒸留の後など、記憶ファイルが書き換わった時に作り直させる。"""
@@ -666,7 +696,10 @@ class Kernel:
         pipes = self.pipes_for(char, room.room_id)
         private = room.kind == "private" and bool(state.get("private_mode_unlocked"))
         pipes.denied_scopes = set() if private else {"PRIVATE_CORE"}
-        hints = pipes.find_bookmark_hints(heard)
+        if pipes.bookmark_hint.semantic is None:
+            pipes.bookmark_hint.semantic = self.semantic_for(char)  # 設定で ON にした時
+        # 意味検索は埋め込み API を 1 回呼ぶことがあるので、イベントループを止めないよう別スレッドで
+        hints = await asyncio.to_thread(pipes.find_bookmark_hints, heard)
         hint_block = pipes.bookmark_hint.format_hint_block(hints)
         toolbox = self._toolbox(turn, char)
         tools = toolbox.specs_for(kind, auto=room.purpose == "custom" and room.model == "auto")

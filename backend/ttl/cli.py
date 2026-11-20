@@ -452,6 +452,45 @@ def _hb_line(rule: dict[str, Any]) -> str:
             f"{rule['per_minutes']}分ごとにダイス、{cap}、間隔 {rule['min_gap_min']}分以上、放置 {rule['min_idle_min']}分から）")
 
 
+def _hints(args: argparse.Namespace) -> int:
+    """しおりの引き当てを試す（辞書・全文検索・意味検索のどれで当たったか）。キャラは話さない。"""
+    import time
+
+    from . import keys
+    from .settings import Settings
+    from .toxic_pipes import SemanticIndex, ToxicPipes, make_embedder
+
+    paths = Paths.resolve()
+    keys.load_into_env(paths.user_data)
+    root = paths.characters / args.char
+    if not (root / "character.json").is_file():
+        _out(errors.minor_line("M040", "cli", "hints", args.char, "not_found"))
+        return 1
+    cfg = dict(Settings(paths.settings_file).get("memory.semantic", {}) or {})
+    if args.backend:
+        cfg["backend"] = args.backend
+    emb, code, why = make_embedder(cfg, cache_dir=paths.runtime / "models")
+    if code:
+        _out(errors.minor_line(code, "cli", "hints", str(cfg.get("backend")), why))
+    idx = None
+    if emb is not None:
+        t = time.time()
+        idx = SemanticIndex(root, emb, cache_dir=paths.runtime / "embeddings" / args.char,
+                            min_score=cfg.get("min_score"), min_chars=int(cfg.get("min_chars") or 4),
+                            on_issue=lambda c, d: _out(errors.minor_line(c, "cli", "hints", args.char, d)),
+                            background=False)
+        _out(f"意味検索: {emb.name}（閾値 {idx.min_score}、索引 {time.time() - t:.1f}秒）")
+    else:
+        _out(f"意味検索: なし（{why}）")
+    pipes = ToxicPipes(root, semantic=idx, denied_scopes=set() if args.private else {"PRIVATE_CORE"})
+    t = time.time()
+    found = pipes.find_bookmark_hints(args.text)
+    _out(f"{len(found)}件（{time.time() - t:.2f}秒）")
+    for n, h in enumerate(found, start=1):
+        _out(h.format_line(n))
+    return 0
+
+
 def _heartbeat(args: argparse.Namespace) -> int:
     from . import characters as chars_mod
     from . import heartbeat as hb
@@ -878,6 +917,11 @@ def build_parser() -> argparse.ArgumentParser:
     mem.add_argument("value", nargs="?", help="git の時：on / off")
     mem.add_argument("--remote", help="push 先（非公開リポの URL）")
     mem.add_argument("--create", help="gh で非公開リポを作る時の名前")
+    hn = sub.add_parser("hints", help="しおりの引き当てを試す（辞書・全文検索・意味検索）")
+    hn.add_argument("char", help="キャラID")
+    hn.add_argument("text", help="発言")
+    hn.add_argument("--private", action="store_true", help="個チャ解禁後のつもりで PRIVATE_CORE も出す")
+    hn.add_argument("--backend", choices=["auto", "gemini", "local", "off"], help="意味検索の出どころを今回だけ変える")
     hbp = sub.add_parser("heartbeat", help="放っておかれた時に自分から話しかけるか（キャラごと）")
     hbp.add_argument("char", nargs="?", default="status", help="キャラID（省略か status で一覧）")
     hbp.add_argument("action", nargs="?", choices=["on", "off", "preset", "set"])
@@ -976,6 +1020,8 @@ def main(argv: Optional[list[str]] = None) -> int:
             return _reminder(args)
         if args.command == "heartbeat":
             return _heartbeat(args)
+        if args.command == "hints":
+            return _hints(args)
         if args.command == "setup":
             return _setup(args)
         if args.command == "cache":

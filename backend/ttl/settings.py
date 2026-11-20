@@ -41,7 +41,12 @@ DEFAULTS: dict[str, Any] = {
                   "recent_input_guard_sec": 180, "global_cooldown_sec": 300,
                   # 全キャラ共通の上限・間隔。null は性格（preset）のまま。max_pings 0 は上限なし
                   "limits": {"max_pings": None, "min_gap_min": None, "min_idle_min": None}},
-    "memory": {"sync": "local", "remote": None, "git_interval_sec": 600},
+    "memory": {"sync": "local", "remote": None, "git_interval_sec": 600,
+               # しおりの意味検索（埋め込み）。backend: auto（GEMINI_API_KEY があれば gemini、無くて fastembed が
+               # 入っていれば local）/ gemini / local / off。min_score は null ならモデルごとの既定。
+               # min_chars より短い発言（「うん」など）では埋め込みを呼ばない
+               "semantic": {"backend": "auto", "model": None, "min_score": None, "min_chars": 4,
+                            "timeout_sec": 3}},
     # keep_raw：蒸留し終えた全メモの生ログを sessions/archive/ に残す（false なら捨てる）
     "distill": {"idle_hours": 24, "check_interval_sec": 3600, "keep_raw": True},
     "server": {"host": "127.0.0.1", "port": 8765, "allowed_origins": []},

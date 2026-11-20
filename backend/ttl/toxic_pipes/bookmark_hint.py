@@ -9,6 +9,7 @@ import re
 
 from .errors import WARN_BOOKMARK_INDEX_BROKEN
 from .fulltext import FullTextIndex
+from .semantic import SemanticIndex
 
 _HEADING_RE = re.compile(r"^(#{1,4})\s+(.+?)\s*$")
 
@@ -44,8 +45,9 @@ class BookmarkHintPipe:
 
     associative_routes.json のキーワード・別名辞書と、対象 Markdown ファイルの
     見出し行番号インデックスをメモリ内で照合し、最大 max_hints 件の超軽量しおりを返す。
-    辞書で当たらなかった分は、記憶 Markdown のメモリ上 FTS5 全文検索（Phase 2）で埋める。
-    LLM コール・外部 DB は一切使わない。
+    辞書で当たらなかった分は、記憶 Markdown のメモリ上 FTS5 全文検索（Phase 2）で埋め、
+    まだ枠が残れば埋め込みの意味検索（Phase 3、semantic を渡した時だけ）で埋める。
+    LLM コール・外部 DB は使わない（意味検索の埋め込み API だけは呼ぶ。発言 1 回につき 1 回まで）。
     """
 
     char_dir: Path
@@ -57,6 +59,7 @@ class BookmarkHintPipe:
     _section_cache: dict[str, list[_SectionSpan]] = field(default_factory=dict, init=False)
     last_error_code: str | None = field(default=None, init=False)
     _fts: FullTextIndex | None = field(default=None, init=False)
+    semantic: SemanticIndex | None = None
 
     def __post_init__(self) -> None:
         self.char_dir = Path(self.char_dir).resolve()
@@ -172,29 +175,38 @@ class BookmarkHintPipe:
                 )
             )
 
-        # 辞書で当たらなかった記憶ファイルは全文検索（部分一致・BM25）で拾う
-        # routes が壊れている時はどれが PRIVATE か分からないので、全文検索もしない（M224 のまま辞書なしで続ける）
-        if self._fts is not None and self.last_error_code is None and len(scored) < limit:
-            scored.extend(self._fulltext_hints(text, effective_scopes, denied_scopes,
-                                               {h.path for h in scored}, limit - len(scored)))
-
         # clipboard.md にキーワードが直接当たる場合もしおり候補に加える
         clip_hint = self._match_clipboard(text_lower)
+
+        # 辞書で当たらなかった記憶ファイルは全文検索（部分一致・BM25）→ 意味検索（埋め込み）の順で拾う
+        # routes が壊れている時はどれが PRIVATE か分からないので、どちらもしない（M224 のまま辞書なしで続ける）
+        room = limit - len(scored) - (1 if clip_hint is not None else 0)
+        if self.last_error_code is None and room > 0 and (self._fts is not None or self.semantic is not None):
+            exclude, only, labels = self._scope_filter(effective_scopes, denied_scopes, {h.path for h in scored})
+            if self._fts is not None:
+                ft = self._fulltext_hints(text, exclude, only, labels, room)
+                scored.extend(ft)
+                room -= len(ft)
+                exclude |= {h.path for h in ft}
+            if self.semantic is not None and room > 0:
+                scored.extend(self._semantic_hints(text, exclude, only, labels, room))
+
         if clip_hint is not None:
             scored.append(clip_hint)
 
         scored.sort(key=lambda h: (-h.score, h.path))
         return scored[:limit]
 
-    def _fulltext_hints(
+    def _scope_filter(
         self,
-        text: str,
         allowed_scopes: set[str] | None,
         denied_scopes: set[str] | None,
         already: set[str],
-        limit: int,
-    ) -> list[BookmarkHint]:
-        """全文検索のしおり。スコープの扱いは辞書と同じ（route に載っていないファイルは PUBLIC_SAFE 扱い）."""
+    ) -> tuple[set[str], set[str] | None, dict[str, str]]:
+        """全文検索・意味検索で出さないファイル、出してよいファイル（None は制限なし）、ラベル.
+
+        スコープの扱いは辞書と同じ（route に載っていないファイルは PUBLIC_SAFE 扱い）。
+        """
         scopes_of: dict[str, set[str]] = {}
         labels: dict[str, str] = {}
         for r in self._routes:
@@ -208,9 +220,20 @@ class BookmarkHintPipe:
                 exclude.add(rel)
             elif allowed_scopes is not None and not scopes & allowed_scopes:
                 exclude.add(rel)
-        if allowed_scopes is not None and "PUBLIC_SAFE" not in allowed_scopes:
-            # route に載っていないファイルは出さない
-            hits = [h for h in self._fts.search(text, exclude_paths=exclude, limit=50) if h.path in scopes_of]
+        # PUBLIC_SAFE を許していない時は、route に載っていないファイルは出さない
+        only = set(scopes_of) if allowed_scopes is not None and "PUBLIC_SAFE" not in allowed_scopes else None
+        return exclude, only, labels
+
+    def _fulltext_hints(
+        self,
+        text: str,
+        exclude: set[str],
+        only: set[str] | None,
+        labels: dict[str, str],
+        limit: int,
+    ) -> list[BookmarkHint]:
+        if only is not None:
+            hits = [h for h in self._fts.search(text, exclude_paths=exclude, limit=50) if h.path in only]
         else:
             hits = self._fts.search(text, exclude_paths=exclude, limit=limit)
 
@@ -226,6 +249,28 @@ class BookmarkHintPipe:
                 score=0.9 - n * 0.01,
             ))
         return out
+
+    def _semantic_hints(
+        self,
+        text: str,
+        exclude: set[str],
+        only: set[str] | None,
+        labels: dict[str, str],
+        limit: int,
+    ) -> list[BookmarkHint]:
+        hits = self.semantic.search(text, exclude_paths=exclude, only_paths=only, limit=limit)
+        # 全文検索（0.9〜）より下。hit には近さを出す（字面では当たっていないので）
+        return [
+            BookmarkHint(
+                path=h.path,
+                start_line=h.start_line,
+                end_line=h.end_line,
+                matched_keywords=(f"意味が近い {h.score:.2f}",),
+                label=labels.get(h.path) or h.heading,
+                score=0.8 - n * 0.01,
+            )
+            for n, h in enumerate(hits[:limit])
+        ]
 
     def format_hint_block(self, hints: list[BookmarkHint]) -> str:
         """プロンプト注入用の超軽量しおりブロックを組み立てる（0件なら空文字）."""
