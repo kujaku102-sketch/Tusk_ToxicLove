@@ -5,10 +5,9 @@
 //!
 //! 起動するコマンドの探し方：
 //! 1. 環境変数 `TTL_CORE`（例: `python -m ttl`）
-//! 2. このアプリの隣にある `core/`（配布物。同梱 Python ＋ `core/lib` の ttl。`scripts/build_windows.py` が作る）
-//!    python を直に立てるので、閉じる時に止めるのも python そのものに届く
-//! 3. このアプリの隣にある `ttl-core`（単一 exe を置いた時）
-//! 4. PATH の `ttl`（開発時。`pip install -e .` 済み）
+//! 2. このアプリの隣にある `ttl-core(.exe)`（配布物。Python ごと入った単体 exe。`scripts/build_windows.py` が作る）
+//!    ttl-core は Windows では Job Object に入るので、ここで ttl-core を止めると中の Python も止まる
+//! 3. PATH の `ttl`（開発時。`pip install -e .` 済み）
 //!
 //! どれも `serve --attach` を付けて呼ぶ。もう動いていればポートを1行出してすぐ終わる。
 
@@ -144,29 +143,10 @@ fn core_command() -> Command {
             return cmd;
         }
     }
-    if let Some(cmd) = bundled_core() {
-        return cmd;
-    }
     if let Some(sidecar) = sibling_core() {
         return Command::new(sidecar);
     }
     Command::new("ttl")
-}
-
-/// 隣の `core/python/python(.exe)` と `core/lib` があれば `python -s -m ttl` で立てる。
-fn bundled_core() -> Option<Command> {
-    let core = std::env::current_exe().ok()?.parent()?.join("core");
-    let python = core.join("python").join(if cfg!(windows) { "python.exe" } else { "bin/python3" });
-    let lib = core.join("lib");
-    if !python.is_file() || !lib.join("ttl").is_dir() {
-        return None;
-    }
-    let mut cmd = Command::new(python);
-    cmd.env("PYTHONPATH", lib)
-        .env("PYTHONNOUSERSITE", "1")
-        .env("PYTHONUTF8", "1")
-        .args(["-s", "-m", "ttl"]);
-    Some(cmd)
 }
 
 fn sibling_core() -> Option<PathBuf> {

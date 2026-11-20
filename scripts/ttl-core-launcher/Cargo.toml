@@ -2,12 +2,29 @@
 name = "ttl-core"
 version = "0.1.0"
 edition = "2021"
-description = "配布物の ttl-core.exe：隣の core/ にある同梱 Python で `python -m ttl` を呼ぶだけ"
+description = "配布物の ttl-core.exe：中に入れた core（Windows 用 Python ＋ ttl）を初回に展開して `python -m ttl` を呼ぶ"
+build = "build.rs"
 
 [[bin]]
 name = "ttl-core"
 path = "src/main.rs"
 
+[dependencies]
+zip = { version = "2", default-features = false, features = ["deflate"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_Console",
+    "Win32_System_JobObjects",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
 [profile.release]
 opt-level = "z"
 strip = true
+lto = true
+codegen-units = 1

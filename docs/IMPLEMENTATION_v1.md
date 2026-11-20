@@ -239,7 +239,6 @@ Nanakiba-Tasko の `scripts/common/tasko_heartbeat.py`（退屈度の確率ダ�
 ## 積み残し
 
 * 本番 GUI の素材を使った見た目とキャラの立ち絵アイコン（素材待ち）。画面の部品は上の分までそろった。
-* 配布物づくり（`ttl-core` の単一 exe 化と、殻の隣に置くインストーラー）。
 * 記憶の同期でぶつかった時（2台で同じファイルを別々に育てた時）は止めるだけ。直すのは手で。
 * リマインダーは TTL が動いている間だけ届く（OS の通知やスリープ復帰はしない）。
 * しおりの埋め込み（意味検索）は ToxicPipes の Phase 3 で未着手。全文検索（Phase 2）は上の ToxicPipes の節のとおり入った。
@@ -258,3 +257,18 @@ pytest                            # API キーなしで通る（mock アダプ�
 ```
 
 開発中にユーザーデータを汚したくない時は `TTL_HOME` / `TTL_WORKSPACE` で置き場を変えられる。
+
+## Windows の配布物（2026-11-20）
+
+`python scripts/build_windows.py` で Linux から作る（`apt install mingw-w64 nsis`、`rustup target add x86_64-pc-windows-gnu`）。`dist/` に2つできる。
+
+* **`Tusk_ToxicLove-win64-setup.exe`**（インストーラー、`scripts/installer/ttl.nsi`）：ユーザーごとに `%LOCALAPPDATA%\Programs\Tusk_ToxicLove` へ入れる。管理者いらない。選べるのは「デスクトップ」（ショートカット）と「ターミナルで ttl-core」（ユーザーの PATH に足す）だけ。入れた直後に ttl-core の中身を展開しておく。WebView2 が無い PC だけ入れ方のページを開く。アンインストールはアプリと展開物だけ消して、データ（`%APPDATA%\Tusk_ToxicLove`）とワークスペースは残す。
+* **`Tusk_ToxicLove-win64.zip`**（置くだけ版）：`tusk-toxiclove.exe`・`WebView2Loader.dll`・`ttl-core.exe`・`はじめに.txt` の4つだけ。
+
+**`ttl-core.exe` は単体で動く1個の exe**（`scripts/ttl-core-launcher`、Rust）。Windows 用 Python ＋ ttl ＋ 依存 ＋ characters / talk_screens / import_kits / gui/mock を zip で中に抱えていて、初回だけ `%LOCALAPPDATA%\Tusk_ToxicLove\core\<中身のハッシュ>\` に展開し、そこの Python で `python -s -m ttl` を呼ぶ。中身が変わればハッシュが変わるので作り直し、古い版は消す。置き場は `TTL_CORE_CACHE` で変えられる。
+
+* PyInstaller はクロスビルドできない（Wine も動かない）ので、PyInstaller の onefile と同じことを自前でやっている。`.pyc` は同じ 3.13 で先に作って入れてある（初回の起動を軽くする）。
+* Windows では Job Object（閉じたら中を全部止める）に入るので、殻が `ttl-core.exe` を止めると Python とその子も止まる。Ctrl+C は Python に任せる。
+* 殻の起動コマンドの探し順は `TTL_CORE` → 隣の `ttl-core.exe` → PATH の `ttl`。前の zip の `core/` 直起動はやめた。初回の展開ぶん、ポート待ちを 90 秒にした。
+* ランチャー自身の引数：`ttl-core --ttl-unpack`（展開だけ）、`ttl-core --ttl-path add|remove`（PATH。NSIS の文字列は 1024 字で切れるのでこっちでやる）。
+* 署名なし。Windows 実機での確認はまだ（家PC待ち）。
