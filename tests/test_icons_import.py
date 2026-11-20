@@ -59,7 +59,7 @@ def test_icon_dropped_into_char_folder_is_picked_up(kernel, paths):
     (paths.characters / "claude" / "icon.webp").write_bytes(b"RIFF....WEBP")
     chars = {c["character_id"]: c for c in kernel.character_list()}
     assert chars["claude"]["icon_v"]
-    assert chars["nanakiba_iroha"]["icon_v"] is None
+    assert chars["nanakiba_iroha"]["icon_v"]  # いろはは顔を同梱している
 
 
 async def test_room_icon_removed_with_room(kernel, paths):

@@ -8,7 +8,7 @@
     "iroha",
     "虹牙いろは"
   ],
-  "icon": "assets/icon.png",
+  "icon": "icon.png",
   "provider": {
     "adapter": "gemini",
     "model_chat": "gemini-3.5-flash-lite",
