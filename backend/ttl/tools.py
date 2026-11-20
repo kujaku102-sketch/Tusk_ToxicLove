@@ -305,28 +305,6 @@ class Toolbox:
             specs = specs + NICKNAME_SPECS
         return specs
 
-    async def run(self, call: ToolCall) -> ToolResult:
-        fn = getattr(self, f"_t_{call.name}", None)
-        if fn is None:
-            return ToolResult(call.call_id, call.name, f"そんなツールはない: {call.name}", True)
-        if call.name in WRITE_TOOLS:
-            self.used_write_tool = True
-            fn = self._tracked(call.name, fn)
-        try:
-            result = fn(**call.args)
-            if asyncio.iscoroutine(result):
-                result = await result
-            if isinstance(result, tuple):  # (文, 画像) を返すツール
-                text, images = result
-                return ToolResult(call.call_id, call.name, str(text), images=list(images))
-            return ToolResult(call.call_id, call.name, str(result))
-        except ToolError as exc:
-            return ToolResult(call.call_id, call.name, str(exc), True)
-        except TypeError as exc:
-            return ToolResult(call.call_id, call.name, f"引数が違う: {exc}", True)
-        except OSError as exc:
-            return ToolResult(call.call_id, call.name, f"ファイル操作に失敗: {exc}", True)
-
     def _tracked(self, name: str, fn: Callable[..., Any]) -> Callable[..., Any]:
         """書き換えるツールの前後で中身を控える（changes.py）。失敗したツールの分は控えない。
 
@@ -371,6 +349,28 @@ class Toolbox:
                 await asyncio.to_thread(rec.after_cmd, base["snap"])  # 止めた・時間切れでも、書いた分は拾う
 
         return cmd_tool if name == "run_cmd" else file_tool
+
+    async def run(self, call: ToolCall) -> ToolResult:
+        fn = getattr(self, f"_t_{call.name}", None)
+        if fn is None:
+            return ToolResult(call.call_id, call.name, f"そんなツールはない: {call.name}", True)
+        if call.name in WRITE_TOOLS:
+            self.used_write_tool = True
+            fn = self._tracked(call.name, fn)
+        try:
+            result = fn(**call.args)
+            if asyncio.iscoroutine(result):
+                result = await result
+            if isinstance(result, tuple):  # (文, 画像) を返すツール
+                text, images = result
+                return ToolResult(call.call_id, call.name, str(text), images=list(images))
+            return ToolResult(call.call_id, call.name, str(result))
+        except ToolError as exc:
+            return ToolResult(call.call_id, call.name, str(exc), True)
+        except TypeError as exc:
+            return ToolResult(call.call_id, call.name, f"引数が違う: {exc}", True)
+        except OSError as exc:
+            return ToolResult(call.call_id, call.name, f"ファイル操作に失敗: {exc}", True)
 
     # ---- ファイル
 
