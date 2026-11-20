@@ -1,0 +1,50 @@
+/* トーク画面：poison（毒パープル（純白なし・低彩度ラベンダー））。docs/spec/09
+   Nanakiba-Tasko の toxic_poison_love_mock.html の配色。形（--ttl-skin）が toxic なので Win2000 風の立体枠・画面効果も付く。 */
+:root {
+  --ttl-skin: toxic;
+  --ttl-dark: 1;
+  --talk-bg: #181024;
+  --talk-bg-image: radial-gradient(circle at 12% 18%, rgba(223, 72, 144, .08), transparent 40%), radial-gradient(circle at 88% 82%, rgba(82, 217, 210, .07), transparent 42%);
+  --talk-text: #ede4f7;
+  --talk-accent: #df4890;
+  --talk-head-bg: linear-gradient(90deg, rgba(162, 42, 118, .34), rgba(50, 26, 78, .55), rgba(40, 118, 128, .28)), #221633;
+  --talk-head-text: #ede4f7;
+  --talk-input-bar: #221633;
+  --talk-input-bg: #130c1d;
+  --talk-input-text: #ede4f7;
+  --talk-input-border: #4e376e;
+  --talk-input-focus: #52d9d2;
+  --talk-send-bg: #df4890;
+  --talk-bubble-user-bg: linear-gradient(145deg, #294c6b 0%, #213a57 100%);
+  --talk-bubble-user-text: #ede4f7;
+  --talk-bubble-char-bg: linear-gradient(145deg, #2d1c45 0%, #241638 100%);
+  --talk-bubble-char-text: #ede4f7;
+  --talk-bubble-radius: 0;
+  --talk-bubble-shadow: 3px 3px 0 rgba(0, 0, 0, .28);
+  --talk-font-body: "Segoe UI", "Hiragino Sans", "Yu Gothic UI", "Meiryo", sans-serif;
+  --talk-font-name: var(--talk-font-body);
+  --talk-name-color: #a995c2;
+  --talk-time-color: #a995c2;
+  --talk-chip-bg: rgba(223, 72, 144, .18);
+  --ui-rail: #221633;
+  --ui-rail-icon: #a995c2;
+  --ui-list: #221633;
+  --ui-list-active: rgba(223, 72, 144, .22);
+  --ui-list-text: #ede4f7;
+  --ui-panel: #221633;
+  --ui-sub: #2b1c40;
+  --ui-text: #ede4f7;
+  --ui-dim: #a995c2;
+  --ui-line: #4e376e;
+  --ui-focus: #52d9d2;
+  --ui-log-bg: #130c1d;
+  --ui-log-text: #ede4f7;
+  --fx-hi: #66498f;
+  --fx-lo: #0a0510;
+  --fx-title: linear-gradient(90deg, #3e175c 0%, #992266 55%, #236d78 100%);
+  --fx-desk: linear-gradient(165deg, #251738 0%, #1c122b 100%);
+  --fx-editor-bg: #130c1d;
+  --fx-purple: #9e6be8;
+  --fx-tint: radial-gradient(circle at 80% 15%, rgba(223, 72, 144, .16), transparent 55%), radial-gradient(circle at 15% 85%, rgba(82, 217, 210, .12), transparent 55%), linear-gradient(180deg, rgba(16, 8, 28, .05), rgba(10, 5, 18, .28));
+  --fx-vignette: inset 0 0 80px rgba(8, 3, 16, .55);
+}

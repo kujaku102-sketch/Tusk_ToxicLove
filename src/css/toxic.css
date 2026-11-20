@@ -1,0 +1,124 @@
+/* 画面の「形」toxic：Win2000 風の立体枠＋毒パープルの画面効果（Nanakiba-Tasko の toxic_poison_love_mock.html から）。
+   色はトーク画面（talk_screens/poison・swamp・dream.css）の変数。トーク画面に --ttl-skin: toxic と書くと
+   <html data-skin="toxic"> になって、ここが効く。--fx-* が無くても崩れないように既定値を置く。 */
+/* :where で詳細度を 0 に。トーク画面の :root が書いた --fx-* が勝つように */
+:where(html[data-skin="toxic"]) {
+  --fx-hi: #66498f;
+  --fx-lo: #0a0510;
+  --fx-title: linear-gradient(90deg, #3e175c 0%, #992266 55%, #236d78 100%);
+  --fx-desk: var(--ui-panel);
+  --fx-editor-bg: var(--ui-log-bg);
+  --fx-purple: #9e6be8;
+  --fx-tint: none;
+  --fx-vignette: none;
+  --bevel-out: var(--fx-hi) var(--fx-lo) var(--fx-lo) var(--fx-hi);
+  --bevel-in: var(--fx-lo) var(--fx-hi) var(--fx-hi) var(--fx-lo);
+}
+html[data-skin="toxic"] body { background: var(--fx-desk); font-size: 13px; }
+html[data-skin="toxic"] *::-webkit-scrollbar { width: 10px; height: 10px; }
+html[data-skin="toxic"] *::-webkit-scrollbar-track { background: var(--ui-sub); }
+html[data-skin="toxic"] *::-webkit-scrollbar-thumb { background: var(--ui-line); border: 2px solid; border-color: var(--bevel-out); border-radius: 0; }
+
+/* 窓：隙間をあけて、それぞれ立体の枠で囲む */
+html[data-skin="toxic"] #app { gap: 6px; padding: 6px; background: var(--fx-desk); }
+html[data-skin="toxic"] #app.offline { filter: saturate(.6); }
+html[data-skin="toxic"] .rail,
+html[data-skin="toxic"] .roomlist,
+html[data-skin="toxic"] .talk,
+html[data-skin="toxic"] .side { border: 2px solid; border-color: var(--bevel-out); }
+html[data-skin="toxic"] .splitter { background: transparent; margin: 0 -3px; }
+html[data-skin="toxic"] .splitter:hover, html[data-skin="toxic"] .splitter.drag { background: var(--talk-accent); }
+
+/* 見出し：タイトルバーのグラデーション */
+html[data-skin="toxic"] .roomlist-head,
+html[data-skin="toxic"] .side-head { height: 44px; background: var(--fx-title); color: #f6ecff; border-bottom: 2px solid var(--fx-lo); }
+html[data-skin="toxic"] .side-head .icon, html[data-skin="toxic"] .side-head .tab,
+html[data-skin="toxic"] .side-head .file-name, html[data-skin="toxic"] .roomlist-head .icon { color: #f6ecff; }
+html[data-skin="toxic"] .side-sep { background: rgba(255, 255, 255, .35); }
+html[data-skin="toxic"] .talk-head { border-bottom: 2px solid var(--fx-lo); }
+html[data-skin="toxic"] .room-section { text-transform: uppercase; letter-spacing: .08em; font-size: 10px; border-bottom: 1px dashed var(--ui-line); margin: 0 8px; padding: 10px 4px 3px; }
+
+/* 角は全部四角。ボタンは出っ張り、押すとへこむ */
+html[data-skin="toxic"] .icon, html[data-skin="toxic"] .tab, html[data-skin="toxic"] .rail-btn,
+html[data-skin="toxic"] .room, html[data-skin="toxic"] .file-list li, html[data-skin="toxic"] .filter,
+html[data-skin="toxic"] .seg, html[data-skin="toxic"] .seg span, html[data-skin="toxic"] .switch span,
+html[data-skin="toxic"] .chip, html[data-skin="toxic"] .mchip, html[data-skin="toxic"] .att, html[data-skin="toxic"] .sys,
+html[data-skin="toxic"] .member, html[data-skin="toxic"] .pop, html[data-skin="toxic"] .pop .rem,
+html[data-skin="toxic"] .cmd, html[data-skin="toxic"] .kit, html[data-skin="toxic"] .ic-group { border-radius: 0; }
+html[data-skin="toxic"] .tab.active { background: var(--fx-editor-bg); color: var(--ui-focus); border: 2px solid; border-color: var(--bevel-out); border-bottom: 0; }
+html[data-skin="toxic"] .icon:hover:not(:disabled), html[data-skin="toxic"] .rail-btn:hover { background: rgba(223, 72, 144, .16); }
+html[data-skin="toxic"] .primary, html[data-skin="toxic"] .plain, html[data-skin="toxic"] .round.send, html[data-skin="toxic"] .round.stop {
+  border-radius: 0; border: 2px solid; border-color: var(--bevel-out);
+}
+html[data-skin="toxic"] .primary { background: var(--talk-accent); color: #fff5fa; text-shadow: 0 1px 2px rgba(0, 0, 0, .45); }
+html[data-skin="toxic"] .plain { background: var(--ui-sub); color: var(--ui-text); }
+html[data-skin="toxic"] .primary:active, html[data-skin="toxic"] .plain:active, html[data-skin="toxic"] .round.send:active { border-color: var(--bevel-in); transform: translate(1px, 1px); }
+html[data-skin="toxic"] .round.send { background: var(--talk-send-bg); }
+
+/* アバター：四角い立体の札 */
+html[data-skin="toxic"] .avatar { border-radius: 0; border: 2px solid; border-color: var(--bevel-out); box-shadow: none; }
+html[data-skin="toxic"] .room .avatar, html[data-skin="toxic"] .msg .avatar { width: 30px; height: 30px; font-size: 13px; }
+html[data-skin="toxic"] .room.active { background: var(--ui-list-active); box-shadow: inset 2px 2px 0 var(--talk-accent), inset -2px -2px 0 var(--ui-focus); }
+html[data-skin="toxic"] .room:hover { background: rgba(223, 72, 144, .12); }
+html[data-skin="toxic"] .room .badge { border-radius: 0; }
+
+/* ロゴ：ガビガビのローポリ♡（skin.js が回す） */
+html[data-skin="toxic"] .brand { border-radius: 0; background: var(--fx-editor-bg); border: 2px solid; border-color: var(--bevel-in); }
+html[data-skin="toxic"] .brand .logo { display: none; }
+.brand canvas { display: none; width: 34px; height: 34px; image-rendering: pixelated; }
+html[data-skin="toxic"] .brand canvas { display: block; }
+html[data-skin="toxic"] .brand i { border-radius: 0; }
+
+/* トーク */
+html[data-skin="toxic"] .talk-list { border: 2px solid; border-color: var(--bevel-in); margin: 4px; }
+html[data-skin="toxic"] .msg .bubble { border: 2px solid; border-color: var(--bevel-out); }
+html[data-skin="toxic"] .msg .who { font-size: 11px; font-weight: 700; }
+html[data-skin="toxic"] .msg.cut .bubble { outline-offset: 2px; }
+html[data-skin="toxic"] .composer { border-top: 2px solid var(--fx-hi); }
+html[data-skin="toxic"] #text { border-radius: 0; border: 2px solid; border-color: var(--bevel-in); }
+html[data-skin="toxic"] #text:focus-visible { border-color: var(--talk-input-focus); }
+html[data-skin="toxic"] .mchip, html[data-skin="toxic"] .att { border: 1px solid var(--talk-accent); }
+html[data-skin="toxic"] .sys { background: rgba(255, 255, 255, .04); border: 1px dashed var(--ui-line); }
+html[data-skin="toxic"] .drop-mark { border-radius: 0; background: rgba(10, 4, 18, .5); }
+
+/* 感情バー（ヘッダーの右。いま話しているキャラの声の感情） */
+.emo-strip { display: none; align-items: center; gap: 4px; padding: 0 6px; cursor: help; }
+html[data-skin="toxic"] .emo-strip.on { display: flex; }
+.emo-strip i { display: block; width: 30px; height: 7px; background: rgba(0, 0, 0, .35); border: 1px solid var(--ui-line); position: relative; overflow: hidden; }
+.emo-strip i::after { content: ""; position: absolute; inset: 0 auto 0 0; width: var(--v, 0%); background: var(--c); transition: width .3s; }
+
+/* 右画面 */
+html[data-skin="toxic"] .editor { background: var(--fx-editor-bg); }
+html[data-skin="toxic"] .files { background: var(--ui-sub); border-right: 2px solid var(--fx-lo); }
+html[data-skin="toxic"] .file-list li:hover { background: rgba(158, 107, 232, .14); }
+html[data-skin="toxic"] .file-list li.active { background: rgba(223, 72, 144, .22); box-shadow: inset 3px 0 0 var(--talk-accent); }
+html[data-skin="toxic"] .filter { background: var(--fx-editor-bg); border: 2px solid; border-color: var(--bevel-in); }
+html[data-skin="toxic"] .filter input { color: var(--ui-text); }
+html[data-skin="toxic"] .fallback { background: var(--fx-editor-bg); color: var(--ui-text); }
+html[data-skin="toxic"] .placeholder { background: var(--fx-editor-bg); }
+html[data-skin="toxic"] .rec { border-bottom: 0; border-left: 3px solid var(--ui-focus); background: rgba(255, 255, 255, .03); padding: 5px 8px; margin: 6px 0; }
+html[data-skin="toxic"] .rec .line { color: var(--ui-log-text); }
+html[data-skin="toxic"] .rec .type { color: var(--talk-accent) !important; }
+html[data-skin="toxic"] .emo .bar { border-radius: 0; }
+
+/* ダイアログ：立体の窓＋影 */
+html[data-skin="toxic"] dialog { border-radius: 0; border: 2px solid; border-color: var(--bevel-out); box-shadow: 8px 8px 0 rgba(0, 0, 0, .55); }
+html[data-skin="toxic"] dialog::backdrop { background: rgba(10, 4, 18, .65); backdrop-filter: none; }
+html[data-skin="toxic"] #dlg-approval > h3, html[data-skin="toxic"] #dlg-unsaved > h3, html[data-skin="toxic"] #form-room > h3 {
+  background: var(--fx-title); color: #f6ecff; padding: 6px 12px; font-size: 13px;
+}
+html[data-skin="toxic"] dialog input:not([type=radio]):not([type=color]), html[data-skin="toxic"] dialog select, html[data-skin="toxic"] dialog textarea {
+  border-radius: 0; border: 2px solid; border-color: var(--bevel-in); background: var(--fx-editor-bg); color: var(--ui-text);
+}
+html[data-skin="toxic"] .cmd { background: var(--fx-editor-bg); color: var(--ui-focus); border: 2px solid; border-color: var(--bevel-in); }
+html[data-skin="toxic"] .mtoggle { border-radius: 0; background: var(--ui-sub); }
+html[data-skin="toxic"] .swatch i { border-radius: 0; }
+
+/* ------------------------------------------------------------ 画面効果（最前面。クリックは素通り） */
+.fx { position: fixed; inset: 0; pointer-events: none; display: none; }
+html[data-skin="toxic"] .fx { display: block; }
+#fx-bubbles { position: absolute; inset: 0; z-index: 840; width: 100vw; height: 100vh; image-rendering: pixelated; }
+.fx-tint { z-index: 900; background: var(--fx-tint); box-shadow: var(--fx-vignette); }
+.fx-crt { z-index: 901; opacity: .75; background: repeating-linear-gradient(0deg, transparent 0 2px, rgba(15, 5, 25, .07) 3px 4px); }
+html.no-crt .fx-crt, html.no-tint .fx-tint, html.no-bubbles #fx-bubbles { display: none; }
+@media (prefers-reduced-motion: reduce) { #fx-bubbles { display: none !important; } }

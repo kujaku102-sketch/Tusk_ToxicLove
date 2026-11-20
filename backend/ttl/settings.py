@@ -55,6 +55,9 @@ DEFAULTS: dict[str, Any] = {
     "distill": {"idle_hours": 24, "check_interval_sec": 3600, "keep_raw": True},
     # AI が書き換えたファイルの控え（changes.py）。keep_turns：何発言分残すか。max_file_kb より大きいファイルは控えない
     "changes": {"enabled": True, "keep_turns": 300, "max_file_kb": 2048},
+    # 画面だけの設定。theme：全体のトーク画面（null なら部屋ごとのまま。部屋で別のを選んだらそっちが勝つ）。
+    # danmaku：チャットを見ていない時（右画面を触っている時）、キャラの発言を画面に流す。fx：toxic の画面効果
+    "gui": {"theme": None, "danmaku": True, "fx": {"crt": True, "tint": True, "bubbles": True}},
     "server": {"host": "127.0.0.1", "port": 8765, "allowed_origins": []},
 }
 

@@ -44,7 +44,7 @@ function applyTalkScreen(value) {
   link.href = Core.url(`/api/talk_screens/${encodeURIComponent(name)}.css`);
   link.dataset.talkScreen = name;
   const drop = () => { for (const old of document.querySelectorAll("link[data-talk-screen]")) if (old !== link) old.remove(); };
-  link.onload = drop;
+  link.onload = () => { drop(); syncSkin(); };
   link.onerror = () => { link.remove(); if (name !== "vanilla") { state.talkScreen = null; applyTalkScreen("vanilla"); } };
   document.head.append(link);
 }
@@ -60,7 +60,8 @@ async function selectRoom(roomId) {
   const moved = state.current !== roomId;
   state.current = roomId;
   state.unread.delete(roomId);
-  applyTalkScreen(r.talk_screen);
+  applyTalkScreen(effectiveScreen(r));
+  renderEmo();
   // 立ち絵の出し入れ用に、表示ルームが変わったことを表面ログへ（room_change）
   if (moved) Core.call("room.focus", { room_id: roomId }).catch(() => {});
   const ws = r.workspace || "default";
@@ -224,13 +225,16 @@ async function send() {
   const text = t.value.trim();
   const attachments = state.attachments.slice();
   if ((!text && !attachments.length) || !state.current || !Core.ws) return;
+  // スラッシュコマンド（play.js）：画面だけのもの（/fx など）はここで済ませる。しぐさ（/pat）は見た目を出して送る
+  const cmd = attachments.length ? null : interceptSlash(text);
+  if (cmd && cmd.done) { t.value = ""; autoGrow(); return; }
   const roomId = state.current;
   t.value = "";
   autoGrow();
   state.attachments = [];
   renderChips();
   // ユーザー発言はイベントで来ないので先に置く（turn.end で履歴から描き直す）
-  $("talk-list").append(userRow(text, attachments.map(chipAtt), Date.now() / 1000));
+  $("talk-list").append(userRow(cmd && cmd.action ? cmd.action.text || text : text, attachments.map(chipAtt), Date.now() / 1000));
   scrollDown(true);
   try {
     // 画面用の絵（preview）は送らない。ワークスペースの画像はカーネルが path から読む

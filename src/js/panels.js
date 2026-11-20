@@ -10,6 +10,7 @@ function parseVars(css) {
   const out = {};
   const re = /(--[\w-]+)\s*:\s*([^;]+);/g;
   let m;
+  css = css.replace(/\/\*[\s\S]*?\*\//g, "");  // コメントの中の「--x: …」は拾わない
   while ((m = re.exec(css))) out[m[1]] = m[2].trim();
   return out;
 }
@@ -394,6 +395,8 @@ async function loadGeneral() {
   $("g-web").onchange = () => setKey("tools.web.enabled", $("g-web").checked, $("g-web").parentNode);
   $("g-rem").checked = (s.reminders || {}).enabled !== false;
   $("g-rem").onchange = () => setKey("reminders.enabled", $("g-rem").checked, $("g-rem").parentNode);
+  $("g-danmaku").checked = skin.gui.danmaku !== false;
+  $("g-danmaku").onchange = () => setGui("danmaku", $("g-danmaku").checked, $("g-danmaku").parentNode);
   // Heartbeat：全体の ON/OFF と、全キャラ共通の上限・最短の間隔（空は性格のまま。キャラごとは ttl heartbeat <キャラ> set）
   const hb = s.heartbeat || {};
   const lim = hb.limits || {};
@@ -549,6 +552,10 @@ const TS_VARS = [
   ["--ui-list", "color"], ["--ui-list-active", "color"], ["--ui-list-text", "color"],
   ["--ui-panel", "color"], ["--ui-sub", "color"], ["--ui-text", "color"], ["--ui-dim", "color"],
   ["--ui-line", "color"], ["--ui-focus", "color"], ["--ui-log-bg", "color"], ["--ui-log-text", "color"],
+  // 形（skin）：toxic と書くと Win2000 風の立体枠と画面効果（src/css/toxic.css）。--fx-* はその色
+  ["--ttl-skin", "text"], ["--ttl-dark", "text"],
+  ["--fx-hi", "color"], ["--fx-lo", "color"], ["--fx-title", "text"], ["--fx-desk", "text"],
+  ["--fx-editor-bg", "color"], ["--fx-purple", "color"], ["--fx-tint", "text"], ["--fx-vignette", "text"],
 ];
 // 既定値（app.css の値）。トーク画面が読み込まれる前に覚えておき、書いていない項目の見本にする
 const UI_DEFAULTS = {};
@@ -557,10 +564,27 @@ const tse = { name: null, base: {}, vars: {}, creating: false };
 
 async function loadScreenEditor() {
   await loadScreens(true);
+  renderGlobalTheme();
   const box = $("ts-list");
-  const want = tse.name && screens.vars.has(tse.name) ? tse.name : talkScreenName((roomOf(state.current) || {}).talk_screen);
+  const want = tse.name && screens.vars.has(tse.name) ? tse.name : effectiveScreen(roomOf(state.current));
   box.replaceChildren(...screens.list.map((t) => swatch(t.name, t.name === want, (n, b) => { pickOne(box, b); editScreen(n); })));
   editScreen(screens.vars.has(want) ? want : "vanilla");
+}
+
+// 全体のテーマ（gui.theme）と画面効果。— は「部屋ごとのまま」
+function renderGlobalTheme() {
+  const box = $("ts-global");
+  const none = swatch("vanilla", !skin.gui.theme, (n, b) => { pickOne(box, b); setTheme(null); });
+  none.classList.add("none");
+  none.title = "—";
+  none.querySelector("span").textContent = "—";
+  box.replaceChildren(none, ...screens.list.map((t) => swatch(t.name, skin.gui.theme === t.name, (n, b) => { pickOne(box, b); setTheme(n); })));
+  const fx = skin.gui.fx || {};
+  for (const k of ["crt", "tint", "bubbles"]) {
+    const c = $("fxsw-" + k);
+    c.checked = fx[k] !== false;
+    c.onchange = () => setGui("fx." + k, c.checked, c.parentNode);
+  }
 }
 
 function editScreen(name, creating) {
@@ -573,15 +597,15 @@ function editScreen(name, creating) {
   const box = $("ts-vars");
   const rows = [];
   for (const [key, kind] of TS_VARS) {
-    if (key === "--ui-rail") {  // ここから下は枠
+    if (key === "--ui-rail" || key === "--ttl-skin") {  // ここから下は枠／形
       const sep = el("div", "ts-sep");
-      sep.append(icon("side"));
-      sep.title = "枠";
+      sep.append(icon(key === "--ui-rail" ? "side" : "sparkle"));
+      sep.title = key === "--ui-rail" ? "枠" : "形";
       rows.push(sep);
     }
     const row = el("label", "ts-var" + (!tse.vars[key] ? " inherit" : ""));
     row.title = key;
-    const short = key.replace(/^--(talk|ui)-/, "");
+    const short = key.replace(/^--(talk|ui|ttl|fx)-/, "");
     row.append(el("span", "mono", short));
     const val = tse.vars[key] || "";
     const shown = val || UI_DEFAULTS[key] || "";
@@ -626,11 +650,13 @@ function preview() {
   let st = document.getElementById("ts-preview");
   if (!st) { st = el("style"); st.id = "ts-preview"; document.head.append(st); }
   st.textContent = ":root{" + Object.entries(tse.vars).map(([k, v]) => `${k}:${v.replace(/[;{}<]/g, "")};`).join("") + "}";
+  syncSkin();
 }
 
 function endPreview() {
   const st = document.getElementById("ts-preview");
   if (st) st.remove();
+  syncSkin();
 }
 
 function screenCss() {
@@ -652,7 +678,7 @@ async function saveScreen() {
     tse.creating = false;
     state.talkScreen = null;
     const r = roomOf(state.current);
-    if (r) applyTalkScreen(r.talk_screen);
+    if (r) applyTalkScreen(effectiveScreen(r));
     await loadScreenEditor();
   } catch (e) { $("ts-err").textContent = e.message; }
 }

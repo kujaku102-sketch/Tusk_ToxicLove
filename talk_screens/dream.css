@@ -1,0 +1,50 @@
+/* トーク画面：dream（真夜中の夢（明るいラベンダー））。docs/spec/09
+   Nanakiba-Tasko の toxic_poison_love_mock.html の配色。形（--ttl-skin）が toxic なので Win2000 風の立体枠・画面効果も付く。 */
+:root {
+  --ttl-skin: toxic;
+  --ttl-dark: 0;
+  --talk-bg: #c9c3d8;
+  --talk-bg-image: radial-gradient(circle at 12% 18%, rgba(201, 70, 130, .07), transparent 40%), radial-gradient(circle at 88% 82%, rgba(44, 143, 145, .06), transparent 42%);
+  --talk-text: #2a213b;
+  --talk-accent: #c94682;
+  --talk-head-bg: linear-gradient(90deg, rgba(163, 90, 150, .30), rgba(218, 212, 232, .7), rgba(92, 152, 173, .26)), #dad4e8;
+  --talk-head-text: #2a213b;
+  --talk-input-bar: #dad4e8;
+  --talk-input-bg: #e5e0f0;
+  --talk-input-text: #2a213b;
+  --talk-input-border: #efeaf8;
+  --talk-input-focus: #2c8f91;
+  --talk-send-bg: #c94682;
+  --talk-bubble-user-bg: linear-gradient(145deg, #cde5ee 0%, #bed8e6 100%);
+  --talk-bubble-user-text: #2a213b;
+  --talk-bubble-char-bg: linear-gradient(145deg, #ebe6f6 0%, #dfd7ef 100%);
+  --talk-bubble-char-text: #2a213b;
+  --talk-bubble-radius: 0;
+  --talk-bubble-shadow: 3px 3px 0 rgba(0, 0, 0, .28);
+  --talk-font-body: "Segoe UI", "Hiragino Sans", "Yu Gothic UI", "Meiryo", sans-serif;
+  --talk-font-name: var(--talk-font-body);
+  --talk-name-color: #5c4f75;
+  --talk-time-color: #5c4f75;
+  --talk-chip-bg: rgba(223, 72, 144, .18);
+  --ui-rail: #dad4e8;
+  --ui-rail-icon: #5c4f75;
+  --ui-list: #dad4e8;
+  --ui-list-active: rgba(223, 72, 144, .22);
+  --ui-list-text: #2a213b;
+  --ui-panel: #dad4e8;
+  --ui-sub: #cfc8e0;
+  --ui-text: #2a213b;
+  --ui-dim: #5c4f75;
+  --ui-line: #efeaf8;
+  --ui-focus: #2c8f91;
+  --ui-log-bg: #e5e0f0;
+  --ui-log-text: #2a213b;
+  --fx-hi: #f2eefc;
+  --fx-lo: #6b6182;
+  --fx-title: linear-gradient(90deg, #4b3a78 0%, #a35a96 60%, #5c98ad 100%);
+  --fx-desk: linear-gradient(165deg, #e2dcf0 0%, #d1d9e8 100%);
+  --fx-editor-bg: #e5e0f0;
+  --fx-purple: #6f48b8;
+  --fx-tint: linear-gradient(160deg, rgba(235, 165, 195, .20), rgba(145, 205, 225, .14));
+  --fx-vignette: inset 0 0 65px rgba(75, 58, 120, .24);
+}
