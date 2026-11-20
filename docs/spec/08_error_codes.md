@@ -61,3 +61,11 @@ Tusk_core `ERROR_POLICY.md` / `ERROR_CODES.md` に従う `[A5]`。共通コー�
 | `M321` | reminder_os_schedule_failed | リマインダーを OS のスケジューラ（Windows はタスク スケジューラ）に予約できなかった。その分は TTL が動いている間だけ届く |
 | `M322` | reminder_os_notify_failed | OS の通知（トースト・notify-send）を出せなかった。チャットには今までどおり出す |
 | `M330` | voice_transcribe_failed | 🎤 の文字起こしに失敗した（GEMINI_API_KEY が無い・読めない音声など） |
+
+## 書き換えの控え（changes.py）
+
+| Code | Name | 条件 |
+| :--- | :--- | :--- |
+| `F340` | change_revert_failed | 戻そうとした発言の控えが無い・控えの中身が消えている |
+| `M340` | change_not_kept | ファイルが大きすぎて（`changes.max_file_kb` 超え）控えを取らなかった。差分は出せず、戻せない |
+| `M341` | change_revert_conflict | 戻そうとしたファイルが、その発言のあとで変わっていたので戻さなかった（上書きしていいなら force で戻す） |

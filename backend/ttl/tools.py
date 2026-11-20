@@ -286,6 +286,7 @@ class Toolbox:
     def __init__(self, ctx: ToolContext):
         self.ctx = ctx
         self.used_write_tool = False
+        self.changes: Any = None  # changes.TurnChanges（発言ごとの書き換えの控え。無ければ控えない）
 
     @property
     def specs(self) -> list[ToolSpec]:
@@ -304,12 +305,58 @@ class Toolbox:
             specs = specs + NICKNAME_SPECS
         return specs
 
+    def _tracked(self, name: str, fn: Callable[..., Any]) -> Callable[..., Any]:
+        """書き換えるツールの前後で中身を控える（changes.py）。失敗したツールの分は控えない。
+
+        run_cmd は走らせる前後でワークスペースを見比べる。ask で待っている間にユーザーが触った分を
+        拾わないよう、許可が出た時に見比べの起点を取り直す。
+        """
+        rec = self.changes
+        if rec is None:
+            return fn
+
+        async def file_tool(**kw: Any) -> Any:
+            try:
+                pending = rec.before_file(safe_path(self.ctx.workspace, str(kw.get("path", ""))))
+            except (ToolError, ValueError):
+                pending = None  # パスがおかしい時はツール自身が断る
+            result = fn(**kw)
+            if asyncio.iscoroutine(result):
+                result = await result
+            if pending is not None:
+                rec.after_file(pending, name)
+            return result
+
+        async def cmd_tool(**kw: Any) -> Any:
+            base = {"snap": await asyncio.to_thread(rec.before_cmd)}
+            ask = self.ctx.request_approval
+
+            async def approve(payload: dict[str, Any]) -> bool:
+                ok = await ask(payload)
+                if ok:
+                    base["snap"] = await asyncio.to_thread(rec.before_cmd)
+                return ok
+
+            if ask is not None:
+                self.ctx.request_approval = approve
+            try:
+                result = fn(**kw)
+                if asyncio.iscoroutine(result):
+                    result = await result
+                return result
+            finally:
+                self.ctx.request_approval = ask
+                await asyncio.to_thread(rec.after_cmd, base["snap"])  # 止めた・時間切れでも、書いた分は拾う
+
+        return cmd_tool if name == "run_cmd" else file_tool
+
     async def run(self, call: ToolCall) -> ToolResult:
         fn = getattr(self, f"_t_{call.name}", None)
         if fn is None:
             return ToolResult(call.call_id, call.name, f"そんなツールはない: {call.name}", True)
         if call.name in WRITE_TOOLS:
             self.used_write_tool = True
+            fn = self._tracked(call.name, fn)
         try:
             result = fn(**call.args)
             if asyncio.iscoroutine(result):

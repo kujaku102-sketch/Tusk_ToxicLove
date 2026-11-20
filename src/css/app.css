@@ -587,3 +587,41 @@ dialog.merge-dlg[open] { display: flex; flex-direction: column; }
 .mg-lines .theirs { border-left-color: var(--mg-theirs); background: rgba(75, 90, 111, .12); }
 #mg-all { display: flex; gap: 0; }
 #mg-all .ic + .ic { margin-left: -9px; }
+
+/* AI が書き換えたファイル（changes.js）：前＝赤、後＝緑。トーク画面に左右されない固定色 */
+:root { --ch-before: #d05070; --ch-after: #3fae6b; }
+.ch-chip { display: inline-flex; align-items: center; gap: 5px; border: 0; border-radius: 10px; padding: 2px 9px 2px 6px; background: var(--talk-chip-bg); color: var(--talk-text); font: 12px var(--ui-mono); }
+.ch-chip:hover { filter: brightness(.96); }
+.ch-chip .ic { width: 14px; height: 14px; color: var(--talk-accent); }
+.ch-chip .plus { color: var(--ch-after); font-weight: 700; }
+.ch-chip .minus { color: var(--ch-before); font-weight: 700; }
+.ch-chip .ic.warn { color: var(--ui-warn); }
+.ch-chip.reverted { opacity: .55; }
+.ch-chip.reverted .n { text-decoration: line-through; }
+.changes-dlg .mg-tag.before { background: var(--ch-before); }
+.changes-dlg .mg-tag.after { background: var(--ch-after); }
+.changes-dlg .mg-diff { flex: 1; margin-top: 4px; }
+.ch-monaco { position: absolute; inset: 0; }
+.ch-none { position: absolute; inset: 0; display: grid; place-items: center; color: var(--ui-dim); }
+.ch-none .ic { width: 48px; height: 48px; stroke-width: 1.2; opacity: .4; }
+.changes-dlg .mg-lines .ours { border-left-color: var(--ch-before); background: rgba(208, 80, 112, .1); }
+.changes-dlg .mg-lines .theirs { border-left-color: var(--ch-after); background: rgba(63, 174, 107, .1); }
+.ch-item { position: relative; }
+.ch-kind { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--ui-dim); }
+.ch-kind.add { background: var(--ch-after); }
+.ch-kind.del { background: var(--ch-before); }
+.ch-item .st { width: 15px; height: 15px; margin-left: auto; color: var(--ui-dim); }
+.ch-item.changed .st { color: var(--ui-warn); }
+.ch-item.reverted .mg-name, .ch-item.skipped .mg-name { color: var(--ui-dim); text-decoration: line-through; }
+.ch-item.conflict { box-shadow: inset 3px 0 0 var(--ui-warn); }
+.ch-one { display: none; margin-left: auto; width: 24px; height: 24px; border: 0; border-radius: 6px; background: transparent; color: var(--ui-dim); place-items: center; }
+.ch-one .ic { width: 15px; height: 15px; }
+.ch-one:hover { background: var(--ui-panel); color: var(--ch-before); }
+.ch-item:hover .ch-one { display: grid; }
+.ch-item:hover .st { display: none; }
+.ch-who { display: flex; align-items: center; gap: 6px; color: var(--ui-dim); font-size: 12px; }
+#ch-revert { display: inline-flex; align-items: center; gap: 6px; background: var(--ch-before); }
+#ch-revert .ic { width: 16px; height: 16px; }
+#ch-revert.force { background: var(--ui-warn); }
+.changes-dlg .dlg-btns .err { margin: 0; align-self: center; }
+#ch-revert.redo { background: var(--ui-focus); }

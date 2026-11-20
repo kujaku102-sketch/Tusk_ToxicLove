@@ -98,6 +98,12 @@ class Kernel:
         self.reminders = ReminderStore(self.paths.user_data / "reminders.json", self.notifier)
         self._distill_lock = asyncio.Lock()
         self.approvals: dict[str, asyncio.Future] = {}
+        from .changes import ChangeStore
+
+        # AI が書き換えたファイルの控え（発言ごと）。差分を見せて、その発言の分を戻す
+        self.changes = ChangeStore(self.paths.runtime / "changes",
+                                   keep_turns=int(self.settings.get("changes.keep_turns", 300)),
+                                   max_file_bytes=int(self.settings.get("changes.max_file_kb", 2048)) * 1024)
         self.ext = ExtensionHost(self.paths.extensions, [])
         self.reload()
 
@@ -730,6 +736,8 @@ class Kernel:
         )
         self.surface.write({"type": "turn_start", "room_id": room.room_id, "turn_id": turn_id,
                             "speaker": char.character_id, "speaker_name": char.display_name})
+        if self.settings.get("changes.enabled", True):
+            toolbox.changes = self.changes.turn(room.room_id, turn_id, char.character_id, self.workspace_for(room))
         reason = "done"
         try:
             async def consume(stream) -> list:
@@ -779,11 +787,14 @@ class Kernel:
         finally:
             said = shaper.spoken_text
             interrupted = reason != "done"
-            if said or interrupted:
+            touched = bool(toolbox.changes and toolbox.changes.touched)
+            if said or interrupted or touched:  # 黙ってファイルだけ書いた発言も、差分を出せるように残す
                 self.rooms.append(room.room_id, speaker=char.character_id, name=char.short_name,
                                   text=said, kind="char", interrupted=interrupted, extra={"turn_id": turn_id})
             live.last_seen = len(self.rooms.history(room.room_id))
             self._auto_log(turn, char, pipes, new_msgs, said, interrupted)
+            if touched:
+                self.emit("changes.turn", {"room_id": room.room_id, "turn_id": turn_id})
             self.surface.write({"type": "turn_end", "room_id": room.room_id, "turn_id": turn_id, "reason": reason})
             if run:
                 run.speaking = None

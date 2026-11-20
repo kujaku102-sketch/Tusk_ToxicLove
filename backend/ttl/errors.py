@@ -65,6 +65,10 @@ CODES: dict[str, str] = {
     "M321": "reminder_os_schedule_failed",
     "M322": "reminder_os_notify_failed",
     "M330": "voice_transcribe_failed",
+    # 書き換えの控え（changes.py）
+    "F340": "change_revert_failed",
+    "M340": "change_not_kept",
+    "M341": "change_revert_conflict",
 }
 
 RUN_ID = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:6]

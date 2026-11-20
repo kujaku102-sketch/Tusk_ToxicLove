@@ -50,6 +50,8 @@ DEFAULTS: dict[str, Any] = {
                             "timeout_sec": 3}},
     # keep_raw：蒸留し終えた全メモの生ログを sessions/archive/ に残す（false なら捨てる）
     "distill": {"idle_hours": 24, "check_interval_sec": 3600, "keep_raw": True},
+    # AI が書き換えたファイルの控え（changes.py）。keep_turns：何発言分残すか。max_file_kb より大きいファイルは控えない
+    "changes": {"enabled": True, "keep_turns": 300, "max_file_kb": 2048},
     "server": {"host": "127.0.0.1", "port": 8765, "allowed_origins": []},
 }
 
