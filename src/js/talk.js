@@ -173,6 +173,7 @@ function historyRow(m) {
   }
   if (m.kind === "char") {
     const { row, col } = msgRow(m.speaker, m.name || charName(m.speaker), "char" + (m.interrupted ? " cut" : ""));
+    if (m.turn_id) row.dataset.turn = m.turn_id;  // 書き換えた発言なら、あとで差分の小札を付ける（changes.js）
     if (m.text) col.append(el("div", "bubble", m.text));
     if (m.interrupted) col.append(cutMark());
     stamp(col, m.ts);
@@ -196,6 +197,7 @@ async function renderHistory() {
   // 生成中の発言は履歴にまだ無いので、生きている吹き出しを後ろに付け直す
   for (const t of state.live.values()) if (t.room_id === roomId) list.append(t.el);
   scrollDown(true);
+  decorateChanges(roomId, list);
 }
 
 function scrollDown(force) {

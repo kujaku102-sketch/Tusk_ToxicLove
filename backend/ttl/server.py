@@ -112,6 +112,20 @@ async def dispatch(kernel: Kernel, cmd: str, args: dict[str, Any]) -> Any:
         return await asyncio.to_thread(memgit.conflict, _char_root(kernel, args["character_id"]), args["path"])
     if cmd == "memory.resolve":
         return await _memory_resolve(kernel, args)
+    if cmd == "changes.list":
+        # AI が書き換えたファイルの控え（発言ごと）。turn_ids を渡せばその発言だけ
+        ids = args.get("turn_ids")
+        return await asyncio.to_thread(kernel.changes.list, args.get("room_id"), list(ids) if ids else None)
+    if cmd == "changes.show":
+        return await asyncio.to_thread(kernel.changes.show, args["turn_id"], args["path"])
+    if cmd == "changes.revert":
+        # undo=true は「戻したのを取り消す」。あとで変わったファイルは conflicts に返す（force で上書き）
+        res = await asyncio.to_thread(kernel.changes.revert, args["turn_id"], args.get("paths"),
+                                      force=bool(args.get("force")), undo=bool(args.get("undo")))
+        if res["done"]:
+            rec = kernel.changes.load(args["turn_id"]) or {}
+            kernel.emit("changes.reverted", {**res, "room_id": rec.get("room_id")})
+        return res
     if cmd == "character.heartbeat":
         # キャラごとの Heartbeat：enabled（ON/OFF）と preset（clingy / normal / shy / quiet）。片方だけでもいい
         # 上限・間隔（max_pings / min_gap_min など）もキャラごとに。null を渡すと性格・設定のままに戻す

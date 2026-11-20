@@ -23,6 +23,8 @@
   ttl icon set <キャラID|ルームID> <画像> | rm <キャラID|ルームID>   アイコンを変える・頭文字に戻す
   ttl config get [key] | set <key> <value>
   ttl cache [-n 20] [-f] [--clear]   文脈キャッシュが効いてるか（作成・使い回し・応答ごとのキャッシュ済みトークン数）
+  ttl changes [ルームID] | show <発言ID> [パス] | revert <発言ID> [パス…] [--force] | undo <発言ID>
+                                     AI が書き換えたファイル（発言ごと）の一覧・差分・戻す・戻したのを取り消す
   ttl setup [--cli]                  API キーを入れる窓（--cli ならターミナルで伏せ字入力）
 
 `ttl chat` は、`ttl serve` が動いていればそこへ接続し、無ければ自前でカーネルを起動する。
@@ -845,6 +847,61 @@ def _setup(args: argparse.Namespace) -> int:
     return _setup_cli(paths.user_data)
 
 
+def _changes(args: argparse.Namespace) -> int:
+    import difflib
+    import time
+
+    from .changes import ChangeStore
+    from .settings import Settings
+
+    paths = Paths.resolve()
+    st = Settings(paths.settings_file)
+    store = ChangeStore(paths.runtime / "changes", keep_turns=int(st.get("changes.keep_turns", 300)),
+                        max_file_bytes=int(st.get("changes.max_file_kb", 2048)) * 1024)
+    act = args.action
+    if act in (None, "list") or act not in ("show", "revert", "undo"):
+        room = act if act not in (None, "list") else args.turn
+        rows = store.list(room)
+        if not rows:
+            _out("書き換えの控えはまだない")
+            return 0
+        mark = {"applied": " ", "reverted": "↶", "changed": "~", "skipped": "?"}
+        for r in rows[-args.n:]:
+            when = time.strftime("%m-%d %H:%M", time.localtime(r["ts"] or 0))
+            _out(f"{r['turn_id']}  {when}  {r['room_id']}  {r['speaker']}{'  （戻した）' if r['reverted'] else ''}")
+            for f in r["files"]:
+                kind = "+" if f["created"] else "-" if f["deleted"] else " "
+                _out(f"   {mark.get(f['state'], ' ')}{kind} {f['path']}  +{f['plus']} -{f['minus']}")
+        return 0
+    if not args.turn:
+        _out("発言ID を指定して（ttl changes で一覧）")
+        return 2
+    if act == "show":
+        rec = store.load(args.turn)
+        if not rec:
+            raise errors.TTLError("F340", "cli", "changes", f"控えが無い（{args.turn}）")
+        for rel in (args.paths or list(rec["files"])):
+            d = store.show(args.turn, rel)
+            if d["binary"] or d["skipped"]:
+                _out(f"--- {rel}（{'控えなし' if d['skipped'] else '文字じゃない'}）")
+                continue
+            a, b = d["before"].splitlines(keepends=True), d["after"].splitlines(keepends=True)
+            for line in difflib.unified_diff(a, b, f"a/{rel}", f"b/{rel}"):
+                sys.stdout.write(line if line.endswith("\n") else line + "\n")
+        return 0
+    res = store.revert(args.turn, args.paths or None, force=args.force, undo=act == "undo")
+    for rel in res["done"]:
+        _out(f"{'戻し直した' if act == 'undo' else '戻した'}: {rel}")
+    if res["conflicts"]:
+        _out("あとで変わっているので触ってない（上書きするなら --force）:")
+        for rel in res["conflicts"]:
+            _out(f"  {rel}")
+        return 1 if not res["done"] else 0
+    if not res["done"]:
+        _out("もうその中身になってる")
+    return 0
+
+
 def _cache(args: argparse.Namespace) -> int:
     import time
 
@@ -971,6 +1028,12 @@ def build_parser() -> argparse.ArgumentParser:
     ca.add_argument("-n", type=int, default=20, help="最後の何行を出すか")
     ca.add_argument("-f", "--follow", action="store_true", help="出たそばから流す（Ctrl+C で終わる）")
     ca.add_argument("--clear", action="store_true", help="記録を消す")
+    chg = sub.add_parser("changes", help="AI が書き換えたファイル（発言ごと）の差分・戻す")
+    chg.add_argument("action", nargs="?", help="list（既定、ルームIDでも可）/ show / revert / undo")
+    chg.add_argument("turn", nargs="?", help="発言ID（list の時はルームID）")
+    chg.add_argument("paths", nargs="*", help="そのファイルだけ")
+    chg.add_argument("--force", action="store_true", help="あとで変わったファイルも上書きして戻す")
+    chg.add_argument("-n", type=int, default=20, help="list で最後の何発言を出すか")
     cf = sub.add_parser("config", help="設定")
     cf.add_argument("action", choices=["get", "set"])
     cf.add_argument("key", nargs="?")
@@ -1040,6 +1103,8 @@ def main(argv: Optional[list[str]] = None) -> int:
             return _setup(args)
         if args.command == "cache":
             return _cache(args)
+        if args.command == "changes":
+            return _changes(args)
     except errors.TTLError as exc:
         exc.record()
         _out(exc.marker)

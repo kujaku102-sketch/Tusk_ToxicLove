@@ -106,6 +106,9 @@ Core.onEvent = (ev, d) => {
     refreshReminders();
   } else if (ev === "icon.updated" || ev === "characters.changed") {
     refreshIcons();
+  } else if (ev === "changes.reverted") {
+    if ($("dlg-changes").open && chg.cur && chg.cur.turn_id === d.turn_id) reloadTurn(d.turn_id);
+    afterRevert();
   } else if (ev === "memory.conflicts") {
     refreshMerge();
   } else if (ev === "ui_icons.changed") {
