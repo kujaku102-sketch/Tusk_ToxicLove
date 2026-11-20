@@ -414,7 +414,7 @@ async function loadCmd() {
   const rc = ((await Core.call("settings.get", { key: "tools" })) || {}).run_cmd || {};
   const syncAllow = () => { $("c-allow").hidden = (document.querySelector('input[name="c-policy"]:checked') || {}).value === "allow_all"; };
   for (const r of document.querySelectorAll('input[name="c-policy"]')) {
-    r.checked = r.value === (rc.policy || "allow_all");
+    r.checked = r.value === (rc.policy || "ask");
     r.onchange = () => { setKey("tools.run_cmd.policy", r.value, r.closest(".seg")); syncAllow(); };
   }
   syncAllow();

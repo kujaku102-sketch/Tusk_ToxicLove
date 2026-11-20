@@ -243,11 +243,17 @@ Nanakiba-Tasko の `scripts/common/tasko_heartbeat.py`（退屈度の確率ダ�
 * **雛形**：`ttl char new` と雛形 zip の character.json に `affection` ブロック（OFF・共通の3段階・既定の上がり方）を入れた。state.json には `affection` を書かず、最初に話しかけた時に `initial` から始まる。書き方は `import_kits/character/README.md`、AI への頼み方は `INSTRUCTIONS.md` の 5.。
 * **refresh**：`ttl char refresh` はテンプレートの `affection` ブロックを写す（ユーザーが決めた ON/OFF は残す。前の版のトップの key は消す）。`--reset-affection` は `affection.initial` に戻す。
 
+## API キーと秘密ファイルを守る（2026-11-20）
+
+* **秘密の場所**（`secret_guard.py`）：AI が呼ぶツール（read / write / edit / open_in_artifact / view_image / generate_image / run_cmd の cwd / git_commit の paths）は、ワークスペースの中でも秘密の場所を触らない（F300、記録は M303）。並びは Tusk_core の `config/policy-profile.json` と同じ：`.git` `.env` `secrets` `credentials` `truststore` `__pycache__`（パスのどこかの部分）、`.pem` `.pfx` `.p12` `.key`（拡張子）、`token.json` `credentials.json` `developer.key.json` `id_rsa` `id_ed25519`（名前）。TTL では `.env.local` などの `.env.*` も足した（`.example` `.sample` `.template` `.dist` の見本は通す）。大文字小文字は見ない。`list_files` / `search_files` には出さない。GUI のエディタとユーザーの添付は対象外。
+* **環境変数**：`run_cmd` の子プロセスには、名前を `_` で割った語に KEY・TOKEN・SECRET・PASSWORD・CREDENTIAL・AUTH などがある変数を渡さない（`GEMINI_API_KEY`、`GITHUB_TOKEN`、`AWS_SECRET_ACCESS_KEY` など。`SSH_AUTH_SOCK` は渡す）。渡したい名前は `tools.run_cmd.pass_env` に書く。
+* **伏せ字**：それでもツールの結果やエラー文にキーの値（8文字以上）が混ざったら `[伏せ字]` に置き換える（M304）。
+* **`run_cmd` は既定で聞く**：`tools.run_cmd.policy` の既定を `allow_all` から `ask` にした。読むだけのコマンドは今までどおり聞かずに通す。前の版で保存した settings.json（schema 1）に `allow_all` が残っていたら、一度だけ `ask` に戻す（選び直せばそのまま）。秘密の場所が出てくるコマンド（`type .env`、`cat .git/config` など）は `allow_all` / allowlist でも聞き、聞けない時は断る。
+* シェルの中まで見張るわけではない（`ask` で人が見るのが最後の砦）。Windows のユーザー環境変数を `reg query` で直接読むようなコマンドは、確認の窓で断る。
+
 ## 積み残し
 
 * 本番 GUI の素材を使った見た目とキャラの立ち絵アイコン（素材待ち）。画面の部品は上の分までそろった。
-* 記憶の同期でぶつかった時（2台で同じファイルを別々に育てた時）は止めるだけ。直すのは手で。
-* リマインダーは TTL が動いている間だけ届く（OS の通知やスリープ復帰はしない）。
 * しおりの意味検索（Phase 3）の手元版（`backend: local`、fastembed）は、クラウドから Hugging Face に出られずモデルを落とせなかったので未確認。閾値 0.5 も仮。gemini 版は実キーで確認済み。
 
 ## 動かし方

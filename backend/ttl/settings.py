@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 DEFAULTS: dict[str, Any] = {
-    "schema_version": 1,
+    "schema_version": 2,
     "characters": {"enabled": ["nanakiba_iroha", "claude"]},
     "adapters": {"enabled": ["gemini", "anthropic"]},
     "extensions": {"enabled": []},
@@ -26,9 +26,12 @@ DEFAULTS: dict[str, Any] = {
     # 1回の発言でツールを呼べる往復の数。雑談も作業も同じ（違いはモデルの強さだけ）
     "agent": {"max_steps": {"chat": 24, "work": 24}},
     "tools": {
-        # read_only_auto：policy が ask の時、読むだけのコマンド（ls、cat、git status など）は聞かずに通す
-        "run_cmd": {"policy": "allow_all", "allowlist": [], "read_only_auto": True, "timeout_sec": 120,
-                    "ask_timeout_sec": 300},
+        # policy：ask（既定。聞いてから走らせる）/ allowlist / allow_all。
+        # read_only_auto：policy が ask の時、読むだけのコマンド（ls、cat、git status など）は聞かずに通す。
+        # .env・.git などが出てくるコマンドはどの policy でも聞く。
+        # pass_env：キーらしい名前でも子プロセスに渡す環境変数（既定では API キー・トークンなどは抜いて渡す）
+        "run_cmd": {"policy": "ask", "allowlist": [], "read_only_auto": True, "timeout_sec": 120,
+                    "ask_timeout_sec": 300, "pass_env": []},
         # search: auto（Gemini のキーがあれば Google 検索、無ければ Claude の web_search）/ gemini / anthropic / off
         "web": {"enabled": True, "search": "auto", "search_model": None, "fetch_max_chars": 20000},
         # generate_image（Gemini の画像モデル。GEMINI_API_KEY が要る）
@@ -86,6 +89,13 @@ class Settings:
             steps = (self.data.get("agent") or {}).get("max_steps") or {}
             if steps.get("chat") == 3 and steps.get("work") == 24:
                 steps["chat"] = 24
+            # schema 1 は run_cmd の既定が allow_all で、保存するとそのまま書き残っていた。2 で既定が ask に
+            # なったので、1 のまま allow_all が残っていたら一度だけ ask に戻す（選び直せば 2 以降はそのまま）
+            if int(raw.get("schema_version") or 1) < 2:
+                rc = (self.data.get("tools") or {}).get("run_cmd") or {}
+                if rc.get("policy") == "allow_all":
+                    rc["policy"] = "ask"
+                self.data["schema_version"] = 2
         else:
             self.data = copy.deepcopy(DEFAULTS)
 

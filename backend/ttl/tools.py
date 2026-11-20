@@ -6,6 +6,8 @@ v1.1：web_search / web_fetch / view_image / set_reminder
 ToxicPipes：read_memory（記憶を読むだけ）、remember はクリップボードへのピン留め（docs/TOXICPIPES_SPEC.md）
 
 ファイル操作はワークスペースの中だけ。外へ出るパスは F042 で止める。
+中でも .env・.git・secrets などの秘密の場所は F300 で止める（secret_guard.py、Tusk_core の denied_segments と同じ並び）。
+run_cmd の子プロセスにはキーらしい環境変数を渡さず、ツールの結果に混ざったキーは伏せ字にする。
 キャラ自身の記憶フォルダは read_memory（読むだけ）と remember（clipboard.md に足すだけ）からしか触らせない。
 長期記憶を書き換えるのは蒸留だけ。Diff は出さない [C8]。
 """
@@ -22,7 +24,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Optional
 
-from . import errors, memory
+from . import errors, memory, secret_guard
 from .adapters import ToolCall, ToolResult, ToolSpec
 from .characters import Character
 
@@ -232,10 +234,11 @@ class ToolContext:
     character: Character
     room_id: str
     workspace: Path
-    run_cmd_policy: str = "allow_all"
+    run_cmd_policy: str = "ask"
     run_cmd_allowlist: list[str] = field(default_factory=list)
     run_cmd_read_only_auto: bool = True
     run_cmd_timeout: int = 120
+    run_cmd_pass_env: list[str] = field(default_factory=list)  # 秘密らしい名前でも子プロセスに渡す環境変数
     request_distill: Optional[Callable[[], None]] = None
     open_artifact: Optional[Callable[[dict[str, Any]], Awaitable[None] | None]] = None
     request_approval: Optional[Callable[[dict[str, Any]], Awaitable[bool]]] = None
@@ -264,6 +267,26 @@ def safe_path(workspace: Path, rel: str) -> Path:
         errors.minor("M040", "tools", "path", rel, "outside_workspace")
         raise ToolError(f"F042 path_safety_failure: ワークスペースの外は触れない（{rel}）")
     return target
+
+
+def tool_path(workspace: Path, rel: str) -> Path:
+    """AI のツールが触るパス。ワークスペースの外は F042、中でも秘密の場所は F300。"""
+    target = safe_path(workspace, rel)
+    root = workspace.resolve()
+    hit = secret_guard.denied_reason(target.relative_to(root)) if target != root else None
+    if hit:
+        errors.minor("M303", "tools", "path", rel, f"secret:{hit}")
+        raise ToolError(f"F300 secret_path_denied: 秘密の場所（{hit}）は読み書きしない（{rel}）")
+    return target
+
+
+def _listable(root: Path, p: Path) -> bool:
+    """list_files / search_files に出していいファイルか（外に出るものと秘密の場所は出さない）。"""
+    try:
+        rel = p.resolve().relative_to(root)
+    except ValueError:
+        return False
+    return p.is_file() and secret_guard.denied_reason(rel) is None
 
 
 def _rel(workspace: Path, p: Path) -> str:
@@ -316,19 +339,27 @@ class Toolbox:
                 result = await result
             if isinstance(result, tuple):  # (文, 画像) を返すツール
                 text, images = result
-                return ToolResult(call.call_id, call.name, str(text), images=list(images))
-            return ToolResult(call.call_id, call.name, str(result))
+                return ToolResult(call.call_id, call.name, self._redact(call.name, str(text)), images=list(images))
+            return ToolResult(call.call_id, call.name, self._redact(call.name, str(result)))
         except ToolError as exc:
-            return ToolResult(call.call_id, call.name, str(exc), True)
+            return ToolResult(call.call_id, call.name, self._redact(call.name, str(exc)), True)
         except TypeError as exc:
             return ToolResult(call.call_id, call.name, f"引数が違う: {exc}", True)
         except OSError as exc:
             return ToolResult(call.call_id, call.name, f"ファイル操作に失敗: {exc}", True)
 
+    @staticmethod
+    def _redact(tool: str, text: str) -> str:
+        """結果にキーの値が混ざっていたら伏せ字にして M304 を残す（値そのものは記録しない）。"""
+        text, n = secret_guard.redact(text)
+        if n:
+            errors.minor("M304", "tools", tool, "result", f"redacted:{n}")
+        return text
+
     # ---- ファイル
 
     def _t_read_artifact(self, path: str, start_line: int | None = None, end_line: int | None = None) -> str:
-        p = safe_path(self.ctx.workspace, path)
+        p = tool_path(self.ctx.workspace, path)
         if not p.is_file():
             raise ToolError(f"ファイルがない: {path}")
         lines = p.read_text(encoding="utf-8", errors="replace").splitlines()
@@ -338,14 +369,14 @@ class Toolbox:
         return _truncate(f"{_rel(self.ctx.workspace, p)} (L{s}-L{e} / {len(lines)}行)\n{body}", MAX_READ_CHARS)
 
     def _t_write_artifact(self, path: str, content: str) -> str:
-        p = safe_path(self.ctx.workspace, path)
+        p = tool_path(self.ctx.workspace, path)
         p.parent.mkdir(parents=True, exist_ok=True)
         existed = p.exists()
         p.write_text(content, encoding="utf-8")
         return f"{'上書き' if existed else '作成'}した: {_rel(self.ctx.workspace, p)}（{len(content)} 文字）"
 
     def _t_edit_artifact(self, path: str, old: str, new: str) -> str:
-        p = safe_path(self.ctx.workspace, path)
+        p = tool_path(self.ctx.workspace, path)
         if not p.is_file():
             raise ToolError(f"ファイルがない: {path}")
         text = p.read_text(encoding="utf-8")
@@ -359,7 +390,7 @@ class Toolbox:
 
     def _t_list_files(self, glob: str = "**/*") -> str:
         root = self.ctx.workspace.resolve()
-        hits = [p for p in sorted(root.glob(glob)) if p.is_file() and ".git" not in p.parts]
+        hits = [p for p in sorted(root.glob(glob)) if _listable(root, p)]
         if not hits:
             return "（該当なし）"
         lines = [_rel(root, p) for p in hits[:500]]
@@ -370,7 +401,7 @@ class Toolbox:
         root = self.ctx.workspace.resolve()
         hits: list[str] = []
         for p in sorted(root.glob(glob)):
-            if not p.is_file() or ".git" in p.parts or not _is_text(p):
+            if not _listable(root, p) or not _is_text(p):
                 continue
             try:
                 for i, line in enumerate(p.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
@@ -383,7 +414,7 @@ class Toolbox:
         return "\n".join(hits) if hits else "（該当なし）"
 
     async def _t_open_in_artifact(self, path: str, start_line: int | None = None, end_line: int | None = None) -> str:
-        p = safe_path(self.ctx.workspace, path)
+        p = tool_path(self.ctx.workspace, path)
         if not p.exists():
             raise ToolError(f"ファイルがない: {path}")
         payload: dict[str, Any] = {"path": _rel(self.ctx.workspace, p)}
@@ -396,7 +427,7 @@ class Toolbox:
         return f"画面に開いた: {payload['path']}"
 
     def _t_view_image(self, path: str):
-        p = safe_path(self.ctx.workspace, path)
+        p = tool_path(self.ctx.workspace, path)
         if not p.is_file():
             raise ToolError(f"ファイルがない: {path}")
         mime = IMAGE_TYPES.get(p.suffix.lower())
@@ -423,12 +454,12 @@ class Toolbox:
         from google import genai
         from google.genai import types
 
-        out = safe_path(self.ctx.workspace, path or f"images/{_time.strftime('%Y%m%d-%H%M%S')}.png")
+        out = tool_path(self.ctx.workspace, path or f"images/{_time.strftime('%Y%m%d-%H%M%S')}.png")
         if out.suffix.lower() not in (".png", ".jpg", ".jpeg", ".webp"):
             out = out.with_suffix(".png")
         contents: list[Any] = [prompt]
         if source:
-            sp = safe_path(self.ctx.workspace, source)
+            sp = tool_path(self.ctx.workspace, source)
             mime = IMAGE_TYPES.get(sp.suffix.lower())
             if not sp.is_file() or not mime:
                 raise ToolError(f"元にする画像が読めない: {source}")
@@ -519,6 +550,8 @@ class Toolbox:
         """読むだけのコマンドか。つなぎ（; && |）・リダイレクト・展開が1文字でもあれば違う扱い。"""
         if not command.strip() or any(ch in SHELL_META for ch in command):
             return False
+        if secret_guard.command_mentions_secret(command):
+            return False
         try:
             parts = shlex.split(command)
         except ValueError:
@@ -532,26 +565,35 @@ class Toolbox:
         return head in READ_ONLY_COMMANDS
 
     async def _cmd_allowed(self, command: str, cwd: str) -> bool:
-        """allow_all：全部通す / allowlist：一覧だけ / ask：一覧にあれば通し、ほかはユーザーに聞く。"""
+        """allow_all：全部通す / allowlist：一覧だけ / ask：一覧にあれば通し、ほかはユーザーに聞く。
+
+        秘密の場所（.env・.git など）が出てくるコマンドは、どの設定でも聞く（聞けない CUI では断る）。
+        """
         policy = self.ctx.run_cmd_policy
-        if policy == "allow_all":
+        secret = secret_guard.command_mentions_secret(command)
+        if secret:
+            errors.minor("M303", "tools", "run_cmd", command[:120], f"secret:{secret}")
+        elif policy == "allow_all":
             return True
-        if self._in_allowlist(command):
+        elif self._in_allowlist(command):
             return True
-        if policy == "ask" and self.ctx.run_cmd_read_only_auto and self.is_read_only(command):
+        elif policy == "ask" and self.ctx.run_cmd_read_only_auto and self.is_read_only(command):
             return True
-        if policy == "ask" and self.ctx.request_approval is not None:
-            return await self.ctx.request_approval({
+        if (policy == "ask" or secret) and self.ctx.request_approval is not None:
+            payload = {
                 "tool": "run_cmd", "command": command, "cwd": cwd,
                 "character_id": self.ctx.character.character_id,
                 "speaker_name": self.ctx.character.display_name, "room_id": self.ctx.room_id,
-            })
+            }
+            if secret:
+                payload["secret"] = secret
+            return await self.ctx.request_approval(payload)
         return False
 
     async def _t_run_cmd(self, command: str, cwd: str | None = None, timeout_sec: int | None = None) -> str:
-        wd = safe_path(self.ctx.workspace, cwd or ".")
+        wd = tool_path(self.ctx.workspace, cwd or ".")
         if not await self._cmd_allowed(command, _rel(self.ctx.workspace, wd) or "."):
-            if self.ctx.run_cmd_policy == "ask":
+            if self.ctx.run_cmd_policy == "ask" or secret_guard.command_mentions_secret(command):
                 raise ToolError(f"ユーザーが実行を断った（または返事がなかった）: {command}")
             raise ToolError(f"run_cmd は今の設定（{self.ctx.run_cmd_policy}）では実行できない: {command}")
         timeout = int(timeout_sec or self.ctx.run_cmd_timeout)
@@ -563,7 +605,7 @@ class Toolbox:
             popen_kw["start_new_session"] = True  # ■ で子・孫プロセスごと止められるように
         proc = subprocess.Popen(
             command, shell=True, cwd=str(wd), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            stdin=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace", env={**os.environ}, **popen_kw,
+            stdin=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace", env=secret_guard.child_env(self.ctx.run_cmd_pass_env), **popen_kw,
         )
         try:
             stdout, stderr = await asyncio.to_thread(proc.communicate, timeout=timeout)
@@ -581,7 +623,7 @@ class Toolbox:
         root = self.ctx.workspace.resolve()
         if not (root / ".git").exists():
             raise ToolError("ワークスペースが git 管理下じゃない")
-        targets = [_rel(root, safe_path(root, p)) for p in (paths or [])] or ["-A"]
+        targets = [_rel(root, tool_path(root, p)) for p in (paths or [])] or ["-A"]
 
         def _git(*args: str) -> subprocess.CompletedProcess:
             return subprocess.run(["git", *args], cwd=str(root), capture_output=True, text=True,

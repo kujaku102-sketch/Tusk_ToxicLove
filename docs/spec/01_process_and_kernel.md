@@ -183,7 +183,8 @@ ttl config get <key> | set <key> <value>
 | `router.a2a.enabled` | `true` | キャラ同士の掛け合い `[B3]` |
 | `router.a2a.max_hops` | `4` | ユーザー1発言あたりの掛け合い上限 `[B3]` |
 | `router.order` | `"member_order"` | グループの発言順（`member_order` / `random` / `mentioned_first`） `[B4]` |
-| `tools.run_cmd.policy` | `"allow_all"` | 開発中は全部許可 `[C7]`。`ask` / `allowlist` に切替可 |
+| `tools.run_cmd.policy` | `"ask"` | 聞いてから走らせる（2026-11-20 に `allow_all` から変更）。`allow_all` / `allowlist` に切替可。`.env`・`.git` などが出てくるコマンドはどれでも聞く |
+| `tools.run_cmd.pass_env` | `[]` | キー・トークンらしい名前でも子プロセスに渡す環境変数。既定では抜いて渡す |
 | `tools.run_cmd.read_only_auto` | `true` | `ask` の時、読むだけのコマンド（ls、cat、git status/diff/log/show、grep など。つなぎ・リダイレクトなし）は聞かずに通す |
 | `agent.max_steps.chat` / `.work` | `24` / `24` | 1回の発言でツールを呼べる往復の上限（雑談も作業も同じ） |
 | `memory.sync` | `"local"` | `local` / `github` `[D5]` |
