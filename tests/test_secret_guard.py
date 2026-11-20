@@ -5,11 +5,10 @@ import json
 import sys
 
 import pytest
-
 from ttl import errors, secret_guard
 from ttl.adapters import ToolCall, mock
 from ttl.settings import Settings
-from ttl.tools import ToolContext, Toolbox
+from ttl.tools import Toolbox, ToolContext
 
 FAKE_KEY = "AIzaFAKE-0123456789abcdef"
 

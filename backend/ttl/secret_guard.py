@@ -15,8 +15,8 @@ from __future__ import annotations
 
 import os
 import re
+from collections.abc import Iterable, Mapping
 from pathlib import PurePath
-from typing import Iterable, Mapping, Optional
 
 # Tusk_core config/policy-profile.json と同じ
 DENIED_SEGMENTS = {".git", ".env", "secrets", "credentials", "truststore", "__pycache__"}
@@ -34,7 +34,7 @@ REDACTED = "[伏せ字]"
 MIN_REDACT_LEN = 8
 
 
-def denied_reason(path: str | PurePath) -> Optional[str]:
+def denied_reason(path: str | PurePath) -> str | None:
     """秘密の場所なら理由（当たった部分）を返す。大文字小文字は見ない（Windows に合わせる）。"""
     parts = [p.lower() for p in PurePath(str(path).replace("\\", "/")).parts if p not in ("/", "")]
     for part in parts:
@@ -55,7 +55,7 @@ def denied_reason(path: str | PurePath) -> Optional[str]:
 _TOKEN_SPLIT = re.compile(r"[\s\"'`=,;|&<>()]+")
 
 
-def command_mentions_secret(command: str) -> Optional[str]:
+def command_mentions_secret(command: str) -> str | None:
     """コマンドの文字列に秘密の場所が出てくるか（`type .env`、`cat .git/config` など）。当たった部分を返す。"""
     for token in _TOKEN_SPLIT.split(command or ""):
         token = token.strip()
@@ -77,20 +77,20 @@ def is_secret_env(name: str) -> bool:
     return upper.endswith(("APIKEY", "_PAT"))
 
 
-def child_env(pass_env: Iterable[str] = (), environ: Optional[Mapping[str, str]] = None) -> dict[str, str]:
+def child_env(pass_env: Iterable[str] = (), environ: Mapping[str, str] | None = None) -> dict[str, str]:
     """子プロセスに渡す環境変数。秘密らしい名前を抜く。pass_env に書いた名前だけは残す。"""
     src = os.environ if environ is None else environ
     keep = {n.upper() for n in pass_env}
     return {k: v for k, v in src.items() if k.upper() in keep or not is_secret_env(k)}
 
 
-def secret_values(environ: Optional[Mapping[str, str]] = None) -> list[str]:
+def secret_values(environ: Mapping[str, str] | None = None) -> list[str]:
     src = os.environ if environ is None else environ
     vals = {v for k, v in src.items() if is_secret_env(k) and v and len(v) >= MIN_REDACT_LEN}
     return sorted(vals, key=len, reverse=True)
 
 
-def redact(text: str, environ: Optional[Mapping[str, str]] = None) -> tuple[str, int]:
+def redact(text: str, environ: Mapping[str, str] | None = None) -> tuple[str, int]:
     """キーの値が混ざっていたら伏せ字にする。(伏せた後の文, 伏せた数)"""
     if not text:
         return text, 0
