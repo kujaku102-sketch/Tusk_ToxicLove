@@ -219,12 +219,13 @@ def save_state(char: Character, state: dict[str, Any]) -> None:
 def on_user_input(char: Character, template_meta: Optional[dict[str, Any]] = None) -> dict[str, Any]:
     """相手から入力があった瞬間に boredom / curiosity_wait を 0 に（state_simulation_rule §3）。
 
-    好感度の段階（character.json の affection_levels）を持つキャラは、ここで affection を少し上げる（affection.grow）。
+    好感度が ON のキャラ（character.json の affection）は、ここで affection を少し上げる（affection.grow）。
     """
     state = load_state(char)
     from . import affection
 
     if affection.levels(char.meta, template_meta):
+        affection.start(state, char.meta, template_meta)
         affection.grow(state, affection.growth_rule(char.meta, template_meta))
         affection.follow_mode(state, affection.levels(char.meta, template_meta))
     state["boredom"] = 0.0

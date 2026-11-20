@@ -210,6 +210,19 @@ async function renderChars() {
       setHb({ preset: presets[(presets.indexOf(hbs.preset) + 1) % presets.length] });
     };
     meta.append(hbBtn);
+    // 好感度の段階（キャラごと）。押すたびに ON/OFF
+    const af = el("button", "icon affect" + (c.affection ? " on" : ""));
+    af.type = "button";
+    af.title = c.affection ? "好感度 ON" : "好感度 OFF";
+    af.append(icon("heart"));
+    af.onclick = async () => {
+      af.classList.add("busy");
+      try {
+        await Core.call("character.affection", { character_id: c.character_id, on: !c.affection });
+        await renderChars();
+      } catch (e) { af.title = e.message; af.classList.remove("busy"); }
+    };
+    meta.append(af);
     info.append(meta);
     const sw = el("label", "toggle");
     sw.title = c.enabled ? "外す" : "使う";

@@ -109,6 +109,9 @@ async def dispatch(kernel: Kernel, cmd: str, args: dict[str, Any]) -> Any:
         values = {k: args[k] for k in LIMIT_KEYS if k in args}
         return kernel.set_heartbeat(args["character_id"], enabled=None if on is None else bool(on),
                                     preset=args.get("preset"), values=values or None)
+    if cmd == "character.affection":
+        # キャラごとの好感度の段階の ON/OFF（character.json の affection.enabled）
+        return kernel.set_affection_enabled(args["character_id"], bool(args.get("on")))
     if cmd == "character.memory_git":
         return await _memory_git(kernel, args["character_id"], bool(args.get("on")))
     if cmd == "reminder.list":

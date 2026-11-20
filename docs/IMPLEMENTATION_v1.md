@@ -222,8 +222,19 @@ Nanakiba-Tasko の `scripts/common/tasko_heartbeat.py`（退屈度の確率ダ�
 * **初回あいさつ**：`greetings.first_chat` を、そのキャラが個チャでまだ一度も話していない時だけ言わせる。
 * **ペルソナ**：`00_PERSONA_虹牙いろは_AGENT_v1.md` の頭に改定ブロック（1発言1アクション・1〜2文・30〜70字、全部盛り禁止、10文字チャンク向けの区切り、好感度連動、固有挨拶）を最優先で置き、矛盾していた所（Stage A の甘さ、返答長 60〜110字など）を直した。landmine.md / current_focus.md / state_simulation_rule.md も合わせた。
 * **既に入っているキャラへ**：`ttl char refresh nanakiba_iroha`（ペルソナ・地雷・状態ルール・蒸留ルールと、character.json の段階・あいさつ・足りないモード・Heartbeat の指示を写す。記憶・モデル・Heartbeat の ON/OFF と性格は触らない。前のは `<ユーザーデータ>/backups/` に残す）。好感度も最初からにする時は `--reset-affection`（呼び方はそのまま）。refresh しなくても段階・あいさつはテンプレートのを使うが、ペルソナは古いままになる。
-* **裏コード**（段階を最短で確かめる用。画面・ヘルプには出さない）：チャットに「いろはだけのせんせー」とだけ打つと、いろはの好感度が 0.75（Lv.3）になる（character.json の `affection_cheats`）。ほかに、チャットの `/affection [キャラ] <値>`（`/好感度` も可）と CUI の `ttl char affection <キャラ> [値]`。値は 0〜1 / `lv1`〜`lv3` / `max` / `+0.1`。どれも履歴にもキャラにも渡さず、基本モードも段階に合わせる。
+* **裏コード**（段階を最短で確かめる用。画面・ヘルプには出さない）：チャットに「いろはだけのせんせー」とだけ打つと、いろはの好感度が 0.75（Lv.3）になる（character.json の `affection.cheats`）。ほかに、チャットの `/affection [キャラ] <値>`（`/好感度` も可）と CUI の `ttl char affection <キャラ> [値]`（`on` / `off` で ON/OFF）。値は 0〜1 / `lv1`〜`lv3` / `max` / `+0.1`。どれも履歴にもキャラにも渡さず、基本モードも段階に合わせる。
 * 実機確認（クラウド、gemini-3.5-flash-lite）：初回「おはよー！ 虹牙たすこの非公式ブランチ、いろはだよっ♪ よろしくね、ぷるり区民！」、以降 30〜65字・`♡` なし、おやすみで終了定型。affection を 0.75 にすると「…♡って思った〜〜〜？ ばぁ〜〜か♡」が出る。
+
+### 全キャラ共通にした（2026-11-19）
+
+いろは専用だった好感度の段階を、どのキャラでも character.json だけで持てるようにした。いろはの挙動は変えていない。
+
+* **書く場所**：character.json の `affection` ブロックにまとめた。`enabled`（ON/OFF）・`initial`（初期値）・`levels`（`min` が閾値、`tone` が段階ごとの口調、任意で `mode` / `heartbeat_*`）・`growth`（`per_message` / `per_day_max`）・`cheats`。いろはのテンプレートもこの形に直した。前の版のトップの `affection_levels` / `affection_growth` / `affection_cheats` もそのまま読む（家PCの refresh 済みのいろはは、作り直さず今までどおり動く）。
+* **ON/OFF の既定**：`enabled` を書いていなければ、段階を書いてあるキャラだけ ON（いろは）、書いていないキャラは OFF（Claude など）。OFF の時は距離感も添えず、上がりもせず、Heartbeat の上書きも裏コードも効かない。
+* **段階を書いていないキャラを ON にした時**：控えめな共通の3段階（`affection.DEFAULT_LEVELS`、0.00 はじめまして／0.35 話し慣れてきた／0.70 気心の知れた仲。性格はペルソナのまま距離の近さだけ動かす）を使う。好感度は `initial`（既定 0.3）から始め直す（Claude の state にあった 0.5 は使わない）。
+* **切り替え**：キャラ一覧の ♡（押すと ON/OFF）、`ttl char affection <キャラ> on|off`、API `character.affection`（`on`）。character.json の `affection.enabled` だけ書き換える。
+* **雛形**：`ttl char new` と雛形 zip の character.json に `affection` ブロック（OFF・共通の3段階・既定の上がり方）を入れた。state.json には `affection` を書かず、最初に話しかけた時に `initial` から始まる。書き方は `import_kits/character/README.md`、AI への頼み方は `INSTRUCTIONS.md` の 5.。
+* **refresh**：`ttl char refresh` はテンプレートの `affection` ブロックを写す（ユーザーが決めた ON/OFF は残す。前の版のトップの key は消す）。`--reset-affection` は `affection.initial` に戻す。
 
 ## 積み残し
 

@@ -347,6 +347,10 @@ def _char(args: argparse.Namespace) -> int:
         if char is None:
             _out(errors.minor_line("M040", "cli", "affection", args.id, "not_loaded"))
             return 1
+        if args.value in ("on", "off"):
+            kernel.set_affection_enabled(char.character_id, args.value == "on")
+            _out(f"{char.character_id}: 好感度 {args.value.upper()}")
+            return 0
         if not args.value:
             st = memory.load_state(char)
             lv = affection.level_for(affection.levels(char.meta, kernel._template_meta(char.character_id)),
@@ -855,7 +859,7 @@ def build_parser() -> argparse.ArgumentParser:
     ch.add_argument("action", choices=["list", "enable", "disable", "new", "add", "refresh", "affection"],
                     metavar="{list,enable,disable,new,add,refresh}")
     ch.add_argument("id", nargs="?", help="キャラID（add の時は取り込むフォルダ）")
-    ch.add_argument("value", nargs="?", help=argparse.SUPPRESS)  # 裏コード：ttl char affection <キャラ> [値]
+    ch.add_argument("value", nargs="?", help=argparse.SUPPRESS)  # 裏コード：ttl char affection <キャラ> [値|on|off]
     ch.add_argument("--name", help="表示名")
     ch.add_argument("--adapter", help="gemini / anthropic")
     ch.add_argument("--alias", action="append", help="@で呼ぶ別名（何回でも）")
