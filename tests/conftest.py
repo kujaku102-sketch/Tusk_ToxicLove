@@ -29,6 +29,41 @@ def _no_real_embeddings(monkeypatch):
     monkeypatch.setattr(kernel_mod, "make_embedder", lambda cfg, cache_dir=None: (None, None, "off"))
 
 
+class FakeOSBackend:
+    """本物の schtasks / notify-send を叩かないように、OS の通知はここに記録だけする。"""
+
+    name = "fake"
+    can_schedule = True
+
+    def __init__(self):
+        self.scheduled: dict[str, tuple[float, list[str], dict]] = {}
+        self.shown: list[tuple[str, str, object]] = []
+        self.fail_schedule = False
+        self.fail_show = False
+
+    def schedule(self, rid, at, runner, env):
+        if self.fail_schedule:
+            raise RuntimeError("boom")
+        self.scheduled[rid] = (at, runner, env)
+
+    def unschedule(self, rid):
+        self.scheduled.pop(rid, None)
+
+    def show(self, title, body, icon):
+        if self.fail_show:
+            raise RuntimeError("boom")
+        self.shown.append((title, body, icon))
+
+
+@pytest.fixture(autouse=True)
+def os_backend(monkeypatch):
+    from ttl import os_notify
+
+    fake = FakeOSBackend()
+    monkeypatch.setattr(os_notify, "detect", lambda: fake)
+    return fake
+
+
 @pytest.fixture
 def paths(tmp_path, monkeypatch):
     monkeypatch.setenv("TTL_HOME", str(tmp_path / "home"))

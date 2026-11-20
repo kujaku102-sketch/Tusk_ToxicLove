@@ -41,7 +41,8 @@ ttl char new mio                  # キャラを聞きながら作って有効�
 ttl memory init --remote <URL>    # 記憶を自分の非公開リポに同期（蒸留のたびに push、ぶつかりは自動で合流）
 ttl memory git <キャラ> on|off     # キャラごとの記憶の裏の git
 ttl heartbeat <キャラ> on|off      # 放っておかれた時に自分から話しかけるか（preset clingy|normal|shy|quiet で性格）
-ttl reminder list                 # キャラに頼んだリマインダー
+ttl reminder list                 # キャラに頼んだリマインダー（TTL を閉じていても OS の通知で届く）
+ttl reminder test                 # OS の通知を今1回出してみる
 ttl hints <キャラ> "甘いもの好き？"  # しおりの引き当てを試す（辞書・全文検索・意味検索のどれで当たったか）
 ttl char refresh <キャラ>          # 配布テンプレートの更新（ペルソナ・ルール）を入っているキャラへ写す（--reset-affection で好感度も初期値に）
 ```

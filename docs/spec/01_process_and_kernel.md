@@ -84,6 +84,7 @@ flowchart LR
 | `character.list` / `character.enable` / `character.disable` / `character.create` | … | キャラの一覧・有効化・新規作成 `[F3]`（create は `aliases[]`, `model_chat?`, `model_work?`, `first_person?`, `call_user?`, `enable?` も取る） |
 | `character.import` | `path`, `character_id?`, `enable?` | 育成キットなどで作ったキャラフォルダを取り込む |
 | `memory.status` / `memory.init` / `memory.sync` | `remote?` / `create?` | 記憶の GitHub 同期（04 §4） |
+| `memory.conflicts` / `memory.conflict` / `memory.resolve` | `character_id`, `path`, `pick?`（`ours` / `theirs` / `merged` / `base` / `current`）/ `text?` | 記憶のぶつかりを見て直す（04 §4.4） |
 | `reminder.list` / `reminder.cancel` | `character_id?` / `reminder_id` | `set_reminder` で入ったリマインダー |
 | `distill.run` | `character_id`, `room_id?` | 手動蒸留 |
 | `settings.get` / `settings.set` | `key`, `value` | 設定 |
@@ -116,6 +117,7 @@ flowchart LR
 | `approval.request` | `request_id`, `timeout_sec`, `command`, `cwd`, `character_id`, `room_id`（`tools.run_cmd.policy = ask` の時） |
 | `approval.done` | `request_id`, `approved`, `room_id`（答え・時間切れのどちらでも出る。画面は確認ダイアログを閉じる） |
 | `reminder.fired` | `reminder_id`, `room_id`, `character_id`, `text`, `late` |
+| `memory.conflicts` | `count` | 記憶のぶつかりの数が変わったかも（同期・直した後）。画面は `memory.conflicts` を聞き直す |
 | `notice` | Tusk_core 書式の `[TUSK_MINOR_ISSUE]` / `[TUSK_FORCE_STOP]` を UI 向けに整えたもの |
 
 `workspace.*` のパスはワークスペースからの相対で、外（`../` や絶対パス）は断る（ツールの `safe_path` と同じ判定）。どのワークスペースかは `workspace`（名前）か `room_id`（そのルームのワークスペース）で選び、どちらも無ければ `default`。

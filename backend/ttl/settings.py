@@ -34,7 +34,8 @@ DEFAULTS: dict[str, Any] = {
         # generate_image（Gemini の画像モデル。GEMINI_API_KEY が要る）
         "image": {"enabled": True, "model": "gemini-3.1-flash-image"},
     },
-    "reminders": {"enabled": True, "check_interval_sec": 20},
+    # os_notify：OS の通知でも出す。Windows はタスク スケジューラに予約するので TTL を閉じていても届く（os_notify.py）
+    "reminders": {"enabled": True, "check_interval_sec": 20, "os_notify": True},
     # 放っておかれたキャラが個チャで自分から話しかける（backend/ttl/heartbeat.py）。
     # キャラごとの ON/OFF と性格は character.json の heartbeat。characters は「書いてなければ ON にする」キャラ
     "heartbeat": {"enabled": True, "tick_sec": 60, "characters": [],

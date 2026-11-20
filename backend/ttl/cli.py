@@ -11,7 +11,7 @@
   ttl char add <フォルダ> [--id 新ID]   育成キットなどで作ったキャラフォルダを取り込んで有効化
   ttl memory status | init (--remote URL | --create 名前) | sync | off   記憶の GitHub 同期
   ttl memory git <キャラ> on|off                                     キャラごとの裏の git
-  ttl reminder list | cancel <id>
+  ttl reminder list | cancel <id> | test
   ttl heartbeat [status] | <キャラ> on|off | <キャラ> preset clingy|normal|shy|quiet   自分から話しかけるか・性格
   ttl heartbeat <キャラ> set max_pings=5 min_gap_min=20   上限・最短の間隔をキャラごとに（=だけで戻す。全キャラ共通は heartbeat.limits）
   ttl room list | new <id> --members a,b [--name 表示名] [--purpose chat|work|custom] [--model auto]
@@ -601,13 +601,26 @@ def _reminder(args: argparse.Namespace) -> int:
 
     paths = Paths.resolve()
     paths.ensure()
-    store = ReminderStore(paths.user_data / "reminders.json")
+    from .os_notify import Notifier, run_scheduled
+    from .settings import Settings
+
+    settings = Settings(paths.settings_file)
+    notifier = Notifier(paths.user_data, paths.workspace, paths.templates,
+                        enabled=lambda: bool(settings.get("reminders.os_notify", True)))
+    store = ReminderStore(paths.user_data / "reminders.json", notifier)
+    if args.action == "notify":  # OS のスケジューラから呼ばれる
+        return run_scheduled(args.id or "")
+    if args.action == "test":
+        ok = notifier.test()
+        _out(f"出した（{notifier.backend.name}）" if ok else f"出せなかった（{notifier.backend.name}）。runtime/issues.log の M322")
+        return 0 if ok else 1
     if args.action == "list":
         items = store.list()
         if not items:
             _out("（リマインダーは無い）")
         for r in items:
-            _out(f"{r.reminder_id}  {r.at_text()}  {r.character_id:<16} {r.room_id:<20} {r.text}")
+            _out(f"{r.reminder_id}  {r.at_text()}  {'OS' if r.os_scheduled else '  '}  {r.character_id:<16} "
+                 f"{r.room_id:<20} {r.text}")
         return 0
     if args.action == "cancel":
         if not args.id:
@@ -927,7 +940,8 @@ def build_parser() -> argparse.ArgumentParser:
     hbp.add_argument("action", nargs="?", choices=["on", "off", "preset", "set"])
     hbp.add_argument("value", nargs="*", help="preset の時：clingy / normal / shy / quiet、set の時：key=value...")
     rem = sub.add_parser("reminder", help="リマインダーの一覧・取り消し")
-    rem.add_argument("action", choices=["list", "cancel"])
+    rem.add_argument("action", choices=["list", "cancel", "test", "notify"],
+                     help="test：OS の通知を今1回出してみる")
     rem.add_argument("id", nargs="?")
     r = sub.add_parser("room", help="グループルームの一覧・作成")
     r.add_argument("action", choices=["list", "new", "set", "rm"])

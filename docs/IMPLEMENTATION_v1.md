@@ -35,6 +35,7 @@ backend/ttl/
 ├── memsync.py       記憶の GitHub 同期（ttl memory、v1.1。キャラごとのブランチ）
 ├── web.py           web_search / web_fetch の中身（v1.1）
 ├── reminders.py     set_reminder の置き場と時刻の読み取り（v1.1）
+├── os_notify.py     リマインダーを OS の通知で出す（Windows はタスク スケジューラに予約）
 ├── setup_window.py  API キーを入れる窓（tkinter）
 ├── paths.py         ワークスペース・ユーザーデータ・配布物の置き場
 └── adapters/        gemini / anthropic / mock（テスト用）
@@ -64,6 +65,12 @@ backend/ttl/
 * **`web_search` / `web_fetch`**：検索は各社の検索付きモデルに頼む形。`tools.web.search = auto` なら Gemini のキーがあれば Google 検索、無ければ Claude の web_search（`web_search_20260209`）。まとめと出典 URL をキャラに返す。`web_fetch` は http(s) だけ、ローカル・社内向けのアドレス（127.0.0.1 のカーネル自身の API を含む）は読まない（M300、リダイレクト先も確かめる）。HTML は本文のテキストにして `tools.web.fetch_max_chars`（既定2万字）で切る。`tools.web.enabled = false` で両方消える。
 * **`view_image`**：ワークスペース内の png / jpg / gif / webp（5MB まで）。Claude はツール結果の中に画像を入れ、Gemini は関数の答えの後ろに画像を付けて渡す。
 * **`set_reminder`**：`at` は「30分後」「+2h」「1時間半後」「21:00」「明日 8:00」「明日 午後3時半」「2026-11-20 09:30」を読む（PC の時刻）。ユーザーデータの `reminders.json` に貯めて、カーネルが動いている間（`ttl serve` か `ttl chat`）に20秒ごとに見回り、時刻が来たらそのキャラがそのルームで話しかける。止まっていた間に過ぎた分は次の起動で「遅れた」と言って話す（M320）。`ttl reminder list | cancel <id>`、API は `reminder.list` / `reminder.cancel`、イベントは `reminder.fired`。
+* **OS の通知**（`reminders.os_notify`、既定 ON）：頼まれた時に OS のスケジューラへ1件ずつ予約するので、TTL を閉じていても時刻に通知が出る。常駐方式にしなかったのは、自動起動の登録が要らず、再起動後や TTL を一度も開いていなくても OS が起こしてくれるから。
+  * Windows：`schtasks /Create /XML` で1回きりのタスク `TuskToxicLove-reminder-<id>`（管理者不要）。時刻に `pythonw` が `runtime/reminder_notify.pyw` を起こしてトーストを出す（黒い窓は出ない）。スリープ・電源オフで逃した分は戻った時にすぐ出す（7日まで）。終わったタスクは Windows が消す。トーストは押すまで残り、再通知／閉じるのボタンつき。差出人名のために HKCU に AppUserModelId を書く。
+  * Linux：`systemd-run --user` のタイマー → `notify-send`。macOS：予約はせず、TTL が動いている間だけ `osascript`。
+  * 予約から呼ばれる処理は通知を出すだけ（カーネルも LLM も立てない）。出したら `runtime/reminders_notified/<id>` に印を置き、次に TTL を開いた時にキャラがチャットで遅れて話しかける（M320）。TTL が動いている時は、カーネルが先に拾えば予約を外して自分で通知を出す（重ねない）。
+  * 取り消し（`ttl reminder cancel`・`reminder.cancel`）で予約も外す。この機能の前に頼んだ分は、次にカーネルを起動した時に予約し直す。`ttl reminder list` の `OS` 列が予約済みの印。`ttl reminder test` で通知を今1回出せる。
+  * 予約できない時は M321（その分は TTL が動いている間だけ）、通知を出せない時は M322。
 * 対話モデルにも全部のツールを出す（2026-11-19 後半から。違いはモデルの強さだけ）。
 
 ## Agent ループの切替（2026-11-19、たすこの追加設計メモ §1）
@@ -239,7 +246,6 @@ Nanakiba-Tasko の `scripts/common/tasko_heartbeat.py`（退屈度の確率ダ�
 ## 積み残し
 
 * 本番 GUI の素材を使った見た目とキャラの立ち絵アイコン（素材待ち）。画面の部品は上の分までそろった。
-* 配布物づくり（`ttl-core` の単一 exe 化と、殻の隣に置くインストーラー）。
 * 記憶の同期でぶつかった時（2台で同じファイルを別々に育てた時）は止めるだけ。直すのは手で。
 * リマインダーは TTL が動いている間だけ届く（OS の通知やスリープ復帰はしない）。
 * しおりの意味検索（Phase 3）の手元版（`backend: local`、fastembed）は、クラウドから Hugging Face に出られずモデルを落とせなかったので未確認。閾値 0.5 も仮。gemini 版は実キーで確認済み。
@@ -258,3 +264,18 @@ pytest                            # API キーなしで通る（mock アダプ�
 ```
 
 開発中にユーザーデータを汚したくない時は `TTL_HOME` / `TTL_WORKSPACE` で置き場を変えられる。
+
+## Windows の配布物（2026-11-20）
+
+`python scripts/build_windows.py` で Linux から作る（`apt install mingw-w64 nsis`、`rustup target add x86_64-pc-windows-gnu`）。`dist/` に2つできる。
+
+* **`Tusk_ToxicLove-win64-setup.exe`**（インストーラー、`scripts/installer/ttl.nsi`）：ユーザーごとに `%LOCALAPPDATA%\Programs\Tusk_ToxicLove` へ入れる。管理者いらない。選べるのは「デスクトップ」（ショートカット）と「ターミナルで ttl-core」（ユーザーの PATH に足す）だけ。入れた直後に ttl-core の中身を展開しておく。WebView2 が無い PC だけ入れ方のページを開く。アンインストールはアプリと展開物だけ消して、データ（`%APPDATA%\Tusk_ToxicLove`）とワークスペースは残す。
+* **`Tusk_ToxicLove-win64.zip`**（置くだけ版）：`tusk-toxiclove.exe`・`WebView2Loader.dll`・`ttl-core.exe`・`はじめに.txt` の4つだけ。
+
+**`ttl-core.exe` は単体で動く1個の exe**（`scripts/ttl-core-launcher`、Rust）。Windows 用 Python ＋ ttl ＋ 依存 ＋ characters / talk_screens / import_kits / gui/mock を zip で中に抱えていて、初回だけ `%LOCALAPPDATA%\Tusk_ToxicLove\core\<中身のハッシュ>\` に展開し、そこの Python で `python -s -m ttl` を呼ぶ。中身が変わればハッシュが変わるので作り直し、古い版は消す。置き場は `TTL_CORE_CACHE` で変えられる。
+
+* PyInstaller はクロスビルドできない（Wine も動かない）ので、PyInstaller の onefile と同じことを自前でやっている。`.pyc` は同じ 3.13 で先に作って入れてある（初回の起動を軽くする）。
+* Windows では Job Object（閉じたら中を全部止める）に入るので、殻が `ttl-core.exe` を止めると Python とその子も止まる。Ctrl+C は Python に任せる。
+* 殻の起動コマンドの探し順は `TTL_CORE` → 隣の `ttl-core.exe` → PATH の `ttl`。前の zip の `core/` 直起動はやめた。初回の展開ぶん、ポート待ちを 90 秒にした。
+* ランチャー自身の引数：`ttl-core --ttl-unpack`（展開だけ）、`ttl-core --ttl-path add|remove`（PATH。NSIS の文字列は 1024 字で切れるのでこっちでやる）。
+* 署名なし。Windows 実機での確認はまだ（家PC待ち）。

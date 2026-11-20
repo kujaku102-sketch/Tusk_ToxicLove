@@ -90,9 +90,12 @@ class Kernel:
         self.last_user_input = 0.0  # どこかの部屋でユーザーが最後に打った時刻（Heartbeat の割り込み禁止に使う）
         self._last_ping_at = 0.0    # どのキャラでも、最後に Heartbeat が鳴った時刻
         self._git_missing_noted = False
+        from .os_notify import Notifier
         from .reminders import ReminderStore
 
-        self.reminders = ReminderStore(self.paths.user_data / "reminders.json")
+        self.notifier = Notifier(self.paths.user_data, self.paths.workspace, self.paths.templates,
+                                 enabled=lambda: bool(self.settings.get("reminders.os_notify", True)))
+        self.reminders = ReminderStore(self.paths.user_data / "reminders.json", self.notifier)
         self._distill_lock = asyncio.Lock()
         self.approvals: dict[str, asyncio.Future] = {}
         self.ext = ExtensionHost(self.paths.extensions, [])
@@ -110,6 +113,11 @@ class Kernel:
 
     async def start(self) -> None:
         if self._clock is None:
+            if self.settings.get("reminders.enabled", True):
+                try:  # 前に頼んだ分で、まだ OS に予約していないものを予約する
+                    await asyncio.to_thread(self.reminders.schedule_missing)
+                except Exception as exc:
+                    errors.minor("M321", "kernel", "reminder_sync", "-", repr(exc))
             self._clock = asyncio.create_task(self._clock_loop())
 
     async def stop(self) -> None:
@@ -936,6 +944,19 @@ class Kernel:
 
         return await asyncio.to_thread(run)
 
+    def memory_conflicts(self) -> list[dict[str, Any]]:
+        """別の端末と両方で変わっていた記憶（画面で直せる、memgit.conflicts）。キャラごとに並べる。"""
+        from . import memgit, memsync
+
+        out = []
+        for root in memsync.char_roots(self.paths.characters, include_off=True):
+            if memgit.is_repo(root):
+                out += [{"character_id": root.name, **x} for x in memgit.conflicts(root)]
+        return out
+
+    def emit_memory_conflicts(self) -> None:
+        self.emit("memory.conflicts", {"count": len(self.memory_conflicts())})
+
     async def memory_git_tick(self) -> list[str]:
         """見回り：話し中でなければ、変わった記憶を commit する（state.json だけの変化は待つ）。"""
         if self.runs:
@@ -1054,14 +1075,19 @@ class Kernel:
             room = self.rooms.get(r.room_id)
             if char is None or room is None or char.character_id not in room.members:
                 errors.minor("M040", "kernel", "reminder", r.reminder_id, "character_or_room_gone")
+                self.notifier.unschedule(r.reminder_id)
                 continue
             late = now - r.at > max(120.0, 3 * float(self.settings.get("reminders.check_interval_sec", 20)))
+            # OS の通知：予約がもう出していればそのまま、まだならここで出す（TTL が動いている時も画面の外で気づけるように）
+            os_shown = await asyncio.to_thread(self.notifier.fired, r, now)
             note = f"（リマインダーの時間：{r.text}）"
             if late:
                 errors.minor("M320", "kernel", "reminder", r.reminder_id, f"late_sec={int(now - r.at)}")
-                note = f"（リマインダー：{r.text}。{r.at_text()} の予定だったけど、TTL が止まっていて遅れた）"
+                note = (f"（リマインダー：{r.text}。{r.at_text()} の予定だったけど、TTL が止まっていて遅れた"
+                        + ("。時刻には OS の通知で知らせてある）" if os_shown else "）"))
             self.emit("reminder.fired", {"reminder_id": r.reminder_id, "room_id": r.room_id,
-                                         "character_id": r.character_id, "text": r.text, "late": late})
+                                         "character_id": r.character_id, "text": r.text, "late": late,
+                                         "os_notified": os_shown})
             await self.post(r.room_id, note, kind="reminder", target=char.character_id, name="リマインダー")
             fired.append(r.reminder_id)
         return fired

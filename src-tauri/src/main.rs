@@ -13,11 +13,12 @@ use tauri::Manager;
 
 /// 画面が最初に呼ぶ。カーネルのポートが分かるまで待って返す。
 /// 接続が切れた時は `recheck: true` で呼ばれる（カーネルが落ちていたら立て直す）。
+/// 待ちが長めなのは、配布物の ttl-core が初回だけ中身を展開するため。
 #[tauri::command]
 async fn core_port(kernel: tauri::State<'_, kernel::Kernel>, recheck: Option<bool>) -> Result<u16, String> {
     let kernel = kernel.inner().clone();
     let recheck = recheck.unwrap_or(false);
-    tauri::async_runtime::spawn_blocking(move || kernel.port(recheck, Duration::from_secs(40)))
+    tauri::async_runtime::spawn_blocking(move || kernel.port(recheck, Duration::from_secs(90)))
         .await
         .map_err(|e| e.to_string())?
 }

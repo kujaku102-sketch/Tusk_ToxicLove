@@ -62,6 +62,8 @@ CODES: dict[str, str] = {
     "M301": "web_search_failed",
     "M302": "image_generate_failed",
     "M320": "reminder_fired_late",
+    "M321": "reminder_os_schedule_failed",
+    "M322": "reminder_os_notify_failed",
     "M330": "voice_transcribe_failed",
 }
 
