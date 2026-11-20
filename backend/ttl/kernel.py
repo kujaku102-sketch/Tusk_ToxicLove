@@ -56,6 +56,8 @@ class Turn:
     full_logs: set[str] = field(default_factory=set)  # 全メモが閾値を超えたキャラ（蒸留できなければ退避する）
     unlocked: set[str] = field(default_factory=set)
     images: list[tuple[str, bytes]] = field(default_factory=list)  # ユーザーが発言に添えた画像
+    audio: list[tuple[str, bytes]] = field(default_factory=list)  # ユーザーの声（🎤）。聞けるモデルにはそのまま渡す
+    heard_text: Optional[str] = None  # 声を聞けないアダプタ用に文字にしたもの（1ターンに1回だけ起こす）
     user_msg_id: str = ""
 
 
@@ -342,8 +344,8 @@ class Kernel:
             return "chat"
         if room.model in ("chat", "work"):
             return room.model
-        # auto
-        if attachments or self.work_sticky.get(room.room_id):
+        # auto（声だけなら雑談のまま）
+        if any(a.get("kind") != "audio" for a in attachments) or self.work_sticky.get(room.room_id):
             return "work"
         return "chat"
 
@@ -384,10 +386,11 @@ class Kernel:
                 text, kind = actions.ACTIONS[key]["text"], "action"
         attachments = list(attachments or [])
         images = self._attachment_images(room, attachments)
+        audio = self._attachment_audio(attachments)
         body = text
         if body.lstrip().startswith("/work"):
             body = body.lstrip()[5:].lstrip()
-        shown = body + "".join(_format_attachment(a) for a in attachments)
+        shown = (body + "".join(_format_attachment(a) for a in attachments)).strip()
         if kind in ("user", "action"):
             # ユーザーからの入力：その部屋のキャラ全員の退屈・連投を戻す（ping とリマインダーは入力に数えない）
             self.last_user_input = time.time()
@@ -397,10 +400,11 @@ class Kernel:
                     memory.on_user_input(c, self._template_meta(cid))
         start = len(self.rooms.history(room_id))
         user_msg = self.rooms.append(room_id, speaker="user", name=name or self._user_name(room), text=shown, kind=kind,
-                                     extra={"images": len(images)} if images else None)
+                                     extra={**({"images": len(images)} if images else {}),
+                                            **({"audio": len(audio)} if audio else {})} or None)
         kind_model = self._model_kind(room, text, attachments)
         responders = [target] if target else self.responders(room, body, mentions)
-        turn = Turn(room=room, start_index=start, images=images, user_msg_id=user_msg["id"])
+        turn = Turn(room=room, start_index=start, images=images, audio=audio, user_msg_id=user_msg["id"])
         task = asyncio.create_task(self._run(turn, responders, kind_model, body))
         self.runs[room_id] = RoomRun(task=task)
         task.add_done_callback(lambda t, rid=room_id: self._finish_run(rid, t))
@@ -437,6 +441,51 @@ class Kernel:
                 continue
             out.append((mime, data))
         return out
+
+    def _attachment_audio(self, attachments: list[dict[str, Any]]) -> list[tuple[str, bytes]]:
+        """kind: audio の添付（画面が録った声、data URL）を読む。文字起こしはしない。"""
+        from . import voice
+
+        out: list[tuple[str, bytes]] = []
+        for a in attachments:
+            if a.get("kind") != "audio":
+                continue
+            raw = str(a.get("data") or "")
+            mime = str(a.get("mime") or "")
+            if raw.startswith("data:"):
+                mime = mime or raw[5:].split(",", 1)[0].split(";", 1)[0]
+            try:
+                data = voice.decode(raw)
+            except voice.VoiceError as exc:
+                errors.minor("M330", "router", "attachment", "audio", str(exc))
+                continue
+            mime = voice.plain_mime(mime)
+            if not mime.startswith("audio/"):
+                errors.minor("M330", "router", "attachment", "audio", f"audio_rejected mime={mime}")
+                continue
+            out.append((mime, data))
+        return out
+
+    async def _heard_for(self, turn: Turn, char: Character, fresh: bool) -> tuple[list[tuple[str, bytes]], str]:
+        """このキャラに渡す声と、プロンプトに添える一言。
+        声を聞けるアダプタ（Gemini など）には録った声をそのまま渡す。聞けないアダプタ（Claude）にだけ、1回文字にして渡す。"""
+        if not turn.audio or not fresh:
+            return [], ""
+        if getattr(self.adapters.get(char.adapter_id), "hears_audio", False):
+            return list(turn.audio), "🎤 ユーザーの声が付いてる。聞いて、その中身に返事して。"
+        if turn.heard_text is None:
+            from . import voice
+
+            texts = []
+            for mime, data in turn.audio:
+                try:
+                    texts.append(await voice.transcribe_bytes(data, mime, self.settings.get("voice.model")))
+                except voice.VoiceError:
+                    pass
+            turn.heard_text = " ".join(t for t in texts if t)
+        if turn.heard_text:
+            return [], f"🎤 ユーザーの声（文字にしたもの）：{turn.heard_text}"
+        return [], "🎤 ユーザーの声が届いたけど、聞き取れなかった。"
 
     def _finish_run(self, room_id: str, task: asyncio.Task) -> None:
         run = self.runs.get(room_id)
@@ -732,9 +781,11 @@ class Kernel:
         first = not any(m.get("speaker") == char.character_id for m in self.rooms.history(room.room_id))
         tone = affection.turn_note(char.meta, state, self._template_meta(char.character_id),
                                    first=first and room.kind == "private")
-        prompt = "\n\n".join(p for p in (hint_block, tone, heard) if p)
-        # ユーザーが添えた画像は、そのユーザー発言をまだ受け取っていないキャラにだけ付ける
-        images = turn.images if turn.images and any(m.get("id") == turn.user_msg_id for m in new_msgs) else None
+        # ユーザーが添えた画像・声は、そのユーザー発言をまだ受け取っていないキャラにだけ付ける
+        fresh = any(m.get("id") == turn.user_msg_id for m in new_msgs)
+        sound, sound_note = await self._heard_for(turn, char, fresh)
+        prompt = "\n\n".join(p for p in (hint_block, tone, heard, sound_note) if p)
+        images = (turn.images if fresh else []) + sound or None
         ext_ctx = {"room_id": room.room_id, "speaker": char.character_id}
 
         turn_id = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:4]
@@ -1224,6 +1275,9 @@ def _format_attachment(a: dict[str, Any]) -> str:
         return f"\n\n[📎 {a.get('path', '?')}]{note}"
     if kind == "image":
         return f"\n\n[🖼 {a.get('path') or a.get('name') or '画像'}]"
+    if kind == "audio":
+        sec = int(float(a.get("seconds") or 0))
+        return f"\n\n[🎤 {sec // 60}:{sec % 60:02d}]"
     if kind != "selection":
         return ""
     path = a.get("path", "?")

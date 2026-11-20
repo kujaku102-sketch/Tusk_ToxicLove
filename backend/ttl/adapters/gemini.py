@@ -288,6 +288,7 @@ class GeminiSession:
 
 class GeminiAdapter:
     adapter_id = "gemini"
+    hears_audio = True  # 声（🎤）をそのまま聞ける。images に audio/* も混ぜて渡す
 
     def __init__(self):
         self._client = None

@@ -1,17 +1,18 @@
-// 入力欄の 🎤（話して文字にする）と、画像の貼り付け・落とし込み、ファイル一覧からの落とし込み。
-// 音声はブラウザの MediaRecorder で録って ttl-core の voice.transcribe（Gemini）で文字にし、入力欄に入れる。
-// 送るかどうかは自分で決める（勝手に送らない）。
+// 入力欄の 🎤（話す）と、画像の貼り付け・落とし込み、ファイル一覧からの落とし込み。
+// 声はブラウザの MediaRecorder で録って、文字にせずそのまま送る（kind: audio の添付）。
+// 聞けるモデル（Gemini）は声をそのまま聞く。聞けないモデルの分だけ ttl-core が文字にする。
+// もう一度押すと送る。録っている間の Esc は捨てる。
 "use strict";
 
-const mic = { rec: null, chunks: [], stream: null, ctx: null, raf: 0, started: 0 };
+const mic = { rec: null, chunks: [], stream: null, ctx: null, raf: 0, started: 0, drop: false };
 const MAX_REC_MS = 120000;
 const MAX_IMAGE_BYTES = 5_000_000;
 
 async function toggleMic() {
   if (mic.rec) { mic.rec.stop(); return; }
-  if (!navigator.mediaDevices || !window.MediaRecorder) { micState("error", "この画面では録音できない"); return; }
+  if (!navigator.mediaDevices || !window.MediaRecorder) { micState("error", "録音できない"); return; }
   try {
-    mic.stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    mic.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
   } catch (e) {
     micState("error", e.message);
     return;
@@ -20,6 +21,7 @@ async function toggleMic() {
     .find((t) => MediaRecorder.isTypeSupported(t)) || "";
   mic.rec = new MediaRecorder(mic.stream, type ? { mimeType: type } : undefined);
   mic.chunks = [];
+  mic.drop = false;
   mic.rec.ondataavailable = (e) => { if (e.data.size) mic.chunks.push(e.data); };
   mic.rec.onstop = finishMic;
   mic.rec.start();
@@ -27,6 +29,13 @@ async function toggleMic() {
   micState("rec");
   meter(mic.stream);
   setTimeout(() => { if (mic.rec && Date.now() - mic.started >= MAX_REC_MS - 50) mic.rec.stop(); }, MAX_REC_MS);
+}
+
+function dropMic() {
+  if (!mic.rec) return false;
+  mic.drop = true;
+  mic.rec.stop();
+  return true;
 }
 
 // 声の大きさで丸を膨らませる（録れているのが見て分かるように）
@@ -55,25 +64,14 @@ async function finishMic() {
   cancelAnimationFrame(mic.raf);
   if (mic.ctx) mic.ctx.close().catch(() => {});
   for (const t of mic.stream ? mic.stream.getTracks() : []) t.stop();
+  const seconds = (Date.now() - mic.started) / 1000;
   const blob = new Blob(mic.chunks, { type: rec.mimeType || "audio/webm" });
-  if (!blob.size || Date.now() - mic.started < 400) { micState(""); return; }
-  micState("busy");
-  try {
-    const data = await blobToDataUrl(blob);
-    const res = await Core.call("voice.transcribe", { data, mime: blob.type });
-    const t = $("text");
-    if (res.text) {
-      t.value = t.value ? `${t.value.replace(/\s+$/, "")} ${res.text}` : res.text;
-      autoGrow();
-      t.focus();
-      t.setSelectionRange(t.value.length, t.value.length);
-      micState("");
-    } else {
-      micState("error", "聞き取れなかった");
-    }
-  } catch (e) {
-    micState("error", e.message);
-  }
+  if (mic.drop || !blob.size || seconds < 0.4) { micState(""); return; }
+  if (!state.current || !Core.ws) { micState("error", "offline"); return; }
+  micState("");
+  const data = await blobToDataUrl(blob);
+  state.attachments.push({ kind: "audio", mime: blob.type, data, seconds, url: URL.createObjectURL(blob) });
+  await send();  // 入力欄の文字・ほかの添付も一緒に送る
 }
 
 function micState(kind, why) {
@@ -107,6 +105,7 @@ async function addImageFile(file) {
 
 function setupAttachInput() {
   $("btn-mic").onclick = toggleMic;
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && dropMic()) { e.preventDefault(); e.stopPropagation(); } }, true);
   const t = $("text");
   t.addEventListener("paste", async (e) => {
     const files = [...(e.clipboardData ? e.clipboardData.files : [])];
