@@ -159,7 +159,7 @@ function stamp(col, ts) {
 
 function userRow(text, heads, ts) {
   const { row, col } = msgRow("user", "", "user");
-  if (text) col.append(el("div", "bubble", text));
+  if (text) col.append(bubble(text));
   for (const h of heads) col.append(attLink(h));
   stamp(col, ts);
   return row;
@@ -189,7 +189,7 @@ function historyRow(m) {
   if (m.kind === "char") {
     const { row, col } = msgRow(m.speaker, m.name || charName(m.speaker), "char" + (m.interrupted ? " cut" : ""));
     if (m.turn_id) row.dataset.turn = m.turn_id;  // 書き換えた発言なら、あとで差分の小札を付ける（changes.js）
-    if (m.text) col.append(el("div", "bubble", m.text));
+    if (m.text) col.append(bubble(m.text));
     if (m.interrupted) col.append(cutMark());
     stamp(col, m.ts);
     return row;

@@ -73,6 +73,58 @@ function charName(cid) {
   return parts[parts.length - 1];  // 「虹牙 いろは」→「いろは」（@指名にも使う）
 }
 
+// ------------------------------------------------------------ 本文の @名前 をチップに
+
+// キャラの別名（@で呼べる名前）と、キャラがユーザーを呼ぶ名前を、長い順に1本の正規表現へ
+let mentionCache = { chars: null, re: null, map: null };
+function mentionTable() {
+  if (mentionCache.chars === state.chars) return mentionCache;
+  const map = new Map();
+  const add = (name, who) => {
+    const k = String(name || "").trim().toLowerCase();
+    if (k && !map.has(k)) map.set(k, who);
+  };
+  for (const c of state.chars || []) for (const a of c.aliases || []) add(a, c.character_id);
+  for (const c of state.chars || []) add(c.user_name, "user");
+  add("ユーザー", "user");
+  const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const alts = [...map.keys()].sort((a, b) => b.length - a.length)
+    .map((k) => esc(k) + (/^[\x00-\x7f]+$/.test(k) ? "(?![A-Za-z0-9_])" : ""));
+  const re = alts.length ? new RegExp(`[@＠](${alts.join("|")})[ \u3000]?`, "giu") : null;
+  mentionCache = { chars: state.chars, re, map };
+  return mentionCache;
+}
+
+function mentionChip(who, name) {
+  const chip = el("span", "mention" + (who === "user" ? " me" : ""));
+  chip.title = "@" + name;
+  chip.append(avatar(who, name, "xs"), el("span", null, who === "user" ? name : charName(who)));
+  if (who !== "user") chip.style.setProperty("--mc", colorOf(who));
+  return chip;
+}
+
+// 吹き出し：@名前 はチップにして本文から切り離す（生の @ を本文にくっつけて見せない）
+function bubble(text) {
+  const b = el("div", "bubble");
+  const { re, map } = mentionTable();
+  const s = String(text || "");
+  if (!re) { b.textContent = s; return b; }
+  let last = 0;
+  for (const m of s.matchAll(re)) {
+    if (m.index > last) b.append(s.slice(last, m.index));
+    b.append(mentionChip(map.get(m[1].toLowerCase()), m[1]));
+    last = m.index + m[0].length;
+  }
+  if (last < s.length) b.append(s.slice(last));
+  return b;
+}
+
+// 流れるコメントなど1行で見せる所では、@名前 ごと落とす
+function stripMentions(text) {
+  const { re } = mentionTable();
+  return re ? String(text || "").replace(re, "") : String(text || "");
+}
+
 function roomOf(id) { return state.rooms.find((r) => r.room_id === id); }
 
 function fmtTime(ts) {

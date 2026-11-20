@@ -32,7 +32,7 @@ function flowSpeech(roomId, speaker, name, text) {
   if (skin.gui.danmaku === false || !text) return;
   if (document.visibilityState !== "visible" || !document.hasFocus()) return;
   if (chatInFront()) return;
-  spawnComment({ roomId, speaker, name, text: oneLine(text, 60), region: $("side") });
+  spawnComment({ roomId, speaker, name, text: oneLine(stripMentions(text), 60), region: $("side") });
 }
 
 function spawnComment({ roomId, speaker, name, text, color, size, region, deco }) {

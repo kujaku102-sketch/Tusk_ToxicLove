@@ -182,7 +182,7 @@ class Kernel:
                     out.append({"character_id": c.character_id, "display_name": c.display_name,
                                 "adapter": c.adapter_id, "enabled": c.character_id in enabled,
                                 "model_chat": c.model_for("chat"), "model_work": c.model_for("work"),
-                                "aliases": c.aliases, "talk_screen": c.meta.get("talk_screen"),
+                                "aliases": c.aliases, "user_name": memory.target_person(c), "talk_screen": c.meta.get("talk_screen"),
                                 "icon": c.meta.get("icon"), "memory_git": c.meta.get("memory_git", True),
                                 "heartbeat": self._heartbeat_brief(c),
                                 "affection": affection.enabled(c.meta, self._template_meta(c.character_id)),

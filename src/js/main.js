@@ -72,7 +72,7 @@ Core.onEvent = (ev, d) => {
     if (t) {
       // 止めた時は、そこまでに話した分を1本で出す
       const said = t.chunks.join("");
-      if (said) t.dots.replaceWith(el("div", "bubble", said)); else t.dots.remove();
+      if (said) t.dots.replaceWith(bubble(said)); else t.dots.remove();
       t.el.classList.add("cut");
       t.col.append(cutMark());
     }
