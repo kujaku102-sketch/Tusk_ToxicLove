@@ -71,6 +71,7 @@ async def test_failed_tool_and_silent_turn(kernel, paths):
 
 
 async def test_run_cmd_changes_are_picked_up(kernel, paths):
+    kernel.settings.set("tools.run_cmd.policy", "allow_all")  # 聞かずに走らせる（既定が ask でも）
     (paths.workspace / "keep.txt").write_text("k\n", encoding="utf-8")
     (paths.workspace / "gone.txt").write_text("bye\n", encoding="utf-8")
     script = ("import pathlib; p=pathlib.Path('.'); (p/'keep.txt').write_text('K\\n'); "
