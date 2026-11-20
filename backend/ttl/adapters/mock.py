@@ -90,6 +90,7 @@ class MockSession:
 
 class MockAdapter:
     adapter_id = "mock"
+    hears_audio = True  # 声（🎤）をそのまま聞ける。images に audio/* も混ぜて渡す
 
     def __init__(self):
         self.sessions: list[MockSession] = []

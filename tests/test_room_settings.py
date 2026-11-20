@@ -425,3 +425,55 @@ def test_extension_set_over_ws(kernel, paths):
             assert {r["extension_id"]: r["enabled"] for r in rows}["reader"] is True
     assert kernel.ext.can_send("reader", "touch")
     assert kernel.settings.get("extensions.enabled") == ["reader"]
+
+
+WEBM = "data:audio/webm;codecs=opus;base64," + base64.b64encode(b"\x1a\x45\xdf\xa3voice").decode()
+
+
+async def test_voice_goes_straight_to_model(kernel, monkeypatch):
+    """🎤 の声は文字にせず、聞けるモデルにそのまま渡す。声だけの発言でも雑談モデルのまま。"""
+    from ttl import voice
+
+    async def no_transcribe(*a, **k):
+        raise AssertionError("聞けるモデルには文字起こしを挟まない")
+
+    monkeypatch.setattr(voice, "transcribe_bytes", no_transcribe)
+    kernel.rooms.create_group("v", "v", ["nanakiba_iroha"], purpose="custom", model="auto")
+    mock.SCRIPT.append("聞こえた")
+    await kernel.post("v", "", attachments=[{"kind": "audio", "data": WEBM, "seconds": 75.4}])
+    await kernel.wait("v")
+    session = kernel.adapters.get("mock").sessions[-1]
+    assert session.spec.model_kind == "chat"
+    assert session.images[-1] == [("audio/webm", b"\x1a\x45\xdf\xa3voice")]
+    assert "[🎤 1:15]" in session.received[-1] and "ユーザーの声が付いてる" in session.received[-1]
+    first = kernel.rooms.history("v")[0]
+    assert first["text"] == "[🎤 1:15]" and first["audio"] == 1
+
+
+async def test_voice_is_transcribed_only_for_deaf_adapters(kernel, monkeypatch):
+    from ttl import voice
+    from ttl.adapters import mock as mock_mod
+
+    calls = []
+
+    async def fake(raw, mime, model=None, client=None):
+        calls.append(mime)
+        return "あしたの天気は？"
+
+    monkeypatch.setattr(voice, "transcribe_bytes", fake)
+    monkeypatch.setattr(mock_mod.MockAdapter, "hears_audio", False)
+    kernel.rooms.create_group("g2", "g2", ["nanakiba_iroha", "claude"])
+    mock.SCRIPT.extend(["a", "b"])
+    await kernel.post("g2", "ねえ", attachments=[{"kind": "audio", "data": WEBM, "seconds": 3}])
+    await kernel.wait("g2")
+    sess = kernel.adapters.get("mock").sessions[-2:]
+    assert all(s.images[-1] == [] for s in sess)
+    assert all("ユーザーの声（文字にしたもの）：あしたの天気は？" in s.received[-1] for s in sess)
+    assert calls == ["audio/webm"]  # 2人いても起こすのは1回
+
+
+async def test_bad_audio_is_dropped(kernel):
+    mock.SCRIPT.append("ok")
+    await kernel.post("dm:claude", "これ", attachments=[{"kind": "audio", "data": "data:text/plain;base64,aGk="}])
+    await kernel.wait("dm:claude")
+    assert kernel.adapters.get("mock").sessions[-1].images[-1] == []

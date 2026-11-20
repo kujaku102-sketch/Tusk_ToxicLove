@@ -109,12 +109,13 @@ function mentionName(cid) {
 // ------------------------------------------------------------ 吹き出し
 
 // 履歴の本文には選択範囲メンションが「[📌 path:Ls-Le] + コード」の形で入っているので、見出しだけ取り出す
-// ファイルの添付は「[📎 path]（…）」、画像は「[🖼 名前]」の1行
-const ATT_RE = /\n*\[📌 ([^\]\n]+)\][^\n]*\n```[^\n]*\n[\s\S]*?\n```|\n*\[(📎|🖼) ([^\]\n]+)\][^\n]*/g;
+// ファイルの添付は「[📎 path]（…）」、画像は「[🖼 名前]」、声は「[🎤 0:12]」の1行
+const ATT_RE = /\n*\[📌 ([^\]\n]+)\][^\n]*\n```[^\n]*\n[\s\S]*?\n```|\n*\[(📎|🖼|🎤) ([^\]\n]+)\][^\n]*/g;
+const ATT_KIND = { "📎": "file", "🖼": "image", "🎤": "audio" };
 function splitAttachments(text) {
   const atts = [];
   const body = (text || "").replace(ATT_RE, (_, head, mark, name) => {
-    atts.push(head ? { kind: "selection", head } : { kind: mark === "📎" ? "file" : "image", head: name });
+    atts.push(head ? { kind: "selection", head } : { kind: ATT_KIND[mark], head: name });
     return "";
   }).trim();
   return { body, atts };
@@ -123,11 +124,24 @@ function splitAttachments(text) {
 function attLink(att) {
   const a = el("button", "att");
   const head = att.head;
-  a.append(icon(att.kind === "file" ? "clip" : att.kind === "image" ? "image" : "pin"), el("span", null, head));
+  a.append(icon({ file: "clip", image: "image", audio: "mic" }[att.kind] || "pin"), el("span", null, head));
+  if (att.kind === "audio") return playable(a, att.url);
   if (att.kind === "image" && !att.path) { a.disabled = true; return a; }  // 貼り付けた画像はファイルが無い
   const m = /^(.*?)(?::L(\d+)-L(\d+))?$/.exec(att.path || head);
   a.onclick = () => openFile(m[1], m[2] ? { start_line: +m[2], end_line: +m[3] } : null);
   return a;
+}
+
+// 送った声は、その場でだけ聞き直せる（履歴から描き直したものは声を持っていない）
+function playable(btn, url) {
+  if (!url) { btn.disabled = true; return btn; }
+  let au = null;
+  btn.onclick = () => {
+    if (!au) { au = new Audio(url); au.onended = () => btn.classList.remove("on"); }
+    if (au.paused) { au.currentTime = 0; au.play(); btn.classList.add("on"); }
+    else { au.pause(); btn.classList.remove("on"); }
+  };
+  return btn;
 }
 
 function msgRow(speaker, name, cls) {
@@ -238,7 +252,7 @@ async function send() {
   scrollDown(true);
   try {
     // 画面用の絵（preview）は送らない。ワークスペースの画像はカーネルが path から読む
-    await Core.call("room.post", { room_id: roomId, text, attachments: attachments.map(({ preview, ...x }) => x) });
+    await Core.call("room.post", { room_id: roomId, text, attachments: attachments.map(({ preview, url, ...x }) => x) });
     state.busy.add(roomId);
     renderBusy();
     renderRooms();
@@ -284,7 +298,15 @@ function chipLabel(a) {
   return a.path || a.name || "";
 }
 
-function chipAtt(a) { return { kind: a.kind, head: chipLabel(a), path: a.kind === "image" ? a.path : null }; }
+function chipAtt(a) {
+  if (a.kind === "audio") return { kind: "audio", head: fmtSec(a.seconds), url: a.url };
+  return { kind: a.kind, head: chipLabel(a), path: a.kind === "image" ? a.path : null };
+}
+
+function fmtSec(s) {
+  const n = Math.floor(s || 0);
+  return `${Math.floor(n / 60)}:${String(n % 60).padStart(2, "0")}`;
+}
 
 function renderChips() {
   const box = $("chips");

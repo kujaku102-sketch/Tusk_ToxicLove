@@ -1,7 +1,8 @@
-"""🎤 音声入力の文字起こし（ARCHITECTURE §3.1 の音声入力バー）。
+"""🎤 音声入力（ARCHITECTURE §3.1 の音声入力バー）。
 
-画面が録った音声（webm / ogg / wav など）を Gemini に聞かせて、文字だけ返す。
-文字にした後は普通の発言と同じ経路（room.post）に乗るので、どのキャラ・どのアダプタでも使える。
+画面が録った声（webm / ogg / wav など）は、文字にせず添付（kind: audio）として room.post に乗せ、
+声を聞けるモデル（Gemini）にそのまま渡す。ここにあるのは、その読み込みと、
+声を聞けないアダプタ（Claude）に渡す時だけ使う文字起こし（Gemini に聞かせて文字だけ返す）。
 キーは GEMINI_API_KEY だけ [A8]。失敗は M330。
 """
 
@@ -38,13 +39,16 @@ def decode(data: str) -> bytes:
     return raw
 
 
-def _mime(mime: str) -> str:
+def plain_mime(mime: str) -> str:
     # ブラウザの "audio/webm;codecs=opus" は Gemini が読めない形があるので素の型にそろえる
     return (mime or "audio/webm").split(";", 1)[0].strip() or "audio/webm"
 
 
 async def transcribe(data: str, mime: str, model: str | None = None, client: Any = None) -> str:
-    raw = decode(data)
+    return await transcribe_bytes(decode(data), mime, model, client)
+
+
+async def transcribe_bytes(raw: bytes, mime: str, model: str | None = None, client: Any = None) -> str:
     if client is None:
         key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
         if not key:
@@ -58,7 +62,7 @@ async def transcribe(data: str, mime: str, model: str | None = None, client: Any
     try:
         res = await client.aio.models.generate_content(
             model=model or DEFAULT_MODEL,
-            contents=[types.Part.from_bytes(data=raw, mime_type=_mime(mime)), PROMPT],
+            contents=[types.Part.from_bytes(data=raw, mime_type=plain_mime(mime)), PROMPT],
         )
     except Exception as exc:  # SDK の例外の形はいろいろなので、まとめて M330
         errors.minor("M330", "voice", "transcribe", model or DEFAULT_MODEL, repr(exc)[:300])
