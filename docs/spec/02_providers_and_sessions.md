@@ -5,6 +5,7 @@
 * カーネルは「キャラに発言を頼み、文字の断片とツール呼び出しを順に返してもらう」口だけを持つ。
 * 各社の API/SDK はその口に差す **アダプタ** として実装する。新しい会社を足す時はアダプタを1つ書けば済む `[A3]`。
 * v1.0 で用意するアダプタは `gemini`（`google-genai` SDK、主力）と `anthropic`（Claude 本物の API） `[C2]`。Codex（OpenAI）は切る。
+* 非APIの外部エージェント・Muse 等と繋ぐ経路として、`webhook` アダプタ（`backend/ttl/adapters/webhook.py`）を用意する。TTL の `127.0.0.1` 閉域を守ったまま「発信 `POST endpoint` ＋ 確認 `GET status_url`（同期 `200` / 非同期 `202` 両対応）＋ 中断 `POST cancel_url` ＋ 疎通 `GET health_url`」で接続し、署名シークレットは `options.secret_env` で環境変数名だけ指定する。
 
 ## 2. アダプタ仕様
 

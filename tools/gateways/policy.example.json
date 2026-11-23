@@ -1,0 +1,16 @@
+{
+  "audit_log": "D:\\ttl_exchange\\gateway_audit.jsonl",
+  "github": {
+    "allowed_repos": [
+      "kujaku102-sketch/Tusk_ToxicLove"
+    ],
+    "allow_write": false,
+    "protected_branches": ["main", "master"]
+  },
+  "gdrive": {
+    "credentials_dir": "D:\\google_integration",
+    "allowed_folder_ids": [],
+    "allow_upload": false,
+    "inbox_dir": "inbox"
+  }
+}

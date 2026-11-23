@@ -90,6 +90,7 @@ _MODULES = {
     "gemini": "ttl.adapters.gemini",
     "anthropic": "ttl.adapters.anthropic",
     "mock": "ttl.adapters.mock",
+    "webhook": "ttl.adapters.webhook",
 }
 
 

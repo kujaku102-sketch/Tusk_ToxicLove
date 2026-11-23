@@ -27,6 +27,7 @@ DEFAULT_MODELS: dict[str, tuple[str, str]] = {
     "gemini": ("gemini-3.5-flash-lite", "gemini-4-hydrogen"),
     "anthropic": ("claude-opus-5-5", "claude-opus-5-5"),
     "mock": ("mock-chat", "mock-work"),
+    "webhook": ("webhook-chat", "webhook-work"),
 }
 
 
