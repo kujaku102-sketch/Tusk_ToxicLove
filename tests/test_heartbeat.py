@@ -292,3 +292,19 @@ async def test_api_character_heartbeat(kernel):
 
     r = await dispatch(kernel, "character.heartbeat", {"character_id": "claude", "enabled": True, "max_pings": 2})
     assert r["enabled"] and r["max_pings"] == 2
+
+
+def test_state_values_span_full_0_to_1_range():
+    """状態値に 0〜1 より狭い個別の上限（0.6 / 0.95）や下限（0.3）を掛けない。"""
+    st = idle_state(600)  # 10時間放置 → anxiety=1.0, curiosity_wait<1.0
+    hb.evaluate(RULE, st, time.time(), 60, Never(), hour=12)
+    assert st["anxiety"] == 1.0
+
+    st_long = idle_state(900)  # 15時間放置 → curiosity_wait=1.0
+    hb.evaluate(RULE, st_long, time.time(), 60, Never(), hour=12)
+    assert st_long["curiosity_wait"] == 1.0
+
+    # 短い放置で発火したとき boredom は 0.3 で止まらず 0.0 まで下がる
+    st_low = idle_state(12)  # boredom = 0.1
+    v = hb.evaluate(RULE, st_low, time.time(), 60, Always(), hour=12)
+    assert v.fire and st_low["boredom"] == 0.0
