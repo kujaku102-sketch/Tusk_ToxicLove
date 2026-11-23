@@ -219,6 +219,10 @@ def test_kit_has_readme_and_imports_as_is(kernel, paths, tmp_path, kind):
     assert any(n.endswith("README.md") for n in names)
     if kind == "character":
         assert any(n.endswith("INSTRUCTIONS.md") for n in names)
+        assert any(n.endswith("GUIDE_v4ゼロから構築工程.md") for n in names)
+        assert any("00_PERSONA_01_" in n and "_AGENT_v4.md" in n for n in names)
+        assert any("00_PERSONA_02_感情ステート＆スタイル制御仕様書.md" in n for n in names)
+        assert any("10_SOURCE/01_ストーリー・背景_TEMPLATE.md" in n for n in names)
     z.extractall(tmp_path)
     top = tmp_path / name[:-4]
     check = bundles.check_folder(top, paths.characters, paths.extensions)

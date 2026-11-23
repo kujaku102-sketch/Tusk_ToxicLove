@@ -445,6 +445,29 @@ def build_kit(kernel: Any, kind: str, icons: Optional[dict[str, str]] = None) ->
             meta = json.loads(meta_p.read_text(encoding="utf-8"))
             meta["aliases"] = ["キャラ"]
             meta_p.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+            # v4 一次資料・考察層のテンプレート雛形を同梱
+            src_dir = top / "new_char" / "10_SOURCE"
+            interp_dir = top / "new_char" / "20_INTERPRETATION"
+            (src_dir / "01_ストーリー・背景_TEMPLATE.md").write_text(
+                "# 01 ストーリー・背景（一次情報）\n\n- 公式プロフィール・物語の事実をそのまま貯める（解釈は 20_INTERPRETATION へ分離）。\n",
+                encoding="utf-8",
+            )
+            (src_dir / "02_セリフDB・発話パターン_TEMPLATE.md").write_text(
+                "# 02 セリフDB・発話パターン\n\n- 特徴的な言い回し・語彙・リズムの傾向（丸暗記・オウム返し禁止、参考用）。\n",
+                encoding="utf-8",
+            )
+            (src_dir / "04_セリフ生データ_TEMPLATE.md").write_text(
+                "# 04 セリフ生データ集\n\n- 原作・配信・公式テキストの一次発話ログを加工せず保管する。\n",
+                encoding="utf-8",
+            )
+            (interp_dir / "01_深層心理・メカニズム考察_TEMPLATE.md").write_text(
+                "# 01 深層心理・発話メカニズム考察\n\n- 非公式考察・自作ノベルなど多角的な視点で掘った輪郭を整理する。\n",
+                encoding="utf-8",
+            )
+            (interp_dir / "02_関係性・価値観分解_TEMPLATE.md").write_text(
+                "# 02 関係性・価値観分解\n\n- 語録DBから脱却し、価値観の優先順位・相手との距離感・話すリズムへ分解する。\n",
+                encoding="utf-8",
+            )
             for d in (top / "new_char").rglob("*"):
                 if d.is_dir() and not any(d.iterdir()):
                     (d / ".keep").write_text("", encoding="utf-8")  # 空のフォルダも zip に残す
