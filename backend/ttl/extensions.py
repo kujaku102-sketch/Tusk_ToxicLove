@@ -142,9 +142,19 @@ class ExtensionHost:
 
     # ---------------------------------------------------------------- モジュール型（§2.3）
 
-    def _call(self, hook: str, *args: Any) -> list[tuple[str, Any]]:
+    def _matches_speaker(self, ext_id: str, speaker: Optional[str]) -> bool:
+        if not speaker:
+            return True
+        m = self.manifests.get(ext_id)
+        if m is None or not m.speakers:
+            return True
+        return speaker in m.speakers
+
+    def _call(self, hook: str, *args: Any, speaker: Optional[str] = None) -> list[tuple[str, Any]]:
         out = []
         for ext_id, mod in list(self.modules.items()):
+            if not self._matches_speaker(ext_id, speaker):
+                continue
             fn = getattr(mod, hook, None)
             if fn is None:
                 continue
@@ -157,7 +167,7 @@ class ExtensionHost:
     def on_raw_text(self, ctx: dict[str, Any], text: str) -> str:
         if not self.modules:
             return text
-        for _ext, res in self._call("on_raw_text", ctx, text):
+        for _ext, res in self._call("on_raw_text", ctx, text, speaker=ctx.get("speaker")):
             if isinstance(res, str):
                 text = res
                 break
@@ -167,7 +177,10 @@ class ExtensionHost:
         if not self.modules:
             return record
         rec = record
+        speaker = ctx.get("speaker")
         for ext_id, mod in list(self.modules.items()):
+            if not self._matches_speaker(ext_id, speaker):
+                continue
             fn = getattr(mod, "on_speech_chunk", None)
             if fn is None:
                 continue
@@ -183,6 +196,58 @@ class ExtensionHost:
                 res.update({k: rec[k] for k in ("type", "turn_id", "room_id", "speaker") if k in rec})
                 rec = res
         return rec
+
+    def on_before_turn(self, ctx: dict[str, Any]) -> dict[str, Any]:
+        """ターン開始前フック（docs/spec/10）。プロット指示・添付画像・イベント状態更新を集約する。"""
+        out: dict[str, Any] = {"prompt_notes": [], "images": [], "state_patch": {}, "mode": None}
+        if not self.modules:
+            return out
+        for _ext, res in self._call("on_before_turn", dict(ctx), speaker=ctx.get("speaker")):
+            if not isinstance(res, dict):
+                continue
+            note = res.get("prompt_note")
+            if isinstance(note, str) and note.strip():
+                out["prompt_notes"].append(note.strip())
+            imgs = res.get("images")
+            if isinstance(imgs, list):
+                for item in imgs:
+                    if (
+                        isinstance(item, tuple)
+                        and len(item) == 2
+                        and isinstance(item[0], str)
+                        and isinstance(item[1], (bytes, bytearray))
+                    ):
+                        out["images"].append((item[0], bytes(item[1])))
+            patch = res.get("state_patch")
+            if isinstance(patch, dict):
+                out["state_patch"].update(patch)
+            mode = res.get("mode")
+            if isinstance(mode, str) and mode.strip():
+                out["mode"] = mode.strip()
+        return out
+
+    def on_after_turn(self, ctx: dict[str, Any]) -> dict[str, Any]:
+        """ターン終了後フック（docs/spec/10）。イベント完了・クールダウン・好感度ボーナスを集約する。"""
+        out: dict[str, Any] = {"state_patch": {}, "state_deltas": {}, "mode": None}
+        if not self.modules:
+            return out
+        for _ext, res in self._call("on_after_turn", dict(ctx), speaker=ctx.get("speaker")):
+            if not isinstance(res, dict):
+                continue
+            patch = res.get("state_patch")
+            if isinstance(patch, dict):
+                out["state_patch"].update(patch)
+            deltas = res.get("state_deltas")
+            if isinstance(deltas, dict):
+                for k, v in deltas.items():
+                    try:
+                        out["state_deltas"][str(k)] = out["state_deltas"].get(str(k), 0.0) + float(v)
+                    except (TypeError, ValueError):
+                        continue
+            mode = res.get("mode")
+            if isinstance(mode, str) and mode.strip():
+                out["mode"] = mode.strip()
+        return out
 
     def on_room_change(self, ctx: dict[str, Any], room_id: str, members: list[str]) -> None:
         if self.modules:

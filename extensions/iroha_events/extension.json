@@ -1,0 +1,14 @@
+{
+  "extension_id": "iroha_events",
+  "name": "虹牙いろは イベント機構（Phase 1）",
+  "version": "1.0.0",
+  "kind": "module",
+  "entry": "main.py",
+  "speakers": [
+    "nanakiba_iroha"
+  ],
+  "core_compatibility": {
+    "ttl_surface_schema": 1
+  },
+  "description": "いろは v4.0 向けの自然な会話イベント（intro_tuskbatch / GamersEYE読み取り専用覗き見イタズラ / 名前呼び解禁 / 昇格会話）。プロット指針のみをLLMへ渡し、セリフは毎回の会話で動的生成する。"
+}

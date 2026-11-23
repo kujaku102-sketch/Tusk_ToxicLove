@@ -102,7 +102,7 @@ def apply_emotion_ops(base: dict[str, float], ops: dict[str, tuple[str, float]])
 
 # ------------------------------------------------------------------ ① 整形・フィルタ
 
-TAG_RE = re.compile(r"\[(EMO|MODE|STATE)\s*[:：]\s*([^\]]+)\]")
+TAG_RE = re.compile(r"\[(EMO|MODE|STATE|EVENT|EV)\s*[:：]\s*([^\]]+)\]")
 GROWTH_RE = re.compile(r"\[GROWTH_[A-Z_]+\s*[:：][^\]]*\]")
 URL_RE = re.compile(r"https?://[^\s　」』）)\]]+")
 MD_INLINE_RE = re.compile(r"(\*\*|__|~~|`)")
@@ -145,6 +145,7 @@ class Shaper:
         initial_emotion: Optional[dict[str, float]] = None,
         on_emotion: Optional[Callable[[dict[str, float]], None]] = None,
         on_state_delta: Optional[Callable[[dict[str, tuple[str, float]]], None]] = None,
+        on_event: Optional[Callable[[str], None]] = None,
     ):
         self.room_id = room_id
         self.turn_id = turn_id
@@ -157,6 +158,8 @@ class Shaper:
         self.on_mode = on_mode
         self.on_emotion = on_emotion
         self.on_state_delta = on_state_delta
+        self.on_event = on_event
+        self.event_tags: list[str] = []
         self.emotion: Optional[dict[str, float]] = normalize_emotion(initial_emotion)
         self.tag: Optional[str] = None
         self.raw = ""            # まだ整形していない生テキスト
@@ -289,6 +292,12 @@ class Shaper:
                             self.on_emotion(dict(self.emotion))
                     if self.on_mode:
                         self.on_mode(value)
+            elif kind in ("EVENT", "EV"):
+                value = raw_value.strip()
+                if value:
+                    self.event_tags.append(value)
+                    if self.on_event:
+                        self.on_event(value)
         text = TAG_RE.sub("", text)
         text = GROWTH_RE.sub("", text)
         # リンク・URL は添付へ

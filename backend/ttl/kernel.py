@@ -787,9 +787,31 @@ class Kernel:
         # ユーザーが添えた画像・声は、そのユーザー発言をまだ受け取っていないキャラにだけ付ける
         fresh = any(m.get("id") == turn.user_msg_id for m in new_msgs)
         sound, sound_note = await self._heard_for(turn, char, fresh)
-        prompt = "\n\n".join(p for p in (hint_block, tone, heard, sound_note) if p)
-        images = (turn.images if fresh else []) + sound or None
+        is_heartbeat = any(m.get("kind") == "heartbeat" for m in new_msgs)
+        ext_before_notes: list[str] = []
+        ext_before_images: list[tuple[str, bytes]] = []
+        if self.ext.modules:
+            before_ctx = {
+                "room_id": room.room_id,
+                "room_kind": room.kind,
+                "speaker": char.character_id,
+                "state": dict(state),
+                "user_messages": [dict(m) for m in new_msgs],
+                "is_heartbeat": is_heartbeat,
+                "workspace": str(self.workspace_for(room)),
+            }
+            before_res = await asyncio.to_thread(self.ext.on_before_turn, before_ctx)
+            if before_res.get("state_patch"):
+                state = memory.merge_event_state(char, before_res["state_patch"])
+            if before_res.get("mode"):
+                memory.set_mode(char, before_res["mode"])
+                state = memory.load_state(char)
+            ext_before_notes = list(before_res.get("prompt_notes") or [])
+            ext_before_images = list(before_res.get("images") or [])
+        prompt = "\n\n".join(p for p in (hint_block, tone, *ext_before_notes, heard, sound_note) if p)
+        images = (turn.images if fresh else []) + sound + ext_before_images or None
         ext_ctx = {"room_id": room.room_id, "speaker": char.character_id}
+        used_tools: list[str] = []
 
         turn_id = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:4]
         shaper = Shaper(
@@ -835,6 +857,7 @@ class Kernel:
                         for c in calls]
                 else:
                     steps += 1
+                    used_tools.extend(c.name for c in calls)
                     results = [await toolbox.run(c) for c in calls]
                     if toolbox.used_write_tool and room.purpose == "custom" and room.model == "auto":
                         self.work_sticky[room.room_id] = True
@@ -860,6 +883,33 @@ class Kernel:
                                   text=said, kind="char", interrupted=interrupted, extra={"turn_id": turn_id})
             live.last_seen = len(self.rooms.history(room.room_id))
             self._auto_log(turn, char, pipes, new_msgs, said, interrupted)
+            if self.ext.modules:
+                touched_files = (
+                    list(((toolbox.changes.rec or {}).get("files") or {}).keys())
+                    if toolbox.changes
+                    else []
+                )
+                after_ctx = {
+                    "room_id": room.room_id,
+                    "room_kind": room.kind,
+                    "speaker": char.character_id,
+                    "state": memory.load_state(char),
+                    "user_messages": [dict(m) for m in new_msgs],
+                    "reply_text": said,
+                    "event_tags": list(shaper.event_tags),
+                    "tool_names": list(used_tools),
+                    "touched_files": touched_files,
+                    "interrupted": interrupted,
+                    "is_heartbeat": is_heartbeat,
+                }
+                after_res = await asyncio.to_thread(self.ext.on_after_turn, after_ctx)
+                if after_res.get("state_patch"):
+                    memory.merge_event_state(char, after_res["state_patch"])
+                if after_res.get("state_deltas"):
+                    ops = {k: ("+", float(v)) for k, v in after_res["state_deltas"].items()}
+                    memory.apply_state_deltas(char, ops)
+                if after_res.get("mode"):
+                    memory.set_mode(char, after_res["mode"])
             if touched:
                 self.emit("changes.turn", {"room_id": room.room_id, "turn_id": turn_id})
             self.surface.write({"type": "turn_end", "room_id": room.room_id, "turn_id": turn_id, "reason": reason})

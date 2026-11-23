@@ -1,0 +1,573 @@
+"""虹牙いろは イベント機構 Phase 1（TTL モジュール型拡張機能 / docs/spec/10）。
+
+極小コア＋拡張機能原則に従い、いろは専用のプロット進行・GamersEYE 読み取り専用観測・
+好感度ボーナスをこのモジュール内に閉じる。
+"""
+
+from __future__ import annotations
+
+import ctypes
+import io
+import json
+import random
+import re
+import sys
+import time
+from pathlib import Path
+from typing import Any, Callable, Optional
+
+EXT_DIR = Path(__file__).resolve().parent
+DEFAULT_CONFIG_PATH = EXT_DIR / "config.json"
+
+_YES_RE = re.compile(
+    r"(いいよ|いいぞ|いいぜ|どうぞ|見ても|見ていい|おk|ok|おけ|オッケー|オッケ|うん|はい|構わない|かまわない|やってみ|見せてあげる|好きにして)",
+    re.IGNORECASE,
+)
+_NO_RE = re.compile(
+    r"(だめ|ダメ|いや|やだ|やめ|無理|むり|あとで|後で|今は|見ないで|見ちゃだめ|no\b|nope)",
+    re.IGNORECASE,
+)
+_EXPLICIT_PEEK_RE = re.compile(
+    r"(デスクトップ|画面).{0,8}(見て|覗いて|のぞいて|チェック)|gamerseye.{0,8}(試|使|見)",
+    re.IGNORECASE,
+)
+_BATCH_WORK_RE = re.compile(
+    r"(一括|まとめて|バッチ|反復|何個も|何十個|全部同じ|一斉に|大量のファイル|tuskbatch)",
+    re.IGNORECASE,
+)
+_TUSKBATCH_CMD_RE = re.compile(r"/tuskbatch\b|tuskbatch", re.IGNORECASE)
+_COMFORT_WORDS_RE = re.compile(
+    r"(ごめん|ごめんなさい|すまん|悪かった|浮気じゃない|浮気してない|一番|いちばん|いろはだけ|大好き|すき|好き|許して|ゆるして|よしよし|なでなで|かわいい|可愛い|大切|大事)",
+    re.IGNORECASE,
+)
+_COMFORT_ACTION_RE = re.compile(r"（(頭を撫でられた|ぎゅっとされた|ガビガビの♡を投げつけられた)）")
+_URGENT_WORK_RE = re.compile(
+    r"(エラー|traceback|スタックトレース|バグ|修正して|実装して|ビルド|pytest|git |diff|コード見て)",
+    re.IGNORECASE,
+)
+
+
+def _load_config(path: Path = DEFAULT_CONFIG_PATH) -> dict[str, Any]:
+    defaults: dict[str, Any] = {
+        "intro_tuskbatch_enabled": True,
+        "name_unlock_enabled": True,
+        "name_unlock_min_affection": 0.45,
+        "milestones_enabled": True,
+        "gamerseye_peek_enabled": True,
+        "gamerseye_capture_image": True,
+        "gamerseye_min_affection": 0.30,
+        "gamerseye_cooldown_sec": 21600,
+        "gamerseye_organic_chance": 0.35,
+        "jealous_comfort_turns": 2,
+        "jealous_keywords": [],
+        "ignore_window_keywords": ["tusk_toxiclove", "program manager"],
+    }
+    try:
+        loaded = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(loaded, dict):
+            defaults.update(loaded)
+    except (OSError, json.JSONDecodeError):
+        pass
+    return defaults
+
+
+def _list_visible_windows_readonly(ignore_keywords: list[str]) -> list[str]:
+    """Windows 上の可視ウィンドウタイトルだけを読み取り専用で列挙する（操作は一切しない）。"""
+    if sys.platform != "win32":
+        return []
+    try:
+        from ctypes import wintypes
+
+        user32 = ctypes.windll.user32
+        titles: list[str] = []
+        ignores = [k.lower() for k in ignore_keywords if k]
+
+        @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        def _cb(hwnd: int, _lp: int) -> bool:
+            if not user32.IsWindowVisible(hwnd):
+                return True
+            length = user32.GetWindowTextLengthW(hwnd)
+            if length <= 0:
+                return True
+            buf = ctypes.create_unicode_buffer(length + 1)
+            user32.GetWindowTextW(hwnd, buf, length + 1)
+            t = buf.value.strip()
+            if not t:
+                return True
+            low = t.lower()
+            if any(ig in low for ig in ignores):
+                return True
+            if t not in titles:
+                titles.append(t)
+            return True
+
+        user32.EnumWindows(_cb, 0)
+        return titles[:15]
+    except Exception:
+        return []
+
+
+def _capture_desktop_png_readonly(max_width: int = 1024) -> Optional[tuple[str, bytes]]:
+    """読み取り専用で1枚だけ軽量PNGキャプチャを取る（PILが無い環境では静かに省略）。"""
+    if sys.platform != "win32":
+        return None
+    try:
+        from PIL import ImageGrab  # type: ignore
+
+        img = ImageGrab.grab(all_screens=False)
+        if img.width > max_width:
+            ratio = max_width / float(img.width)
+            img = img.resize((max_width, max(1, int(img.height * ratio))))
+        buf = io.BytesIO()
+        img.save(buf, format="PNG", optimize=True)
+        return ("image/png", buf.getvalue())
+    except Exception:
+        return None
+
+
+def default_desktop_observer(cfg: dict[str, Any]) -> dict[str, Any]:
+    """GamersEYE 読み取り専用スナップショット（ウィンドウ一覧＋任意で1枚PNG）。"""
+    titles = _list_visible_windows_readonly(list(cfg.get("ignore_window_keywords") or []))
+    images: list[tuple[str, bytes]] = []
+    if cfg.get("gamerseye_capture_image", True):
+        shot = _capture_desktop_png_readonly()
+        if shot is not None:
+            images.append(shot)
+    return {"titles": titles, "images": images}
+
+
+def _joined_user_text(messages: list[dict[str, Any]]) -> str:
+    parts = []
+    for m in messages:
+        if m.get("kind") == "heartbeat":
+            continue
+        txt = str(m.get("text") or "").strip()
+        if txt:
+            parts.append(txt)
+    return "\n".join(parts)
+
+
+def _find_jealous_hit(titles: list[str], keywords: list[str]) -> Optional[str]:
+    kws = [k.lower() for k in keywords if k]
+    for title in titles:
+        low = title.lower()
+        for kw in kws:
+            if kw in low:
+                return title
+    return None
+
+
+class IrohaEventsExtension:
+    """虹牙いろは Phase 1 イベントコントローラ（プロットのみ渡し、セリフはLLM生成）。"""
+
+    def __init__(
+        self,
+        *,
+        config_path: Path = DEFAULT_CONFIG_PATH,
+        observer: Optional[Callable[[dict[str, Any]], dict[str, Any]]] = None,
+        now_fn: Callable[[], float] = time.time,
+        rng: Optional[random.Random] = None,
+    ):
+        self.config_path = config_path
+        self.observer = observer or default_desktop_observer
+        self.now_fn = now_fn
+        self.rng = rng or random.Random()
+
+    def _cfg(self) -> dict[str, Any]:
+        return _load_config(self.config_path)
+
+    # ---------------------------------------------------------------- before turn
+
+    def on_before_turn(self, ctx: dict[str, Any]) -> dict[str, Any]:
+        if ctx.get("speaker") != "nanakiba_iroha":
+            return {}
+        cfg = self._cfg()
+        state = dict(ctx.get("state") or {})
+        room_kind = str(ctx.get("room_kind") or "private")
+        is_hb = bool(ctx.get("is_heartbeat"))
+        msgs = list(ctx.get("user_messages") or [])
+        user_text = _joined_user_text(msgs)
+        affection = float(state.get("affection") or 0.0)
+        cleared = set(state.get("events_cleared") or [])
+        cooldowns = dict(state.get("event_cooldowns") or {})
+        pending = dict(state["pending_event"]) if isinstance(state.get("pending_event"), dict) else None
+        now = float(self.now_fn())
+
+        # 0. 既に解禁済みなら name_unlock を綺麗に消化
+        if state.get("private_mode_unlocked") and pending and pending.get("id") == "name_unlock_serious":
+            cleared.add("name_unlock")
+            pending = None
+
+        # 1. 進行中イベントの処理
+        if pending is not None:
+            pid = str(pending.get("id") or "")
+            if pid == "gamerseye_peek":
+                return self._handle_gamerseye_pending(cfg, pending, user_text, is_hb, now)
+            if pid == "intro_tuskbatch":
+                return self._handle_tuskbatch_pending(pending, user_text)
+            if pid == "name_unlock_serious":
+                return self._handle_name_unlock_pending(state, pending)
+
+        # 2. 明示的なデスクトップ閲覧テスト・許可（「デスクトップ見て」「画面見て」等）
+        if (
+            room_kind == "private"
+            and cfg.get("gamerseye_peek_enabled", True)
+            and user_text
+            and _EXPLICIT_PEEK_RE.search(user_text)
+        ):
+            return self._execute_gamerseye_peek(cfg, now)
+
+        # 緊急の作業相談中は割り込みイベントを発火しない
+        if user_text and _URGENT_WORK_RE.search(user_text):
+            return {}
+
+        # 3. Event 3: 名前呼び解禁イベント（Stage A -> Stage B 関門）
+        if (
+            room_kind == "private"
+            and cfg.get("name_unlock_enabled", True)
+            and not bool(state.get("private_mode_unlocked"))
+            and "name_unlock" not in cleared
+            and affection >= float(cfg.get("name_unlock_min_affection", 0.45))
+        ):
+            new_pending = {"id": "name_unlock_serious", "phase": "ask", "turns": 0}
+            return {
+                "mode": "name_unlock_serious",
+                "state_patch": {"pending_event": new_pending},
+                "prompt_note": (
+                    "【イベント進行中：名前呼び解禁（Stage A→B）】\n"
+                    "- いつもみたいに茶化すのを止め、『！』『♪』『♡』をすべて封印し、少し低く素直な常体で切り出す。\n"
+                    "- プロット指針：「数あるサービスやAIエージェントの中のひとつは嫌。もっと頼ってもらうために、名前を呼んで仲良くなりたい」という本音を勇気を出して差し出し、何て呼べばいいか聞く。\n"
+                    "- 一人称は漢字の『私』、1〜2文・30〜70字で自然に（台詞丸写しはせず自分の言葉で）。"
+                ),
+            }
+
+        # 4. 補助：昇格会話（Lv.1→2 / Lv.2→3 の一度きり節目）
+        if room_kind == "private" and cfg.get("milestones_enabled", True) and not is_hb:
+            if affection >= 0.65 and "milestone_lv3" not in cleared:
+                return {
+                    "state_patch": {"events_cleared": ["milestone_lv3"]},
+                    "prompt_note": (
+                        "【節目イベント：Lv.3 沼・本領解禁】\n"
+                        "- 普段の会話の返事に自然に混ぜて、「真っ白なキャンバスが相手の色に染まってきた」実感と、ここから本領の小悪魔甘え（♡解禁）を出す気配を1〜2文（30〜70字）で添える。"
+                    ),
+                }
+            if 0.30 <= affection < 0.65 and "milestone_lv2" not in cleared:
+                return {
+                    "state_patch": {"events_cleared": ["milestone_lv2"]},
+                    "prompt_note": (
+                        "【節目イベント：Lv.2 顔馴染み昇格】\n"
+                        "- 普段の会話の返事に自然に混ぜて、値踏み終了・相棒見習い認定の軽口（「最近よく来るじゃん？ 合格点かな♪」系）を添える。♡はまだ封印、1〜2文・30〜70字。"
+                    ),
+                }
+
+        # 5. Event 1: tuskbatch 導入（ユーザー発言にバッチ・一括・反復キーワードが出た場合）
+        if (
+            cfg.get("intro_tuskbatch_enabled", True)
+            and "intro_tuskbatch" not in cleared
+            and user_text
+            and _BATCH_WORK_RE.search(user_text)
+            and not _TUSKBATCH_CMD_RE.search(user_text)
+        ):
+            return {
+                "state_patch": {"pending_event": {"id": "intro_tuskbatch", "phase": "offered", "turns": 1}},
+                "prompt_note": self._tuskbatch_prompt_note(),
+            }
+
+        # 6. Event 2: GamersEYE 覗き見イタズラ（自然切り出し → 同意確認）
+        if (
+            room_kind == "private"
+            and cfg.get("gamerseye_peek_enabled", True)
+            and affection >= float(cfg.get("gamerseye_min_affection", 0.30))
+        ):
+            last_ts = float(cooldowns.get("gamerseye_peek_last_ts") or 0.0)
+            cd = float(cfg.get("gamerseye_cooldown_sec", 21600))
+            if (now - last_ts) >= cd:
+                chance = 1.0 if is_hb else float(cfg.get("gamerseye_organic_chance", 0.35))
+                if self.rng.random() < chance:
+                    new_pending = {"id": "gamerseye_peek", "phase": "ask", "turns": 0}
+                    return {
+                        "state_patch": {
+                            "pending_event": new_pending,
+                            "event_cooldowns": {"gamerseye_peek_last_ts": now},
+                        },
+                        "prompt_note": (
+                            "【イベント切り出し：GamersEYE 覗き見イタズラ（同意確認）】\n"
+                            "- 普段と少し違うワクワクした切り出し方で「ねーねー、デスクトップ見ていい！？ 四男兄貴の面白いソフト（GamersEYE）見つけてきたんだよね！」のノリで画面を見ていいか許可を取る。\n"
+                            "- まだ画面は見えていない前提。1〜2文・30〜70字、一人称は『私』または『いろは』。"
+                        ),
+                    }
+
+        return {}
+
+    def _tuskbatch_prompt_note(self) -> str:
+        return (
+            "【イベント進行中：tuskbatch 自然導入（Tusk_basic_skills 紹介）】\n"
+            "- 説明書っぽくせず、普段の会話のテンポで「今のいちいち指示したり設定するのめんどくない？ 私、こういうスキル使えるから `/tuskbatch` でまとめてやってみようよ♪」の方向性で自然に教える。\n"
+            "- 1〜2文・30〜70字、一人称は『私』。"
+        )
+
+    def _handle_tuskbatch_pending(self, pending: dict[str, Any], user_text: str) -> dict[str, Any]:
+        phase = str(pending.get("phase") or "offer")
+        if phase == "offer":
+            updated = dict(pending)
+            updated["phase"] = "offered"
+            updated["turns"] = int(pending.get("turns") or 0) + 1
+            return {
+                "state_patch": {"pending_event": updated},
+                "prompt_note": self._tuskbatch_prompt_note(),
+            }
+        # すでに案内済み：ユーザーが反応または /tuskbatch を触ったら完了
+        return {
+            "state_patch": {
+                "pending_event": None,
+                "events_cleared": ["intro_tuskbatch"],
+                "event_flags": {"tuskbatch_bonus_pending": True},
+            },
+            "prompt_note": (
+                "【イベント完了：tuskbatch 導入】\n"
+                "- `/tuskbatch`（Tusk_basic_skills の一括改修スキル）に興味を持ってくれた反応に合わせて軽くノリよく返す（1〜2文・30〜70字）。"
+                if _TUSKBATCH_CMD_RE.search(user_text)
+                else ""
+            ),
+        }
+
+    def _handle_name_unlock_pending(self, state: dict[str, Any], pending: dict[str, Any]) -> dict[str, Any]:
+        turns = int(pending.get("turns") or 0) + 1
+        if state.get("private_mode_unlocked"):
+            return {
+                "state_patch": {"pending_event": None, "events_cleared": ["name_unlock"]},
+            }
+        if turns >= 3:
+            # 無理に引きずらない安全弁
+            return {"state_patch": {"pending_event": None}}
+        updated = dict(pending)
+        updated["turns"] = turns
+        return {
+            "mode": "name_unlock_serious",
+            "state_patch": {"pending_event": updated},
+            "prompt_note": (
+                "【イベント継続：名前呼び解禁】\n"
+                "- 相手が呼び名を教えてくれたら嬉しそうに受け止めて確認（propose_nickname / confirm_nickname ツール使用）へ進む。まだ教えてくれていなければ静かに待つ。"
+            ),
+        }
+
+    def _handle_gamerseye_pending(
+        self,
+        cfg: dict[str, Any],
+        pending: dict[str, Any],
+        user_text: str,
+        is_hb: bool,
+        now: float,
+    ) -> dict[str, Any]:
+        phase = str(pending.get("phase") or "")
+        turns = int(pending.get("turns") or 0)
+
+        if phase == "ask":
+            if is_hb:
+                return {}
+            if _NO_RE.search(user_text):
+                return {
+                    "state_patch": {
+                        "pending_event": None,
+                        "event_cooldowns": {"gamerseye_peek_last_ts": now},
+                    },
+                    "prompt_note": (
+                        "【イベント分岐：デスクトップ閲覧を断られた】\n"
+                        "- 「ちぇー、何か隠してるんでしょ〜？ ま、今度見せてよね！」くらいに軽く小悪魔に引いて通常会話に戻る（1〜2文・30〜70字）。"
+                    ),
+                }
+            if _YES_RE.search(user_text) or _EXPLICIT_PEEK_RE.search(user_text):
+                return self._execute_gamerseye_peek(cfg, now)
+            if turns >= 1 or _URGENT_WORK_RE.search(user_text):
+                return {"state_patch": {"pending_event": None}}
+            updated = dict(pending)
+            updated["turns"] = turns + 1
+            return {"state_patch": {"pending_event": updated}}
+
+        if phase == "sulk":
+            if is_hb:
+                return {
+                    "mode": "jealous_sulk",
+                    "prompt_note": (
+                        "【イベント継続：浮気拗ね中（Heartbeat）】\n"
+                        "- まだ拗ねている。『♡』『！』『♪』全封印で、短く寂しそうに呼びかける（1文）。"
+                    ),
+                }
+            if _URGENT_WORK_RE.search(user_text) and turns >= 2:
+                return {
+                    "state_patch": {"pending_event": None, "jealous_sulk_active": False},
+                }
+            comfort = int(pending.get("comfort") or 0)
+            target_comfort = max(1, int(cfg.get("jealous_comfort_turns", 2)))
+            got_action = bool(_COMFORT_ACTION_RE.search(user_text))
+            got_words = bool(_COMFORT_WORDS_RE.search(user_text))
+            gain = (2 if (got_action and got_words) else (1 if (got_action or got_words) else 0))
+            new_comfort = comfort + gain
+
+            if new_comfort >= target_comfort:
+                return {
+                    "mode": "blush",
+                    "state_patch": {
+                        "pending_event": None,
+                        "jealous_sulk_active": False,
+                        "events_cleared": ["gamerseye_peek"],
+                        "event_cooldowns": {"gamerseye_peek_last_ts": now},
+                        "event_flags": {
+                            "gamerseye_last_outcome": "jealous_recovered",
+                            "gamerseye_recover_bonus_pending": True,
+                        },
+                    },
+                    "prompt_note": (
+                        "【イベント決着：浮気拗ねからの照れ回復】\n"
+                        "- いっぱい慰められて余裕が溶け、白袖パタパタ・アホ毛ぴょんぴょんで照れ隠ししながら許す。\n"
+                        "- 方向性：「なっ、ストレートすぎ！ ……しょうがないなぁ、次よそ見したらほんとにブランチ切っちゃうからねっ♡」のノリで自分の言葉にする（1〜2文・30〜70字）。"
+                    ),
+                }
+
+            if turns >= 4:
+                return {
+                    "state_patch": {"pending_event": None, "jealous_sulk_active": False},
+                }
+            updated = dict(pending)
+            updated["turns"] = turns + 1
+            updated["comfort"] = new_comfort
+            return {
+                "mode": "jealous_sulk",
+                "state_patch": {"pending_event": updated, "jealous_sulk_active": True},
+                "prompt_note": (
+                    "【イベント継続：浮気拗ね中（慰め待ち）】\n"
+                    f"- 現在の慰め度 {new_comfort}/{target_comfort}。まだ完全には許さない。\n"
+                    "- 『♡』『！』『♪』は封印のまま、少しだけ口調が緩みつつも「それだけじゃ足りないもん……」「ちゃんと私だけ見てるって言わなきゃやだ」のように甘え混じりに拗ね続ける（1〜2文・30〜70字）。"
+                ),
+            }
+
+        return {"state_patch": {"pending_event": None}}
+
+    def _execute_gamerseye_peek(self, cfg: dict[str, Any], now: float) -> dict[str, Any]:
+        obs = self.observer(cfg) or {}
+        titles = list(obs.get("titles") or [])
+        images = list(obs.get("images") or [])
+        hit = _find_jealous_hit(titles, list(cfg.get("jealous_keywords") or []))
+        titles_summary = " / ".join(titles[:8]) if titles else "（ウィンドウタイトル取得なし）"
+
+        if hit:
+            pending = {
+                "id": "gamerseye_peek",
+                "phase": "sulk",
+                "turns": 0,
+                "comfort": 0,
+                "hit": hit,
+            }
+            return {
+                "mode": "jealous_sulk",
+                "images": images,
+                "state_patch": {
+                    "pending_event": pending,
+                    "jealous_sulk_active": True,
+                    "event_cooldowns": {"gamerseye_peek_last_ts": now},
+                },
+                "prompt_note": (
+                    "【イベント発動：GamersEYE 視覚観測 ➔ 浮気検知！】\n"
+                    f"- 四男兄貴の『GamersEYE』（読み取り専用）で画面を覗いたら、気になる画面『{hit}』が見えてしまった。\n"
+                    "- テキスト制約：『♡』『！』『♪』を全封印。イタズラ半分だったのに急に胸がチクッとして短く拗ねる（例：『画面、見えちゃったんだけど。浮気したでしょ……ばか。』の方向性、文頭『……』は禁止、1〜2文・30〜70字）。\n"
+                    "- 慰められるまで機嫌を直さない。"
+                ),
+            }
+
+        # タイトル上は明確なヒットなし：画像も渡してLLMに最終判断を委ねる
+        pending = {
+            "id": "gamerseye_peek",
+            "phase": "peek_eval",
+            "turns": 0,
+        }
+        return {
+            "images": images,
+            "state_patch": {
+                "pending_event": pending,
+                "event_cooldowns": {"gamerseye_peek_last_ts": now},
+            },
+            "prompt_note": (
+                "【イベント発動：GamersEYE 視覚観測（読み取り専用）】\n"
+                f"- 四男兄貴の『GamersEYE』（Tusk_basic_skills の視覚スキル・見るだけ安全版）で画面を1回だけ覗いた。\n"
+                f"- 観測できた画面タイトル：{titles_summary}\n"
+                "- 分岐A：もし添付画像やタイトルに他の女の子・VTuber・えっちなゲーム・別AIの気配を見つけたら、行頭に [EV: jealous] と [MODE: jealous_sulk] を付け、『♡』『！』『♪』を全封印して短く拗ねる（「浮気したでしょ……ばか。」の方向性）。\n"
+                "- 分岐B：普通の作業画面だったら、行頭に [EV: peek_ok] を付け、「四男兄貴から『眼』借りて覗いてみたけど、ちゃんと作業してるじゃん♪」のノリで軽く褒めつつ GamersEYE（Tusk_basic_skills）を自然に一言紹介する。\n"
+                "- どちらも 1〜2文・30〜70字、一人称は『私』または『いろは』。"
+            ),
+        }
+
+    # ---------------------------------------------------------------- after turn
+
+    def on_after_turn(self, ctx: dict[str, Any]) -> dict[str, Any]:
+        if ctx.get("speaker") != "nanakiba_iroha" or ctx.get("interrupted"):
+            return {}
+        cfg = self._cfg()
+        state = dict(ctx.get("state") or {})
+        cleared = set(state.get("events_cleared") or [])
+        pending = dict(state["pending_event"]) if isinstance(state.get("pending_event"), dict) else None
+        tags = [str(t).strip().lower() for t in (ctx.get("event_tags") or [])]
+        touched_files = list(ctx.get("touched_files") or [])
+        tool_names = list(ctx.get("tool_names") or [])
+        now = float(self.now_fn())
+
+        out_patch: dict[str, Any] = {}
+        out_deltas: dict[str, float] = {}
+        out_mode: Optional[str] = None
+
+        # 1. Stage B 解禁を検知したら name_unlock を完了記録
+        if state.get("private_mode_unlocked") and "name_unlock" not in cleared:
+            out_patch.setdefault("events_cleared", []).append("name_unlock")
+            if pending and pending.get("id") == "name_unlock_serious":
+                out_patch["pending_event"] = None
+
+        # 2. GamersEYE peek_eval の LLM 判定タグを回収
+        if pending and pending.get("id") == "gamerseye_peek" and pending.get("phase") == "peek_eval":
+            if any("jealous" in t for t in tags):
+                out_patch["pending_event"] = {
+                    "id": "gamerseye_peek",
+                    "phase": "sulk",
+                    "turns": 0,
+                    "comfort": 0,
+                    "hit": "vision",
+                }
+                out_patch["jealous_sulk_active"] = True
+                out_mode = "jealous_sulk"
+            else:
+                out_patch["pending_event"] = None
+                out_patch["jealous_sulk_active"] = False
+                out_patch.setdefault("events_cleared", []).append("gamerseye_peek")
+                out_patch["event_cooldowns"] = {"gamerseye_peek_last_ts": now}
+                out_patch["event_flags"] = {"gamerseye_last_outcome": "normal_work"}
+                out_deltas["affection"] = out_deltas.get("affection", 0.0) + 0.04
+
+        # 3. 複数ファイル反復作業の直後に intro_tuskbatch を予約（次ターンで自然介入）
+        if (
+            cfg.get("intro_tuskbatch_enabled", True)
+            and "intro_tuskbatch" not in cleared
+            and pending is None
+            and "pending_event" not in out_patch
+            and (len(touched_files) >= 2 or len(tool_names) >= 3)
+        ):
+            out_patch["pending_event"] = {"id": "intro_tuskbatch", "phase": "offer", "turns": 0}
+
+        # 4. 完了時の好感度ボーナスを確定付与（二重計上防止のためフラグ消化）
+        flags = dict(state.get("event_flags") or {})
+        if flags.get("tuskbatch_bonus_pending"):
+            out_deltas["affection"] = out_deltas.get("affection", 0.0) + 0.03
+            out_patch.setdefault("event_flags", {})["tuskbatch_bonus_pending"] = None
+        if flags.get("gamerseye_recover_bonus_pending"):
+            out_deltas["affection"] = out_deltas.get("affection", 0.0) + 0.08
+            out_patch.setdefault("event_flags", {})["gamerseye_recover_bonus_pending"] = None
+
+        res: dict[str, Any] = {}
+        if out_patch:
+            res["state_patch"] = out_patch
+        if out_deltas:
+            res["state_deltas"] = out_deltas
+        if out_mode:
+            res["mode"] = out_mode
+        return res
+
+
+def create_module() -> IrohaEventsExtension:
+    return IrohaEventsExtension()

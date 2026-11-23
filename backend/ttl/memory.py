@@ -282,12 +282,69 @@ def set_mode(char: Character, mode: str) -> None:
         save_state(char, state)
 
 
+EVENT_STATE_KEYS = ("events_cleared", "event_cooldowns", "pending_event", "event_flags", "jealous_sulk_active")
+
+
+def merge_event_state(char: Character, patch: dict[str, Any]) -> dict[str, Any]:
+    """拡張機能から返されたイベント状態を state.json へ安全に反映する（docs/spec/10）。"""
+    state = load_state(char)
+    if not isinstance(patch, dict) or not patch:
+        return state
+    changed = False
+    for key in EVENT_STATE_KEYS:
+        if key not in patch:
+            continue
+        val = patch[key]
+        if key == "events_cleared" and isinstance(val, list):
+            merged: list[str] = list(state.get("events_cleared") or [])
+            for item in val:
+                s = str(item).strip()
+                if s and s not in merged:
+                    merged.append(s)
+            if merged != state.get("events_cleared"):
+                state["events_cleared"] = merged
+                changed = True
+        elif key == "event_cooldowns" and isinstance(val, dict):
+            cur = dict(state.get("event_cooldowns") or {})
+            for ck, cv in val.items():
+                try:
+                    cur[str(ck)] = float(cv)
+                except (TypeError, ValueError):
+                    continue
+            if cur != state.get("event_cooldowns"):
+                state["event_cooldowns"] = cur
+                changed = True
+        elif key == "event_flags" and isinstance(val, dict):
+            cur = dict(state.get("event_flags") or {})
+            for fk, fv in val.items():
+                if fv is None:
+                    cur.pop(str(fk), None)
+                else:
+                    cur[str(fk)] = fv
+            if cur != state.get("event_flags"):
+                state["event_flags"] = cur
+                changed = True
+        elif key == "pending_event":
+            if val is None or isinstance(val, dict):
+                if state.get("pending_event") != val:
+                    state["pending_event"] = val
+                    changed = True
+        elif key == "jealous_sulk_active":
+            b = bool(val)
+            if state.get("jealous_sulk_active") != b:
+                state["jealous_sulk_active"] = b
+                changed = True
+    if changed:
+        save_state(char, state)
+    return state
+
+
 def state_as_text(state: dict[str, Any]) -> str:
     if not state:
         return "（状態値なし）"
     lines = []
     for k, v in state.items():
-        if k in ("character_id", "character_name", "last_updated_iso"):
+        if k in ("character_id", "character_name", "last_updated_iso", "event_cooldowns", "pending_event"):
             continue
         lines.append(f"- {k}: {v}")
     return "\n".join(lines)

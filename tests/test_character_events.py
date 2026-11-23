@@ -1,0 +1,380 @@
+"""キャラクターイベント機構（docs/spec/10）と iroha_events Phase 1 のテスト。"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import random
+import shutil
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from ttl import characters, extensions, memory, surface
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+IROHA_EXT_SRC = REPO_ROOT / "extensions" / "iroha_events"
+
+
+def _load_iroha_module():
+    spec = importlib.util.spec_from_file_location("test_iroha_events_mod", IROHA_EXT_SRC / "main.py")
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_shaper_strips_event_tags_and_records_them():
+    captured: list[str] = []
+    shaper = surface.Shaper(
+        room_id="dm:nanakiba_iroha",
+        turn_id="t1",
+        speaker="nanakiba_iroha",
+        speaker_name="虹牙 いろは",
+        mode="casual_banter",
+        modes={"casual_banter": {"joy": 0.6, "anger": 0.0, "sorrow": 0.0, "fun": 0.75},
+               "jealous_sulk": {"joy": 0.05, "anger": 0.55, "sorrow": 0.45, "fun": 0.05}},
+        on_event=captured.append,
+    )
+    recs = shaper.feed("[EV: jealous][MODE: jealous_sulk]画面、見えちゃったんだけど。浮気したでしょ……ばか。\n")
+    recs += shaper.finish()
+    speech_text = "".join(r["text"] for r in recs if r["type"] == "speech")
+    assert "[EV:" not in speech_text
+    assert "[MODE:" not in speech_text
+    assert "浮気したでしょ" in speech_text
+    assert shaper.event_tags == ["jealous"]
+    assert captured == ["jealous"]
+    assert shaper.mode == "jealous_sulk"
+
+
+def test_memory_merge_event_state(tmp_path: Path):
+    char_root = characters.scaffold(tmp_path, "nanakiba_iroha", "虹牙 いろは", "mock")
+    char = characters.load_character(char_root)
+    assert char is not None
+
+    st = memory.merge_event_state(
+        char,
+        {
+            "events_cleared": ["intro_tuskbatch"],
+            "event_cooldowns": {"gamerseye_peek_last_ts": 1234.5},
+            "pending_event": {"id": "gamerseye_peek", "phase": "ask", "turns": 0},
+            "event_flags": {"k1": True, "k2": "v"},
+            "jealous_sulk_active": True,
+        },
+    )
+    assert st["events_cleared"] == ["intro_tuskbatch"]
+    assert st["event_cooldowns"]["gamerseye_peek_last_ts"] == 1234.5
+    assert st["pending_event"]["id"] == "gamerseye_peek"
+    assert st["event_flags"] == {"k1": True, "k2": "v"}
+    assert st["jealous_sulk_active"] is True
+
+    # Dedupe events_cleared and delete flag with None
+    st2 = memory.merge_event_state(
+        char,
+        {
+            "events_cleared": ["intro_tuskbatch", "name_unlock"],
+            "pending_event": None,
+            "event_flags": {"k1": None},
+            "jealous_sulk_active": False,
+        },
+    )
+    assert st2["events_cleared"] == ["intro_tuskbatch", "name_unlock"]
+    assert st2["pending_event"] is None
+    assert st2["event_flags"] == {"k2": "v"}
+    assert st2["jealous_sulk_active"] is False
+
+
+def test_extension_host_loads_iroha_events_and_scopes_speakers(tmp_path: Path):
+    ext_base = tmp_path / "extensions"
+    shutil.copytree(IROHA_EXT_SRC, ext_base / "iroha_events")
+
+    host = extensions.ExtensionHost.load(ext_base, ["iroha_events"])
+    assert "iroha_events" in host.modules
+    assert not host.problems
+
+    # Non-Iroha speaker should be skipped
+    res_hiro = host.on_before_turn({
+        "room_id": "dm:hiro_personal",
+        "room_kind": "private",
+        "speaker": "hiro_personal",
+        "state": {"affection": 0.5, "private_mode_unlocked": False},
+        "user_messages": [{"kind": "user", "text": "おはよう"}],
+        "is_heartbeat": False,
+    })
+    assert res_hiro["prompt_notes"] == []
+
+    # Iroha at affection 0.50 with private_mode_unlocked=False triggers name_unlock_serious
+    res_iroha = host.on_before_turn({
+        "room_id": "dm:nanakiba_iroha",
+        "room_kind": "private",
+        "speaker": "nanakiba_iroha",
+        "state": {"affection": 0.50, "private_mode_unlocked": False},
+        "user_messages": [{"kind": "user", "text": "今日も話そ"}],
+        "is_heartbeat": False,
+    })
+    assert res_iroha["mode"] == "name_unlock_serious"
+    assert any("名前呼び解禁" in n for n in res_iroha["prompt_notes"])
+
+
+def test_iroha_intro_tuskbatch_flow():
+    mod = _load_iroha_module()
+    ext = mod.IrohaEventsExtension(observer=lambda _cfg: {"titles": [], "images": []})
+
+    # Turn 1 after_turn: multiple files edited -> schedules intro_tuskbatch
+    after1 = ext.on_after_turn({
+        "speaker": "nanakiba_iroha",
+        "state": {"affection": 0.20, "events_cleared": []},
+        "touched_files": ["a.py", "b.py"],
+        "tool_names": ["edit_file", "edit_file"],
+        "event_tags": [],
+        "interrupted": False,
+    })
+    pending = after1["state_patch"]["pending_event"]
+    assert pending["id"] == "intro_tuskbatch"
+    assert pending["phase"] == "offer"
+
+    # Turn 2 before_turn: injects /tuskbatch onboarding prompt
+    before2 = ext.on_before_turn({
+        "room_kind": "private",
+        "speaker": "nanakiba_iroha",
+        "state": {"affection": 0.20, "pending_event": pending, "events_cleared": []},
+        "user_messages": [{"kind": "user", "text": "やっと終わった〜"}],
+        "is_heartbeat": False,
+    })
+    assert "/tuskbatch" in before2["prompt_note"]
+    pending2 = before2["state_patch"]["pending_event"]
+    assert pending2["phase"] == "offered"
+
+    # Turn 3 before_turn + after_turn: user tries /tuskbatch -> clears & awards affection
+    before3 = ext.on_before_turn({
+        "room_kind": "private",
+        "speaker": "nanakiba_iroha",
+        "state": {"affection": 0.20, "pending_event": pending2, "events_cleared": []},
+        "user_messages": [{"kind": "user", "text": "/tuskbatch って何？"}],
+        "is_heartbeat": False,
+    })
+    assert "intro_tuskbatch" in before3["state_patch"]["events_cleared"]
+    assert before3["state_patch"]["pending_event"] is None
+
+    after3 = ext.on_after_turn({
+        "speaker": "nanakiba_iroha",
+        "state": {
+            "affection": 0.20,
+            "events_cleared": ["intro_tuskbatch"],
+            "event_flags": before3["state_patch"]["event_flags"],
+        },
+        "touched_files": [],
+        "tool_names": [],
+        "event_tags": [],
+        "interrupted": False,
+    })
+    assert after3["state_deltas"]["affection"] == pytest.approx(0.03)
+    assert after3["state_patch"]["event_flags"]["tuskbatch_bonus_pending"] is None
+
+
+def test_iroha_gamerseye_jealous_and_comfort_recovery():
+    mod = _load_iroha_module()
+    fake_png = ("image/png", b"\x89PNG\r\n\x1a\nFAKE")
+    ext = mod.IrohaEventsExtension(
+        observer=lambda _cfg: {"titles": ["ホロライブ切り抜き - YouTube"], "images": [fake_png]},
+        now_fn=lambda: 100_000.0,
+        rng=random.Random(0),
+    )
+
+    # Step 1: Heartbeat organically asks to peek desktop
+    state: dict[str, Any] = {
+        "affection": 0.40,
+        "private_mode_unlocked": True,
+        "events_cleared": ["milestone_lv2", "name_unlock"],
+        "event_cooldowns": {},
+    }
+    b1 = ext.on_before_turn({
+        "room_kind": "private",
+        "speaker": "nanakiba_iroha",
+        "state": state,
+        "user_messages": [{"kind": "heartbeat", "text": "ping"}],
+        "is_heartbeat": True,
+    })
+    assert b1["state_patch"]["pending_event"]["id"] == "gamerseye_peek"
+    assert b1["state_patch"]["pending_event"]["phase"] == "ask"
+    assert "デスクトップ見ていい" in b1["prompt_note"]
+
+    # Step 2: User agrees -> read-only observe -> jealous_sulk triggered + image attached
+    state["pending_event"] = b1["state_patch"]["pending_event"]
+    b2 = ext.on_before_turn({
+        "room_kind": "private",
+        "speaker": "nanakiba_iroha",
+        "state": state,
+        "user_messages": [{"kind": "user", "text": "いいよ、見てみな"}],
+        "is_heartbeat": False,
+    })
+    assert b2["mode"] == "jealous_sulk"
+    assert b2["images"] == [fake_png]
+    assert b2["state_patch"]["jealous_sulk_active"] is True
+    assert b2["state_patch"]["pending_event"]["phase"] == "sulk"
+
+    # Step 3: 1st comfort ("ごめん") -> still sulking (1/2)
+    state["pending_event"] = b2["state_patch"]["pending_event"]
+    b3 = ext.on_before_turn({
+        "room_kind": "private",
+        "speaker": "nanakiba_iroha",
+        "state": state,
+        "user_messages": [{"kind": "user", "text": "ごめんって！"}],
+        "is_heartbeat": False,
+    })
+    assert b3["mode"] == "jealous_sulk"
+    assert b3["state_patch"]["pending_event"]["comfort"] == 1
+
+    # Step 4: 2nd comfort (/pat) -> recovers to blush + awards +0.08 affection in after_turn
+    state["pending_event"] = b3["state_patch"]["pending_event"]
+    b4 = ext.on_before_turn({
+        "room_kind": "private",
+        "speaker": "nanakiba_iroha",
+        "state": state,
+        "user_messages": [{"kind": "action", "text": "（頭を撫でられた）"}],
+        "is_heartbeat": False,
+    })
+    assert b4["mode"] == "blush"
+    assert b4["state_patch"]["jealous_sulk_active"] is False
+    assert b4["state_patch"]["pending_event"] is None
+
+    state["event_flags"] = b4["state_patch"]["event_flags"]
+    a4 = ext.on_after_turn({
+        "speaker": "nanakiba_iroha",
+        "state": state,
+        "touched_files": [],
+        "tool_names": [],
+        "event_tags": [],
+        "interrupted": False,
+    })
+    assert a4["state_deltas"]["affection"] == pytest.approx(0.08)
+
+
+def test_iroha_gamerseye_normal_work_and_llm_vision_jealous():
+    mod = _load_iroha_module()
+    ext = mod.IrohaEventsExtension(
+        observer=lambda _cfg: {"titles": ["Visual Studio Code"], "images": []},
+        now_fn=lambda: 200_000.0,
+    )
+    state: dict[str, Any] = {
+        "affection": 0.40,
+        "private_mode_unlocked": True,
+        "events_cleared": ["milestone_lv2", "name_unlock"],
+    }
+    # Explicit peek request skips ask phase
+    b1 = ext.on_before_turn({
+        "room_kind": "private",
+        "speaker": "nanakiba_iroha",
+        "state": state,
+        "user_messages": [{"kind": "user", "text": "デスクトップ見ていいよ"}],
+        "is_heartbeat": False,
+    })
+    assert b1["state_patch"]["pending_event"]["phase"] == "peek_eval"
+    assert "Visual Studio Code" in b1["prompt_note"]
+
+    # Case A: LLM emits [EV: peek_ok] -> normal work completion +0.04
+    state["pending_event"] = b1["state_patch"]["pending_event"]
+    a_ok = ext.on_after_turn({
+        "speaker": "nanakiba_iroha",
+        "state": state,
+        "touched_files": [],
+        "tool_names": [],
+        "event_tags": ["peek_ok"],
+        "interrupted": False,
+    })
+    assert a_ok["state_patch"]["pending_event"] is None
+    assert a_ok["state_deltas"]["affection"] == pytest.approx(0.04)
+
+    # Case B: LLM sees another girl in screenshot and emits [EV: jealous] -> enters sulk
+    a_j = ext.on_after_turn({
+        "speaker": "nanakiba_iroha",
+        "state": state,
+        "touched_files": [],
+        "tool_names": [],
+        "event_tags": ["jealous"],
+        "interrupted": False,
+    })
+    assert a_j["mode"] == "jealous_sulk"
+    assert a_j["state_patch"]["jealous_sulk_active"] is True
+    assert a_j["state_patch"]["pending_event"]["phase"] == "sulk"
+
+
+def test_iroha_name_unlock_completes_on_private_mode():
+    mod = _load_iroha_module()
+    ext = mod.IrohaEventsExtension()
+    a1 = ext.on_after_turn({
+        "speaker": "nanakiba_iroha",
+        "state": {
+            "affection": 0.60,
+            "private_mode_unlocked": True,
+            "events_cleared": [],
+            "pending_event": {"id": "name_unlock_serious", "phase": "ask", "turns": 1},
+        },
+        "touched_files": [],
+        "tool_names": [],
+        "event_tags": [],
+        "interrupted": False,
+    })
+    assert "name_unlock" in a1["state_patch"]["events_cleared"]
+    assert a1["state_patch"]["pending_event"] is None
+
+
+async def test_kernel_runs_extension_before_and_after_turn(kernel, paths):
+    from ttl.adapters import mock
+
+    ext_dir = paths.extensions / "probe_ext"
+    ext_dir.mkdir(parents=True, exist_ok=True)
+    (ext_dir / "extension.json").write_text(
+        json.dumps({
+            "extension_id": "probe_ext",
+            "kind": "module",
+            "entry": "main.py",
+            "speakers": ["nanakiba_iroha"],
+            "core_compatibility": {"ttl_surface_schema": 1},
+        }),
+        encoding="utf-8",
+    )
+    (ext_dir / "main.py").write_text(
+        """
+seen = {}
+def on_before_turn(ctx):
+    seen["before"] = ctx["speaker"]
+    return {
+        "prompt_note": "【イベントテスト】プロット指示",
+        "mode": "jealous_sulk",
+        "state_patch": {"pending_event": {"id": "test_ev", "phase": "active"}},
+    }
+def on_after_turn(ctx):
+    seen["after_tags"] = list(ctx.get("event_tags") or [])
+    return {
+        "state_patch": {"pending_event": None, "events_cleared": ["test_ev"]},
+        "state_deltas": {"affection": 0.05},
+    }
+""",
+        encoding="utf-8",
+    )
+    kernel.ext = extensions.ExtensionHost.load(paths.extensions, ["probe_ext"])
+    char = kernel.registry.get("nanakiba_iroha")
+    assert char is not None
+    state0 = memory.load_state(char)
+    state0["affection"] = 0.40
+    memory.save_state(char, state0)
+
+    mock.SCRIPT.append("[EV: done]テスト返答だよ")
+    await kernel.post("dm:nanakiba_iroha", "やっほー")
+    await kernel.wait("dm:nanakiba_iroha")
+
+    st = memory.load_state(char)
+    assert "test_ev" in (st.get("events_cleared") or [])
+    assert st.get("pending_event") is None
+    assert st["affection"] >= 0.45
+    mod = kernel.ext.modules["probe_ext"]
+    assert mod.seen["before"] == "nanakiba_iroha"
+    assert mod.seen["after_tags"] == ["done"]
+    # Prompt note was injected into session input and [EV: done] was stripped from history
+    sess = kernel.sessions[("dm:nanakiba_iroha", "nanakiba_iroha", "chat")].session
+    assert "【イベントテスト】プロット指示" in sess.received[-1]
+    hist = kernel.rooms.history("dm:nanakiba_iroha")
+    assert "[EV:" not in hist[-1]["text"]
+    assert "テスト返答だよ" in hist[-1]["text"]
