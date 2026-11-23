@@ -1,11 +1,11 @@
-"""Windows 用の配布物を Linux から作る（署名なし）。標準ライブラリだけ。
+"""Windows 用の配布物を Linux または Windows から作る（署名なし）。標準ライブラリだけ。
 
     python scripts/build_windows.py                 # zip とインストーラーの両方
     python scripts/build_windows.py --no-installer  # zip だけ（makensis が無い時もこうなる）
 
-要るもの（Ubuntu の例）:
-    apt install mingw-w64 nsis
-    rustup target add x86_64-pc-windows-gnu
+要るもの:
+    Linux クロスビルド: apt install mingw-w64 nsis && rustup target add x86_64-pc-windows-gnu
+    Windows ネイティブ: Rust (x86_64-pc-windows-msvc) + Python 3.11+（makensis が無ければ zip のみ）
     ネット: api.nuget.org（Windows 用 Python）、pypi.org（依存の win_amd64 wheel）、crates.io、registry.npmjs.org（Monaco）
 
 できるもの（dist/）:
@@ -41,7 +41,8 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 PY_VERSION = "3.13.17"
 PY_TAG = "313"
-TARGET = "x86_64-pc-windows-gnu"
+DEFAULT_TARGET = "x86_64-pc-windows-msvc" if os.name == "nt" else "x86_64-pc-windows-gnu"
+TARGET = DEFAULT_TARGET
 DIST = REPO / "dist"
 APP = DIST / "Tusk_ToxicLove"
 CACHE = DIST / "_cache"
@@ -149,9 +150,12 @@ def installer(version: str) -> Path | None:
 
 
 def main() -> int:
+    global TARGET
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--no-installer", action="store_true", help="zip だけ作る")
+    ap.add_argument("--target", default=DEFAULT_TARGET, help=f"Rust ターゲット（既定: {DEFAULT_TARGET}）")
     opts = ap.parse_args()
+    TARGET = opts.target
     version = json.loads((REPO / "src-tauri" / "tauri.conf.json").read_text(encoding="utf-8"))["version"]
 
     core = DIST / "_core"
@@ -167,7 +171,11 @@ def main() -> int:
         run(sys.executable, "scripts/fetch_monaco.py")
     gui = cargo(REPO / "src-tauri", "--features", "tauri/custom-protocol")
     shutil.copy2(gui / "tusk-toxiclove.exe", APP)
-    shutil.copy2(gui / "WebView2Loader.dll", APP)
+    wv2 = gui / "WebView2Loader.dll"
+    if not wv2.is_file():
+        wv2 = next((p for p in gui.glob("build/webview2-com-sys-*/out/x64/WebView2Loader.dll") if p.is_file()), wv2)
+    if wv2.is_file():
+        shutil.copy2(wv2, APP)
     launcher = cargo(REPO / "scripts" / "ttl-core-launcher",
                      env={"TTL_CORE_PAYLOAD": str(payload), "TTL_CORE_PAYLOAD_ID": payload_id})
     shutil.copy2(launcher / "ttl-core.exe", APP)
