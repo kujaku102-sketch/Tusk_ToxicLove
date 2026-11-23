@@ -102,8 +102,37 @@ def python_deps(lib: Path) -> None:
     shutil.rmtree(lib / "bin", ignore_errors=True)  # Linux 用の起動スクリプトは要らない
 
 
+def _msvc_env() -> dict[str, str]:
+    """Windows で link.exe が PATH に無ければ Visual Studio BuildTools の vcvars64.bat を自動で取り込む。"""
+    if os.name != "nt" or "msvc" not in TARGET or shutil.which("link.exe"):
+        return {}
+    candidates = [
+        Path(r"C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\VC\Auxiliary\Build\vcvars64.bat"),
+        Path(r"C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat"),
+        Path(r"C:\Program Files\Microsoft Visual Studio\2022\Professional\VC\Auxiliary\Build\vcvars64.bat"),
+        Path(r"C:\Program Files\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat"),
+    ]
+    vcvars = next((p for p in candidates if p.is_file()), None)
+    if vcvars is None:
+        return {}
+    out = subprocess.check_output(
+        ["cmd", "/d", "/s", "/c", f'"{vcvars}" >nul && set'],
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    env: dict[str, str] = {}
+    for line in out.splitlines():
+        if "=" in line:
+            k, v = line.split("=", 1)
+            if k:
+                env[k] = v
+    return env
+
+
 def cargo(crate: Path, *extra: str, env: dict[str, str] | None = None) -> Path:
-    run("cargo", "build", "--release", "--target", TARGET, *extra, cwd=crate, env=env)
+    merged = {**_msvc_env(), **(env or {})}
+    run("cargo", "build", "--release", "--target", TARGET, *extra, cwd=crate, env=merged or None)
     return crate / "target" / TARGET / "release"
 
 
