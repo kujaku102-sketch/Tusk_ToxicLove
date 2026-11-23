@@ -55,7 +55,7 @@ Core.onEvent = (ev, d) => {
   if (ev === "turn.start") {
     state.busy.add(rid);
     const name = charName(d.speaker);
-    const { row, col } = msgRow(d.speaker, name, "char live");
+    const { row, col } = msgRow(d.speaker, name, "char live", rid);
     // 返事は1本にまとまるまで見せない（表面ログの細切れが並ばないように）。それまでは「入力中」の点
     const dots = el("div", "bubble typing-bubble");
     dots.append(el("i"), el("i"), el("i"));
@@ -65,14 +65,14 @@ Core.onEvent = (ev, d) => {
   } else if (ev === "speech.chunk") {
     const t = state.live.get(d.turn_id);
     if (t && d.text) t.chunks.push(d.text);  // 溜めるだけ。turn.end で履歴から1本で描く
-    noteEmo(rid, d.voice_emotion);
+    noteEmo(rid, d.voice_emotion, d.speaker);
     if (rid !== state.current && d.text) state.unread.set(rid, (state.unread.get(rid) || 0) + 1);
   } else if (ev === "surface.cancel") {
     const t = state.live.get(d.turn_id);
     if (t) {
       // 止めた時は、そこまでに話した分を1本で出す
       const said = t.chunks.join("");
-      if (said) t.dots.replaceWith(el("div", "bubble", said)); else t.dots.remove();
+      if (said) t.dots.replaceWith(bubble(said)); else t.dots.remove();
       t.el.classList.add("cut");
       t.col.append(cutMark());
     }

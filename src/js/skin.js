@@ -6,7 +6,7 @@
 const skin = {
   name: "",
   gui: { theme: null, danmaku: true, fx: { crt: true, tint: true, bubbles: true } },
-  emo: new Map(),  // room_id -> {joy, anger, sorrow, fun}
+  emo: new Map(),  // room_id -> {joy, anger, sorrow, fun}（個チャ）／ "room_id|キャラID" -> 同（グループはメンバーごと）
 };
 
 const reducedMotion = window.matchMedia ? window.matchMedia("(prefers-reduced-motion: reduce)") : { matches: false };
@@ -235,17 +235,30 @@ function setupEmo() {
   box.replaceChildren(...EMO_KEYS.map(([k, c]) => { const i = el("i"); i.dataset.k = k; i.style.setProperty("--c", c); return i; }));
 }
 
-function noteEmo(roomId, v) {
+function noteEmo(roomId, v, speaker) {
   if (!v) return;
-  skin.emo.set(roomId, v);
+  skin.emo.set(isGroup(roomId) && speaker ? `${roomId}|${speaker}` : roomId, v);
   if (roomId === state.current) renderEmo();
 }
 
+const emoTitle = (v) => EMO_KEYS.map(([k]) => `${k} ${(v[k] || 0).toFixed(2)}`).join("  ");
+function fillEmo(box, v) {
+  for (const i of box.children) i.style.setProperty("--v", `${Math.round((v[i.dataset.k] || 0) * 100)}%`);
+}
+
+// 個チャはヘッダーに1本。グループは1本を出さず、メンバーの名札ごとに小さく出す
 function renderEmo() {
   const box = $("emo");
-  const v = skin.emo.get(state.current);
+  const group = isGroup();
+  const v = group ? null : skin.emo.get(state.current);
   box.classList.toggle("on", !!v);
-  if (!v) return;
-  box.title = EMO_KEYS.map(([k]) => `${k} ${(v[k] || 0).toFixed(2)}`).join("  ");
-  for (const i of box.children) i.style.setProperty("--v", `${Math.round((v[i.dataset.k] || 0) * 100)}%`);
+  if (v) { box.title = emoTitle(v); fillEmo(box, v); }
+  if (!group) return;
+  for (const b of $("members").querySelectorAll(".member[data-cid]")) {
+    const mv = skin.emo.get(`${state.current}|${b.dataset.cid}`);
+    const m = b.querySelector(".memo");
+    m.classList.toggle("on", !!mv);
+    b.title = `@${charName(b.dataset.cid)}` + (mv ? "  " + emoTitle(mv) : "");
+    if (mv) fillEmo(m, mv);
+  }
 }
