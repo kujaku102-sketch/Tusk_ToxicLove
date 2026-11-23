@@ -797,6 +797,9 @@ class Kernel:
             mode=str(state.get("current_mode") or "default"), modes=char.emotion_modes,
             tag_deltas=char.meta.get("emotion_tags"), extra_filters=char.surface_filters,
             on_mode=lambda m: memory.set_mode(char, m),
+            initial_emotion=state.get("voice_emotion"),
+            on_emotion=lambda e: memory.save_voice_emotion(char, e),
+            on_state_delta=lambda d: memory.apply_state_deltas(char, d),
         )
         self.surface.write({"type": "turn_start", "room_id": room.room_id, "turn_id": turn_id,
                             "speaker": char.character_id, "speaker_name": char.display_name})

@@ -210,10 +210,47 @@ def save_state(char: Character, state: dict[str, Any]) -> None:
     for k in STATE_RANGE_KEYS:
         if k in state:
             state[k] = round(clamp01(state[k]), 4)
+    ve = state.get("voice_emotion")
+    if isinstance(ve, dict):
+        state["voice_emotion"] = {
+            k: round(clamp01(ve.get(k, 0.0)), 3)
+            for k in ("joy", "anger", "sorrow", "fun")
+            if k in ve
+        }
     state["last_updated_iso"] = datetime.now().astimezone().isoformat(timespec="seconds")
     tmp = char.state_file.with_suffix(".tmp")
     tmp.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
     tmp.replace(char.state_file)
+
+
+def save_voice_emotion(char: Character, emo: dict[str, float]) -> None:
+    """連続的な発声感情4値（0.0〜1.0）を state.json に引き継ぐ。"""
+    state = load_state(char)
+    state["voice_emotion"] = {
+        k: round(clamp01(emo.get(k, 0.0)), 3) for k in ("joy", "anger", "sorrow", "fun")
+    }
+    save_state(char, state)
+
+
+def apply_state_deltas(char: Character, ops: dict[str, tuple[str, float]]) -> dict[str, Any]:
+    """会話由来の状態値デルタ（+/- / =）を 0.0〜1.0 の範囲だけで反映する。"""
+    state = load_state(char)
+    changed = False
+    for k, (op, val) in ops.items():
+        if k not in STATE_RANGE_KEYS:
+            continue
+        cur = float(state.get(k) or 0.0)
+        if op == "+":
+            nxt = cur + val
+        elif op == "-":
+            nxt = cur - val
+        else:
+            nxt = val
+        state[k] = round(clamp01(nxt), 4)
+        changed = True
+    if changed:
+        save_state(char, state)
+    return state
 
 
 def on_user_input(char: Character, template_meta: Optional[dict[str, Any]] = None) -> dict[str, Any]:

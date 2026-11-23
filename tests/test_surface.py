@@ -71,3 +71,59 @@ def test_long_sentence_without_period_streams_early():
     for piece in ["ねえねえ聞いて、", "今日ね、配信で", "めっちゃ面白いことがあってね、", "コメント欄が"]:
         out += s.feed(piece)
     assert speech(out), "句点がなくても、たまったら途中で流す"
+
+
+def test_delta_emotion_and_state_tags_continuous_0_to_1():
+    saved_emo = []
+    saved_state = []
+    s = Shaper(
+        room_id="dm:hiro",
+        turn_id="t2",
+        speaker="hiro",
+        speaker_name="広",
+        mode="s1_inquiry",
+        modes={"s1_inquiry": {"joy": 0.55, "anger": 0.0, "sorrow": 0.05, "fun": 0.65}},
+        initial_emotion={"joy": 0.2, "anger": 0.1, "sorrow": 0.7, "fun": 0.1},
+        on_emotion=saved_emo.append,
+        on_state_delta=saved_state.append,
+    )
+    out = s.feed("[EMO: joy+0.4, sorrow-0.5, affection+0.05, anxiety-0.4]プロデューサー、よかった。") + s.finish()
+    chunks = [r for r in out if r["type"] == "speech"]
+    assert "".join(c["text"] for c in chunks) == "プロデューサー、よかった。"
+    assert chunks[0]["voice_emotion"] == {"joy": 0.6, "anger": 0.1, "sorrow": 0.2, "fun": 0.1}
+    assert saved_emo[-1] == {"joy": 0.6, "anger": 0.1, "sorrow": 0.2, "fun": 0.1}
+    assert saved_state[-1] == {"affection": ("+", 0.05), "anxiety": ("-", 0.4)}
+
+
+async def test_kernel_persists_delta_emotion_and_state_across_turns(kernel):
+    from ttl import memory
+    from ttl.adapters import mock
+
+    iroha = kernel.registry.get("nanakiba_iroha")
+    st0 = memory.load_state(iroha)
+    st0["affection"] = 0.50
+    st0["anxiety"] = 0.80
+    st0["combat_focus"] = 0.10
+    st0["voice_emotion"] = {"joy": 0.40, "anger": 0.0, "sorrow": 0.30, "fun": 0.40}
+    memory.save_state(iroha, st0)
+
+    mock.SCRIPT.extend([
+        "[EMO: joy+0.35, sorrow-0.25][STATE: affection+0.08, anxiety-0.40, combat_focus+0.50]うん、すごく嬉しいよ！",
+        "[EMO: joy+0.50, affection-0.12]あはは、でもちょっと意地悪だなー。",
+    ])
+    await kernel.post("dm:nanakiba_iroha", "できたよ！")
+    await kernel.wait("dm:nanakiba_iroha")
+    st1 = memory.load_state(iroha)
+    assert st1["voice_emotion"]["joy"] == 0.75 and st1["voice_emotion"]["sorrow"] == 0.05
+    assert abs(st1["combat_focus"] - 0.60) < 1e-4
+    # 0.50 + 0.01 (on_user_input) + 0.08 (delta) = 0.59
+    assert abs(st1["affection"] - 0.59) < 1e-4
+    # 0.80 - 0.30 (reset_on_input) - 0.40 (delta) = 0.10
+    assert abs(st1["anxiety"] - 0.10) < 1e-4
+
+    await kernel.post("dm:nanakiba_iroha", "まあ適当だけどね")
+    await kernel.wait("dm:nanakiba_iroha")
+    st2 = memory.load_state(iroha)
+    assert st2["voice_emotion"]["joy"] == 1.0  # 0.75 + 0.50 -> 1.0 clamp01
+    # 0.59 + 0.01 - 0.12 = 0.48（会話次第で下がることもできる）
+    assert abs(st2["affection"] - 0.48) < 1e-4

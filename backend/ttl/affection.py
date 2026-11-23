@@ -35,7 +35,7 @@ import re
 import time
 from typing import Any, Optional
 
-DEFAULT_GROWTH = {"per_message": 0.01, "per_day_max": 0.05}
+DEFAULT_GROWTH = {"per_message": 0.01, "per_day_max": 0.0}
 DEFAULT_INITIAL = 0.3
 
 # ON にしたけど段階を書いていないキャラの、控えめな共通の段階。キャラの性格はペルソナのまま、距離の近さだけ動かす
@@ -109,13 +109,18 @@ def growth_rule(meta: dict[str, Any], template_meta: Optional[dict[str, Any]] = 
 
 
 def grow(state: dict[str, Any], rule: dict[str, float], now: Optional[float] = None) -> float:
-    """ユーザーが話しかけるたびに per_message だけ上げる。1日に上がるのは per_day_max まで。上がった量を返す。"""
+    """ユーザーが話しかけるたびに per_message だけ上げる。per_day_max > 0 の時だけ日次上限を掛け、0 以下は無制限（0.0〜1.0）。"""
     day = time.strftime("%Y-%m-%d", time.localtime(now or time.time()))
     if state.get("affection_day") != day:
         state["affection_day"] = day
         state["affection_day_gain"] = 0.0
-    room = max(0.0, float(rule["per_day_max"]) - float(state.get("affection_day_gain") or 0.0))
-    step = min(float(rule["per_message"]), room)
+    cap = float(rule.get("per_day_max") or 0.0)
+    per_msg = max(0.0, float(rule.get("per_message") or 0.0))
+    if cap > 0.0:
+        room = max(0.0, cap - float(state.get("affection_day_gain") or 0.0))
+        step = min(per_msg, room)
+    else:
+        step = per_msg
     if step <= 0:
         return 0.0
     cur = float(state.get("affection") or 0.0)

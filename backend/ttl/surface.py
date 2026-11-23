@@ -17,6 +17,8 @@ from . import errors
 
 # ------------------------------------------------------------------ ③ 感情
 
+VOICE_EMOTION_KEYS = ("joy", "anger", "sorrow", "fun")
+STATE_DELTA_KEYS = ("affection", "anxiety", "boredom", "combat_focus", "curiosity_wait")
 DEFAULT_BASE = {"joy": 0.5, "anger": 0.0, "sorrow": 0.0, "fun": 0.5}
 
 # 感情タグ → VoiceEmotion4 の補正（キャラの character.json の emotion_tags で上書き・追加できる）
@@ -35,6 +37,12 @@ def clamp01(v: float) -> float:
     return max(0.0, min(1.0, float(v)))
 
 
+def normalize_emotion(raw: Optional[dict[str, Any]]) -> Optional[dict[str, float]]:
+    if not isinstance(raw, dict) or not any(k in raw for k in VOICE_EMOTION_KEYS):
+        return None
+    return {k: round(clamp01(raw.get(k, DEFAULT_BASE[k])), 3) for k in VOICE_EMOTION_KEYS}
+
+
 def compute_emotion(
     mode: str,
     tag: Optional[str],
@@ -48,12 +56,53 @@ def compute_emotion(
         deltas = {**DEFAULT_TAG_DELTAS, **(tag_deltas or {})}
         for k, dv in deltas.get(tag, {}).items():
             base[k] = base.get(k, 0.0) + dv
-    return {k: round(clamp01(base.get(k, 0.0)), 3) for k in ("joy", "anger", "sorrow", "fun")}
+    return {k: round(clamp01(base.get(k, 0.0)), 3) for k in VOICE_EMOTION_KEYS}
+
+
+_KV_OP_RE = re.compile(r"([A-Za-z_]+)\s*([+\-=＋－＝])\s*([+-]?\d+(?:\.\d+)?)")
+_LEGACY_TAG_RE = re.compile(r"^[A-Za-z0-9_\-]+$")
+
+
+def parse_delta_tag(raw: str) -> tuple[dict[str, tuple[str, float]], Optional[str]]:
+    """`joy+0.15, sorrow-0.2, affection+0.03` や `joy=0.8` を (ops, None) に分解。
+    数値指定が無くて単一識別子なら従来のタグ名 ( {}, "RAGE_BURST" ) として返す。
+    """
+    ops: dict[str, tuple[str, float]] = {}
+    for key, op, num in _KV_OP_RE.findall(raw or ""):
+        k = key.strip().lower()
+        if k not in VOICE_EMOTION_KEYS and k not in STATE_DELTA_KEYS:
+            continue
+        norm_op = "+" if op in ("+", "＋") else ("-" if op in ("-", "－") else "=")
+        try:
+            ops[k] = (norm_op, float(num))
+        except ValueError:
+            continue
+    if ops:
+        return ops, None
+    s = (raw or "").strip()
+    if _LEGACY_TAG_RE.match(s):
+        return {}, s.upper()
+    return {}, None
+
+
+def apply_emotion_ops(base: dict[str, float], ops: dict[str, tuple[str, float]]) -> dict[str, float]:
+    """現在の感情4値へ相対増減（+/-）または直接指定（=）を適用し、0.0〜1.0 に収める。"""
+    out = {k: float(base.get(k, DEFAULT_BASE[k])) for k in VOICE_EMOTION_KEYS}
+    for k, (op, val) in ops.items():
+        if k not in VOICE_EMOTION_KEYS:
+            continue
+        if op == "+":
+            out[k] = out[k] + val
+        elif op == "-":
+            out[k] = out[k] - val
+        else:
+            out[k] = val
+    return {k: round(clamp01(out[k]), 3) for k in VOICE_EMOTION_KEYS}
 
 
 # ------------------------------------------------------------------ ① 整形・フィルタ
 
-TAG_RE = re.compile(r"\[(EMO|MODE)\s*[:：]\s*([A-Za-z0-9_\-]+)\s*\]")
+TAG_RE = re.compile(r"\[(EMO|MODE|STATE)\s*[:：]\s*([^\]]+)\]")
 GROWTH_RE = re.compile(r"\[GROWTH_[A-Z_]+\s*[:：][^\]]*\]")
 URL_RE = re.compile(r"https?://[^\s　」』）)\]]+")
 MD_INLINE_RE = re.compile(r"(\*\*|__|~~|`)")
@@ -93,6 +142,9 @@ class Shaper:
         tag_deltas: Optional[dict[str, dict[str, float]]] = None,
         extra_filters: Optional[list[dict[str, str]]] = None,
         on_mode: Optional[Callable[[str], None]] = None,
+        initial_emotion: Optional[dict[str, float]] = None,
+        on_emotion: Optional[Callable[[dict[str, float]], None]] = None,
+        on_state_delta: Optional[Callable[[dict[str, tuple[str, float]]], None]] = None,
     ):
         self.room_id = room_id
         self.turn_id = turn_id
@@ -103,6 +155,9 @@ class Shaper:
         self.tag_deltas = tag_deltas or {}
         self.extra_filters = [(re.compile(f["pattern"]), f.get("replace", "")) for f in (extra_filters or [])]
         self.on_mode = on_mode
+        self.on_emotion = on_emotion
+        self.on_state_delta = on_state_delta
+        self.emotion: Optional[dict[str, float]] = normalize_emotion(initial_emotion)
         self.tag: Optional[str] = None
         self.raw = ""            # まだ整形していない生テキスト
         self.clean = ""          # 整形済みでまだ分割していない文字
@@ -198,14 +253,42 @@ class Shaper:
         text = line
         for pat, rep in self.extra_filters:
             text = pat.sub(rep, text)
-        # 感情・モードのタグ
-        for kind, value in TAG_RE.findall(text):
-            if kind == "EMO":
-                self.tag = value.upper()
-            else:
-                self.mode = value
-                if self.on_mode:
-                    self.on_mode(value)
+        # 感情・状態・モードのタグ（相対増減 [EMO: joy+0.15, affection+0.03] / [STATE: anxiety-0.3] / 従来タグ全対応）
+        for kind, raw_value in TAG_RE.findall(text):
+            if kind in ("EMO", "STATE"):
+                ops, legacy = parse_delta_tag(raw_value)
+                if ops:
+                    voice_ops = {k: v for k, v in ops.items() if k in VOICE_EMOTION_KEYS}
+                    state_ops = {k: v for k, v in ops.items() if k in STATE_DELTA_KEYS}
+                    if voice_ops:
+                        cur = self.emotion if self.emotion is not None else compute_emotion(
+                            self.mode, self.tag, self.modes, self.tag_deltas
+                        )
+                        self.emotion = apply_emotion_ops(cur, voice_ops)
+                        self.tag = None
+                        if self.on_emotion:
+                            self.on_emotion(dict(self.emotion))
+                    if state_ops and self.on_state_delta:
+                        self.on_state_delta(state_ops)
+                elif legacy and kind == "EMO":
+                    self.tag = legacy
+                    if self.emotion is not None:
+                        deltas = {**DEFAULT_TAG_DELTAS, **self.tag_deltas}
+                        tag_ops = {k: ("+", dv) for k, dv in deltas.get(legacy, {}).items() if k in VOICE_EMOTION_KEYS}
+                        if tag_ops:
+                            self.emotion = apply_emotion_ops(self.emotion, tag_ops)
+                            if self.on_emotion:
+                                self.on_emotion(dict(self.emotion))
+            elif kind == "MODE":
+                value = raw_value.strip()
+                if value:
+                    self.mode = value
+                    if value in self.modes:
+                        self.emotion = compute_emotion(value, None, self.modes, self.tag_deltas)
+                        if self.on_emotion:
+                            self.on_emotion(dict(self.emotion))
+                    if self.on_mode:
+                        self.on_mode(value)
         text = TAG_RE.sub("", text)
         text = GROWTH_RE.sub("", text)
         # リンク・URL は添付へ
@@ -334,7 +417,11 @@ class Shaper:
             "breath_after": bool(text) and text[-1] in "、。！？!?…♡",
             "mode": self.mode,
             "emotion_tag": self.tag,
-            "voice_emotion": compute_emotion(self.mode, self.tag, self.modes, self.tag_deltas),
+            "voice_emotion": (
+                dict(self.emotion)
+                if self.emotion is not None
+                else compute_emotion(self.mode, self.tag, self.modes, self.tag_deltas)
+            ),
         }
 
     def _attachment(self, kind: str, preview: str, **extra: Any) -> dict[str, Any]:

@@ -45,14 +45,22 @@ def test_template_fallback_for_user_copy_without_levels():
 
 
 def test_growth_is_capped_per_day():
+    # 既定（per_day_max=0.0）は日次上限なしで 0.0〜1.0 まで素直に伸びる
     rule = affection.growth_rule(IROHA)
     st = {"affection": 0.12}
     now = time.time()
     for _ in range(20):
         affection.grow(st, rule, now)
-    assert abs(st["affection"] - 0.17) < 1e-6  # 1日 +0.05 まで
-    affection.grow(st, rule, now + 86400)
-    assert abs(st["affection"] - 0.18) < 1e-6  # 次の日はまた上がる
+    assert abs(st["affection"] - 0.32) < 1e-6
+
+    # 明示的に per_day_max > 0 を指定した時だけ日次上限が効く
+    capped_rule = {"per_message": 0.01, "per_day_max": 0.05}
+    st2 = {"affection": 0.12}
+    for _ in range(20):
+        affection.grow(st2, capped_rule, now)
+    assert abs(st2["affection"] - 0.17) < 1e-6
+    affection.grow(st2, capped_rule, now + 86400)
+    assert abs(st2["affection"] - 0.18) < 1e-6
 
 
 def test_mode_follows_level_but_not_other_modes():
@@ -197,7 +205,7 @@ def test_iroha_template_is_the_new_block_with_same_values():
     a = IROHA["affection"]
     assert a["enabled"] is True and a["initial"] == 0.12
     assert [x["min"] for x in a["levels"]] == [0.0, 0.30, 0.65]
-    assert a["growth"] == {"per_message": 0.01, "per_day_max": 0.05}
+    assert a["growth"] == {"per_message": 0.01, "per_day_max": 0.0}
     assert a["cheats"] == {"いろはだけのせんせー": 0.75}
     assert not any(k in IROHA for k in ("affection_levels", "affection_growth", "affection_cheats"))
 

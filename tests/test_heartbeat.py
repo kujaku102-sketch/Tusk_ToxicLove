@@ -308,3 +308,9 @@ def test_state_values_span_full_0_to_1_range():
     st_low = idle_state(12)  # boredom = 0.1
     v = hb.evaluate(RULE, st_low, time.time(), 60, Always(), hour=12)
     assert v.fire and st_low["boredom"] == 0.0
+
+    # 一時的な危機モード（s5_crisis）を通常戻り先（heartbeat_prev_mode）として上書きしない
+    st_crisis = {"current_mode": "s5_crisis", "anxiety": 0.9}
+    hb.apply_mode(st_crisis, "panic_cling", {"s5_crisis": {}, "panic_cling": {}, "s1_inquiry": {}})
+    assert st_crisis["current_mode"] == "panic_cling"
+    assert "heartbeat_prev_mode" not in st_crisis

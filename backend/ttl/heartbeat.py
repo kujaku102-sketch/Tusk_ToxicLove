@@ -187,6 +187,7 @@ def _idle_text(sec: float) -> str:
 
 
 ANXIETY_MODES = ("panic_cling", "quiet_cling", "tease_spook")
+_TRANSIENT_MODES = ANXIETY_MODES + ("s5_crisis",)
 
 
 def resolve_anxiety_mode(anxiety: float, current_mode: str = "", hour: Optional[int] = None) -> Optional[str]:
@@ -214,8 +215,8 @@ def evaluate(rule: dict[str, Any], state: dict[str, Any], now: float, dt: float 
 
     boredom = min(1.0, idle_min / max(1e-6, float(rule["minutes_to_max"]))) if last else 0.0
     state["boredom"] = round(boredom, 3)
-    # curiosity_wait：30分までは 0.1 まで、その後は半日で 1.0 に寄っていく（0.0〜1.0 範囲で制限なし）
-    cw = min(0.1, idle / 18000.0) if idle < 1800 else min(1.0, idle / 43200.0)
+    # curiosity_wait：放置12時間で 0.0〜1.0 へ滑らかに上がる（途中の 0.1 段差や 0.95 上限は置かない）
+    cw = min(1.0, idle / 43200.0) if last else 0.0
     state["curiosity_wait"] = round(cw, 3)
     per_hour = float(rule.get("anxiety_per_hour") or 0)
     if per_hour > 0 and last:
@@ -264,11 +265,12 @@ def mark_fired(state: dict[str, Any], verdict: Verdict, now: float) -> None:
 
 
 def apply_mode(state: dict[str, Any], mode: Optional[str], known_modes: Any) -> None:
-    """不安のモードを current_mode に乗せる（キャラが持っているモードだけ）。元のモードは覚えておく。"""
+    """不安のモードを current_mode に乗せる（キャラが持っているモードだけ）。元の通常モードを覚えておく。"""
     if not mode or mode not in (known_modes or {}) or state.get("current_mode") == mode:
         return
-    if state.get("current_mode") not in ANXIETY_MODES:
-        state["heartbeat_prev_mode"] = state.get("current_mode")
+    cur = str(state.get("current_mode") or "")
+    if "heartbeat_prev_mode" not in state and cur not in _TRANSIENT_MODES:
+        state["heartbeat_prev_mode"] = cur
     state["current_mode"] = mode
 
 
