@@ -314,3 +314,70 @@ def test_state_values_span_full_0_to_1_range():
     hb.apply_mode(st_crisis, "panic_cling", {"s5_crisis": {}, "panic_cling": {}, "s1_inquiry": {}})
     assert st_crisis["current_mode"] == "panic_cling"
     assert "heartbeat_prev_mode" not in st_crisis
+
+
+def test_memory_recall_picks_and_deduplicates_with_privacy(tmp_path):
+    char_root = tmp_path / "char"
+    (char_root / "long_term_memory" / "people" / "文豪").mkdir(parents=True)
+    (char_root / "long_term_memory" / "projects").mkdir(parents=True)
+    (char_root / "focus_cache").mkdir(parents=True)
+
+    (char_root / "long_term_memory" / "people" / "文豪" / "diary_log.md").write_text(
+        "# 日記\n\n## 2026-11-21 プリンの約束\n画面テストのお礼に固めプリンをおごってもらう約束をした。絶対忘れないからね。\n",
+        encoding="utf-8",
+    )
+    (char_root / "long_term_memory" / "projects" / "public_note.md").write_text(
+        "# 知識\n\n## カードゲーム企画\nSiege÷Zeke の7色チュートリアル台本と盤面演出をみんなで詰めていた。\n",
+        encoding="utf-8",
+    )
+    (char_root / "focus_cache" / "current_focus.md").write_text(
+        "# Focus\n\n## 進行中の制作\nTTL の Webhook 連携と立ち絵ランタイムの動作確認を続けているところ。\n",
+        encoding="utf-8",
+    )
+
+    rule = {"memory_recall": True, "memory_recall_prob": 1.0}
+    # 未解禁（private_unlocked=False）では people/ 配下の私的日記を拾わない
+    st_pub = {}
+    seen_pub = set()
+    for i in range(6):
+        rec = hb.pick_recall_snippet(char_root, st_pub, rule=rule, rng=random.Random(i), private_unlocked=False)
+        assert rec is not None
+        seen_pub.add(rec["id"])
+    assert not any("people/" in x for x in seen_pub)
+
+    # 解禁済み（private_unlocked=True）では日記も拾い、重複回避で順に回る
+    st_priv = {}
+    r1 = hb.pick_recall_snippet(char_root, st_priv, rule=rule, rng=random.Random(1), private_unlocked=True, target="文豪")
+    r2 = hb.pick_recall_snippet(char_root, st_priv, rule=rule, rng=random.Random(1), private_unlocked=True, target="文豪")
+    assert r1 is not None and r2 is not None and r1["id"] != r2["id"]
+    assert len(st_priv["heartbeat_recent_recalls"]) == 2
+
+    # panic_cling 中は思い出を混ぜない
+    assert hb.pick_recall_snippet(char_root, st_priv, rule=rule, mode="panic_cling", rng=random.Random(1), private_unlocked=True) is None
+
+    # ping_text に自然に組み込まれる
+    txt = hb.ping_text(hb.Verdict(True, "fire", directive="様子を覗く"), recall=r1)
+    assert hb.PING_TAG in txt and r1["title"] in txt
+
+
+async def test_kernel_heartbeat_includes_recalled_memory(kernel):
+    iroha = _make_idle(kernel, "nanakiba_iroha", 180)
+    st = memory.load_state(iroha)
+    st["private_mode_unlocked"] = True
+    st["active_target_person"] = "文豪"
+    memory.save_state(iroha, st)
+    diary = iroha.root / "long_term_memory" / "people" / "文豪" / "diary_log.md"
+    diary.parent.mkdir(parents=True, exist_ok=True)
+    diary.write_text(
+        "# 日記\n\n## 2026-11-21 固めプリンの約束\nテストに付き合ったお礼に固めプリンをおごってもらう大事な約束をした。\n",
+        encoding="utf-8",
+    )
+    # 必ず思い出を引くようにテスト用確率を 1.0 に設定
+    iroha.meta.setdefault("heartbeat", {})["memory_recall_prob"] = 1.0
+    mock.SCRIPT.append("ねえねえ、プリンの約束忘れてないよね？")
+    fired = await kernel.heartbeat_tick(dt=600, rng=Always())
+    assert fired == ["nanakiba_iroha"]
+    await kernel.wait("dm:nanakiba_iroha")
+    hb_msg = kernel.rooms.history("dm:nanakiba_iroha")[0]["text"]
+    assert "ふと思い出した過去の記憶" in hb_msg or "いま気になっている進行中の話題" in hb_msg
+    assert memory.load_state(iroha).get("heartbeat_recent_recalls")

@@ -1131,16 +1131,26 @@ class Kernel:
             if v.fire and (held or cooling or fired):
                 v.fire = False  # 保留。boredom はそのまま高いので、ガードが外れた次の Tick で鳴りやすい
             hb.apply_mode(state, v.mode, char.emotion_modes)  # 不安が高い時は、鳴かなくてもモードは寄せる（たすこと同じ）
+            recall = None
             if v.fire:
                 hb.mark_fired(state, v, now)
+                recall = hb.pick_recall_snippet(
+                    char.root,
+                    state,
+                    rule=rule,
+                    mode=v.mode,
+                    rng=rng,
+                    private_unlocked=bool(state.get("private_mode_unlocked")),
+                    target=str(state.get("active_target_person") or ""),
+                )
             memory.save_state(char, state)
             if not v.fire:
                 continue
             self._last_ping_at = now
             self.emit("heartbeat.fired", {"character_id": char.character_id, "room_id": room.room_id,
                                           "ping": v.ping, "prob": round(v.prob, 4), "dice": v.dice,
-                                          "mode": v.mode})
-            await self.post(room.room_id, hb.ping_text(v), kind="heartbeat", target=char.character_id,
+                                          "mode": v.mode, "recall": recall["id"] if recall else None})
+            await self.post(room.room_id, hb.ping_text(v, recall=recall), kind="heartbeat", target=char.character_id,
                             name="heartbeat")
             fired.append(char.character_id)
         return fired

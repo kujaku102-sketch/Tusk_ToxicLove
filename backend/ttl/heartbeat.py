@@ -26,12 +26,17 @@ from __future__ import annotations
 
 import json
 import random
+import re
 import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Optional
 
 PING_TAG = "[HEARTBEAT_PING]"
+_RECALL_SKIP_HEADINGS = ("運用構造", "クイックルーティング", "中核規範", "ペルソナ同期", "テンプレート", "役割")
+_RECALL_TAG_STRIP = re.compile(r"\[(?:EMO|MODE|STATE)\s*[:：][^\]]+\]")
+_RECENT_RECALL_LIMIT = 8
+_MAX_EXCERPT_CHARS = 260
 
 DEFAULT_RULE: dict[str, Any] = {
     "enabled": True,           # 新しいキャラは ON（2026-11-19 文豪の決定）。character.json の heartbeat.enabled で切る
@@ -43,6 +48,8 @@ DEFAULT_RULE: dict[str, Any] = {
     "max_pings": 3,            # 返事が無いまま連投するのはここまで
     "anxiety_per_hour": 0.15,  # 放置1時間あたりの anxiety の増え方（たすこと同じ。0 で増やさない）
     "anxiety_cap": 1.0,
+    "memory_recall": True,     # 発火時に過去の思い出・進行中トピックを1件だけ添えて話題を広げる（全キャラ共通）
+    "memory_recall_prob": 0.7, # 通常発火で思い出／進行中トピックを添える確率（0〜1）
     "directives": {
         "1": "{target}から{idle}返事がない。直前の話や今の作業に触れて、自分から軽く話しかけて。",
         "2": "まだ返事がない（{n}回目）。少し拗ねたり甘えたりして、もう一度だけ声をかけて。",
@@ -293,5 +300,170 @@ def reset_on_input(state: dict[str, Any]) -> None:
         state.pop("heartbeat_prev_mode")
 
 
-def ping_text(verdict: Verdict) -> str:
-    return f"{PING_TAG}（ユーザーの発言ではない。{verdict.directive}）"
+def _clean_recall_text(text: str) -> str:
+    s = _RECALL_TAG_STRIP.sub("", text or "")
+    lines = [ln.strip().lstrip("-*•・> ").strip() for ln in s.splitlines()]
+    lines = [ln for ln in lines if ln and not ln.startswith(("<!--", "```", "|"))]
+    joined = " / ".join(lines)
+    joined = re.sub(r"\s+", " ", joined).strip()
+    if len(joined) > _MAX_EXCERPT_CHARS:
+        joined = joined[:_MAX_EXCERPT_CHARS].rstrip(" 、。/") + "…"
+    return joined
+
+
+def _extract_md_chunks(path: Path, rel_label: str, kind: str) -> list[dict[str, str]]:
+    try:
+        raw = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return []
+    chunks: list[dict[str, str]] = []
+    title = path.stem
+    buf: list[str] = []
+
+    def flush() -> None:
+        body = _clean_recall_text("\n".join(buf))
+        if len(body) < 25:
+            return
+        if any(skip in title for skip in _RECALL_SKIP_HEADINGS):
+            return
+        chunks.append({
+            "id": f"{rel_label}::{title}",
+            "kind": kind,
+            "title": title,
+            "excerpt": body,
+        })
+
+    for line in raw.splitlines():
+        s = line.strip()
+        if s.startswith(("## ", "### ")):
+            flush()
+            title = s.lstrip("#").strip()
+            buf = []
+        elif not s.startswith("# "):
+            buf.append(line)
+    flush()
+    return chunks
+
+
+def _collect_recall_candidates(
+    char_root: Path,
+    *,
+    private_unlocked: bool,
+    target: str = "",
+) -> tuple[list[dict[str, str]], list[dict[str, str]]]:
+    """キャラ自身の long_term_memory / clipboard / current_focus から (思い出候補, 進行中候補) を集める（API 0円）。"""
+    memories: list[dict[str, str]] = []
+    focuses: list[dict[str, str]] = []
+
+    ltm = char_root / "long_term_memory"
+    if ltm.is_dir():
+        for p in sorted(ltm.rglob("*.md")):
+            try:
+                rel = p.relative_to(char_root).as_posix()
+            except ValueError:
+                continue
+            # 未解禁キャラには people/ 配下や PRIVATE_CORE 記載ファイルを混ぜない
+            if not private_unlocked:
+                if "/people/" in f"/{rel}":
+                    continue
+                try:
+                    head = p.read_text(encoding="utf-8", errors="replace")[:4000]
+                except OSError:
+                    continue
+                if "PRIVATE_CORE" in head:
+                    continue
+            else:
+                # 相手が分かっている時、別の個人フォルダの diary は避けつつ自分の相手＋共通ログを拾う
+                parts = p.relative_to(ltm).parts
+                if len(parts) >= 2 and parts[0] == "people" and target and parts[1] != target and p.name == "diary_log.md":
+                    continue
+            memories.extend(_extract_md_chunks(p, rel, "memory"))
+
+    clip = char_root / "focus_cache" / "clipboard.md"
+    if clip.is_file():
+        try:
+            for idx, line in enumerate(clip.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+                s = line.strip()
+                if s.startswith(("- ", "* ")):
+                    body = _clean_recall_text(s)
+                    if len(body) >= 12 and (private_unlocked or "PRIVATE_CORE" not in body):
+                        memories.append({
+                            "id": f"clipboard.md::L{idx}",
+                            "kind": "memory",
+                            "title": "ピン留めメモ",
+                            "excerpt": body,
+                        })
+        except OSError:
+            pass
+
+    cf = char_root / "focus_cache" / "current_focus.md"
+    if cf.is_file():
+        try:
+            text = cf.read_text(encoding="utf-8", errors="replace")
+            if private_unlocked or "PRIVATE_CORE" not in text:
+                focuses.extend(_extract_md_chunks(cf, "current_focus.md", "focus"))
+        except OSError:
+            pass
+
+    return memories, focuses
+
+
+def pick_recall_snippet(
+    char_root: Path,
+    state: dict[str, Any],
+    *,
+    rule: Optional[dict[str, Any]] = None,
+    mode: Optional[str] = None,
+    rng: Optional[random.Random] = None,
+    private_unlocked: bool = False,
+    target: str = "",
+) -> Optional[dict[str, str]]:
+    """Heartbeat 発火時に、過去の思い出または進行中トピックを1件だけ選ぶ（重複回避つき）。"""
+    cfg = rule or {}
+    if not cfg.get("memory_recall", True):
+        return None
+    if mode == "panic_cling":
+        return None  # ガチ不安・パニック時は思い出語りを混ぜない
+
+    rng = rng or random
+    base_prob = float(cfg.get("memory_recall_prob", 0.7))
+    prob = min(base_prob, 0.4) if mode in ("quiet_cling", "tease_spook") else base_prob
+    if prob <= 0.0 or rng.random() > prob:
+        return None
+
+    memories, focuses = _collect_recall_candidates(
+        char_root, private_unlocked=private_unlocked, target=target
+    )
+    if not memories and not focuses:
+        return None
+
+    recent = [str(x) for x in (state.get("heartbeat_recent_recalls") or [])]
+    fresh_mem = [c for c in memories if c["id"] not in recent]
+    fresh_foc = [c for c in focuses if c["id"] not in recent]
+    if not fresh_mem and not fresh_foc:
+        # 一巡したら履歴をリセットして再循環させる
+        recent = []
+        fresh_mem, fresh_foc = memories, focuses
+
+    if fresh_mem and fresh_foc:
+        pool = fresh_mem if rng.random() < 0.72 else fresh_foc
+    else:
+        pool = fresh_mem or fresh_foc
+
+    chosen = rng.choice(pool)
+    recent.append(chosen["id"])
+    state["heartbeat_recent_recalls"] = recent[-_RECENT_RECALL_LIMIT:]
+    return chosen
+
+
+def ping_text(verdict: Verdict, recall: Optional[dict[str, str]] = None) -> str:
+    if not recall:
+        return f"{PING_TAG}（ユーザーの発言ではない。{verdict.directive}）"
+    if recall.get("kind") == "focus":
+        lead = "いま気になっている進行中の話題・約束（自然に様子を聞いたり話題へ絡めてよい。無理に使わなくてもよい）："
+    else:
+        lead = "ふと思い出した過去の記憶（記録を読み上げず、自分の思い出として自然に話題へ絡めてよい。無理に使わなくてもよい）："
+    title = str(recall.get("title") or "").strip()
+    excerpt = str(recall.get("excerpt") or "").strip()
+    ref = f"「{title}」{excerpt}" if title else excerpt
+    return f"{PING_TAG}（ユーザーの発言ではない。{verdict.directive}\n{lead}\n{ref}）"
