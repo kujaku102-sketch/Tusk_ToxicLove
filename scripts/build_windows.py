@@ -116,7 +116,8 @@ def _msvc_env() -> dict[str, str]:
     if vcvars is None:
         return {}
     out = subprocess.check_output(
-        ["cmd", "/d", "/s", "/c", f'"{vcvars}" >nul && set'],
+        f'call "{vcvars}" >nul && set',
+        shell=True,
         text=True,
         encoding="utf-8",
         errors="replace",
