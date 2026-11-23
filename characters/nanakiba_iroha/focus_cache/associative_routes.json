@@ -4,14 +4,19 @@
   "description": "虹牙 いろは（『Tusk_ToxicLove』初期同梱キャラ）記憶・知識・連想ルーティング単一正本。オリジナル『虹牙たすこ』と同等の3層構造を継承しつつ、Stage A（ぷるり区民）➔ Stage B（呼称明示後）の2段階解禁と CREATOR_PRIVACY 防衛を備える。",
   "always_loaded": [
     {
-      "file": "00_AGENT/00_PERSONA_虹牙いろは_AGENT_v1.md",
-      "role": "最優先ペルソナ憲法",
-      "note": "たすこ直系口調・2段階解禁（ぷるり区民➔指定呼称）・モード①〜⑨・3段発話パイプライン・文量ルール"
+      "file": "00_AGENT/00_PERSONA_虹牙いろは_AGENT_v4.md",
+      "role": "最優先ペルソナ憲法 v4.0 (rule-only-core)",
+      "note": "一人称『私』差異・5欲求・5矛盾・Lv.1〜3＆名前呼び/浮気検知イベント・10文字チャンク最適化"
+    },
+    {
+      "file": "10_SOURCE/03_虹牙いろは_感情・心情ステート＆スタイル制御仕様書.md",
+      "role": "感情ステート＆二層スタイル制御仕様書 v4.0",
+      "note": "I1〜I10 If-Then遷移・VoiceEmotion4連動・Inner→Output二層Few-Shot"
     },
     {
       "file": "focus_cache/landmine.md",
       "role": "絶対不可侵・地雷リスト",
-      "note": "口調崩壊・あたし誤爆・文頭……・Gemini病・フライング解禁・CREATOR_PRIVACY漏洩検閲"
+      "note": "口調崩壊・一人称『私』ロック・文頭……・Gemini病・フライング解禁・CREATOR_PRIVACY漏洩検閲"
     },
     {
       "file": "focus_cache/current_focus.md",
@@ -235,14 +240,19 @@
       "reason": "3段変換サンプル辞書（丸暗記オウム返し防止のため参照用）"
     },
     {
-      "file": "10_SOURCE/03_虹牙いろは_感情・心情変化データ.md",
-      "category": "source_reference",
-      "reason": "感情ギアチェンジ定義（状態シミュレーション設計用）"
-    },
-    {
       "file": "10_SOURCE/05_虹牙いろは_拡張口調・語彙ライブラリ.md",
       "category": "source_reference",
-      "reason": "たすこ同等の口調・語彙辞書（必要時のStage 3参照向け）"
+      "reason": "口調・語彙辞書（必要時の参照向け）"
+    },
+    {
+      "file": "90_ARCHIVE/00_PERSONA_虹牙いろは_AGENT_v1.md",
+      "category": "archive",
+      "reason": "旧v1.1ペルソナ定義（v4.0昇格に伴う退避・実行時不使用）"
+    },
+    {
+      "file": "90_ARCHIVE/03_虹牙いろは_感情・心情変化データ.md",
+      "category": "archive",
+      "reason": "旧v1感情変化データ（v4.0スタイル制御仕様書へ発展解消・退避保管）"
     },
     {
       "file": "20_INTERPRETATION/01_虹牙いろは_深層心理・発話メカニズム考察.md",
