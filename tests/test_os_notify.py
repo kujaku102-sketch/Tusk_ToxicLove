@@ -29,7 +29,7 @@ async def test_set_reminder_schedules_os_task(kernel, os_backend):
     runner_file = kernel.paths.user_data / "runtime" / "reminder_notify.pyw"
     assert runner[-2] == str(runner_file) and runner_file.is_file()
     src = runner_file.read_text(encoding="utf-8")
-    assert str(kernel.paths.user_data) in src and "run_scheduled" in src
+    assert repr(str(kernel.paths.user_data)) in src and "run_scheduled" in src
     tool_result = [m for m in kernel.rooms.history("dm:nanakiba_iroha")]
     assert tool_result  # 返事は出ている
 

@@ -36,7 +36,7 @@ def test_ws_post_streams_speech_chunks(kernel):
 
 def test_workspace_commands_stay_inside_workspace(kernel, paths):
     (paths.workspace / "docs").mkdir(parents=True, exist_ok=True)
-    (paths.workspace / "docs" / "a.md").write_text("一行目\n二行目\n", encoding="utf-8")
+    (paths.workspace / "docs" / "a.md").write_text("一行目\n二行目\n", encoding="utf-8", newline="\n")
     (paths.workspace / "bin.dat").write_bytes(b"\x00\x01\x02")
     with TestClient(create_app(kernel)) as client:
         with client.websocket_connect("/ws") as ws:
