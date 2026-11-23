@@ -1,6 +1,7 @@
 """Agent ループの切替（2026-11-19）：/work・ツールの範囲・往復の上限・読むだけコマンド・■ でコマンドも止める。"""
 
 import asyncio
+import os
 import sys
 
 from ttl import errors
@@ -78,7 +79,8 @@ async def test_ask_lets_read_only_through(kernel, paths):
     asked = []
     kernel.subscribe(lambda ev, d: asked.append(d) if ev == "approval.request" else None)
     (paths.workspace / "a.txt").write_text("hi", encoding="utf-8")
-    mock.SCRIPT.extend([{"tool": "run_cmd", "args": {"command": "ls"}}, "見たよ。"])
+    cmd = "dir" if os.name == "nt" else "ls"
+    mock.SCRIPT.extend([{"tool": "run_cmd", "args": {"command": cmd}}, "見たよ。"])
     await kernel.post("dm:nanakiba_iroha", "/work 中身見て")
     await kernel.wait("dm:nanakiba_iroha")
     sess = kernel.sessions[("dm:nanakiba_iroha", "nanakiba_iroha", "work")].session

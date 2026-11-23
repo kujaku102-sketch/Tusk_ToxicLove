@@ -30,7 +30,7 @@ async def test_write_and_edit_are_kept_per_turn(kernel, paths):
     assert files["a.txt"]["plus"] == 2 and files["a.txt"]["minus"] == 2 and files["a.txt"]["state"] == "applied"
     assert files["new/b.md"]["created"]
     d = await dispatch(kernel, "changes.show", {"turn_id": tid, "path": "a.txt"})
-    assert d["before"] == "one\ntwo\n" and d["after"] == "ONE\nTWO\n"  # 同じ発言で2回変えても前は最初のまま
+    assert d["before"].replace("\r\n", "\n") == "one\ntwo\n" and d["after"].replace("\r\n", "\n") == "ONE\nTWO\n"  # 同じ発言で2回変えても前は最初のまま
 
     res = await dispatch(kernel, "changes.revert", {"turn_id": tid})
     assert sorted(res["done"]) == ["a.txt", "new/b.md"] and not res["conflicts"]

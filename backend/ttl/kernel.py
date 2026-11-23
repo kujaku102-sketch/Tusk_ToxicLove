@@ -744,7 +744,10 @@ class Kernel:
             opts["effort"] = char.provider[effort_key]
         opts.setdefault("context_cache", bool(self.settings.get("adapters.context_cache", True)))
         opts.setdefault("cache_ttl_sec", int(self.settings.get("adapters.cache_ttl_sec", 3600)))
-        spec = SessionSpec(model=model, model_kind=kind, system_context=system,
+        opts.setdefault("_room_id", room.room_id)
+        opts.setdefault("_character_id", char.character_id)
+        history = [{"speaker": str(m.get("speaker") or ""), "text": str(m.get("text") or "")} for m in recent]
+        spec = SessionSpec(model=model, model_kind=kind, system_context=system, history=history,
                            cache_key=f"{char.character_id}:{kind}", cache_prefix=context.stable_prefix(char),
                            options=opts)
         session = adapter.open_session(spec)

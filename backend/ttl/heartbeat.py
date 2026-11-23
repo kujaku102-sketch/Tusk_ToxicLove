@@ -9,13 +9,13 @@ Nanakiba-Tasko の tasko_heartbeat.py（退屈度の確率ダイス＋連投 pin
 判定はたすこと同じ（2026-11-19 文豪の指示「感情値を使った確率判定」）：
 
 1. 退屈度 boredom は放置時間から（normal なら 120分で 1.0）。anxiety は放置1時間あたり anxiety_per_hour ずつ
-   溜まる（上限 anxiety_cap）。
+   溜まる（上限 anxiety_cap、既定 1.0）。
 2. per_minutes（10分）ごとに1回ダイスを振る：`Dice(1..100) <= max(boredom, anxiety if anxiety >= 0.30) × 100` で発火。
    カーネルの Tick（60秒）が速くても、振るのは per_minutes に1回だけ（state の last_roll_time）。
 3. anxiety が高い時は不安のモードを優先する：0.70 以上は panic_cling、0.30 以上で夜（22〜6時）か静かな甘えの最中は
    quiet_cling、それ以外の 0.30 以上は tease_spook。キャラの emotion_modes にあるモードなら current_mode も切り替わり、
    表面ログの感情（VoiceEmotion4）もそれに乗る。
-4. 鳴ったら boredom を 0.15 下げる（下限 0.3）。返事が来たら boredom / curiosity_wait / 連投を 0、anxiety は -0.30、
+4. 鳴ったら boredom を 0.15 下げる（下限 0.0）。返事が来たら boredom / curiosity_wait / 連投を 0、anxiety は -0.30、
    不安モードはそこで解いて元のモードへ戻す。
 
 たすこ版から変えたのは次だけ：連投の上限 max_pings（性格ごと）、セリフは指示だけ渡す（言い回しはキャラに任せる）、
@@ -42,7 +42,7 @@ DEFAULT_RULE: dict[str, Any] = {
     "min_gap_min": 0,          # 自分の前の ping から最低これだけ空ける（ダイスが per_minutes ごとなので 0 でも間は空く）
     "max_pings": 3,            # 返事が無いまま連投するのはここまで
     "anxiety_per_hour": 0.15,  # 放置1時間あたりの anxiety の増え方（たすこと同じ。0 で増やさない）
-    "anxiety_cap": 0.6,
+    "anxiety_cap": 1.0,
     "directives": {
         "1": "{target}から{idle}返事がない。直前の話や今の作業に触れて、自分から軽く話しかけて。",
         "2": "まだ返事がない（{n}回目）。少し拗ねたり甘えたりして、もう一度だけ声をかけて。",
@@ -214,13 +214,14 @@ def evaluate(rule: dict[str, Any], state: dict[str, Any], now: float, dt: float 
 
     boredom = min(1.0, idle_min / max(1e-6, float(rule["minutes_to_max"]))) if last else 0.0
     state["boredom"] = round(boredom, 3)
-    # curiosity_wait：30分までは 0.1 まで、その後は半日で 0.95 に寄っていく（たすこと同じ曲線）
-    cw = min(0.1, idle / 18000.0) if idle < 1800 else min(0.95, idle / 43200.0)
+    # curiosity_wait：30分までは 0.1 まで、その後は半日で 1.0 に寄っていく（0.0〜1.0 範囲で制限なし）
+    cw = min(0.1, idle / 18000.0) if idle < 1800 else min(1.0, idle / 43200.0)
     state["curiosity_wait"] = round(cw, 3)
     per_hour = float(rule.get("anxiety_per_hour") or 0)
     if per_hour > 0 and last:
-        ambient = min(float(rule.get("anxiety_cap", 0.6)), idle_min / 60.0 * per_hour)
-        state["anxiety"] = round(max(float(state.get("anxiety") or 0), ambient), 3)
+        cap = max(0.0, min(1.0, float(rule.get("anxiety_cap", 1.0))))
+        ambient = min(cap, idle_min / 60.0 * per_hour)
+        state["anxiety"] = round(min(1.0, max(float(state.get("anxiety") or 0), ambient)), 3)
 
     if not rule.get("enabled"):
         return Verdict(False, "off")
@@ -253,7 +254,7 @@ def evaluate(rule: dict[str, Any], state: dict[str, Any], now: float, dt: float 
     else:
         template = dirs.get(str(n)) or dirs.get(str(max(int(k) for k in dirs if str(k).isdigit())), "")
     directive = template.format(target=target or "相手", idle=_idle_text(idle), n=n)
-    state["boredom"] = round(max(0.3, boredom - 0.15), 3)  # 鳴いたぶん少し下げる（たすこと同じ）
+    state["boredom"] = round(max(0.0, boredom - 0.15), 3)  # 鳴いたぶん少し下げる（0.0〜1.0 範囲）
     return Verdict(True, "fire", prob=prob, ping=n, directive=directive, dice=dice, mode=mode)
 
 
