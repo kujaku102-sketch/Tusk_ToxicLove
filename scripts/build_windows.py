@@ -195,25 +195,33 @@ def main() -> int:
     payload_id = hashlib.sha256(pack(core, payload)).hexdigest()[:16]
     print(f"core: {payload.stat().st_size / 1e6:.1f} MB（{payload_id}）", flush=True)
 
-    shutil.rmtree(APP, ignore_errors=True)
-    APP.mkdir(parents=True)
+    stage_app = DIST / "_stage" / APP.name
+    shutil.rmtree(stage_app, ignore_errors=True)
+    stage_app.mkdir(parents=True, exist_ok=True)
     if not (REPO / "src" / "vendor" / "monaco" / "vs").is_dir():
         run(sys.executable, "scripts/fetch_monaco.py")
     gui = cargo(REPO / "src-tauri", "--features", "tauri/custom-protocol")
-    shutil.copy2(gui / "tusk-toxiclove.exe", APP)
+    shutil.copy2(gui / "tusk-toxiclove.exe", stage_app)
     wv2 = gui / "WebView2Loader.dll"
     if not wv2.is_file():
         wv2 = next((p for p in gui.glob("build/webview2-com-sys-*/out/x64/WebView2Loader.dll") if p.is_file()), wv2)
     if wv2.is_file():
-        shutil.copy2(wv2, APP)
+        shutil.copy2(wv2, stage_app)
     launcher = cargo(REPO / "scripts" / "ttl-core-launcher",
                      env={"TTL_CORE_PAYLOAD": str(payload), "TTL_CORE_PAYLOAD_ID": payload_id})
-    shutil.copy2(launcher / "ttl-core.exe", APP)
-    (APP / "はじめに.txt").write_text(README.replace("\n", "\r\n"), encoding="utf-8-sig")
+    shutil.copy2(launcher / "ttl-core.exe", stage_app)
+    (stage_app / "はじめに.txt").write_text(README.replace("\n", "\r\n"), encoding="utf-8-sig")
 
     zpath = DIST / "Tusk_ToxicLove-win64.zip"
-    pack(APP, zpath, prefix=APP.name + "/", fixed_date=False)
+    pack(stage_app, zpath, prefix=APP.name + "/", fixed_date=False)
     print(f"できた: {zpath}（{zpath.stat().st_size / 1e6:.1f} MB）")
+
+    # 既存の dist/Tusk_ToxicLove が起動中でロックされていなければ直接更新する
+    shutil.rmtree(APP, ignore_errors=True)
+    if not APP.exists():
+        shutil.copytree(stage_app, APP)
+    else:
+        print(f"注意: {APP} が使用中（起動中）のため上書きをスキップ。zip または {stage_app} を使用して。")
     if not opts.no_installer and (setup := installer(version)):
         print(f"できた: {setup}（{setup.stat().st_size / 1e6:.1f} MB）")
     return 0
