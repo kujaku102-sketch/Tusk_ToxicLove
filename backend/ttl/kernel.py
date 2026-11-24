@@ -960,6 +960,7 @@ class Kernel:
                     memory.set_mode(char, after_res["mode"])
             if touched:
                 self.emit("changes.turn", {"room_id": room.room_id, "turn_id": turn_id})
+                self.emit("workspace.changed", {"room_id": room.room_id, "turn_id": turn_id})
             self.surface.write({"type": "turn_end", "room_id": room.room_id, "turn_id": turn_id, "reason": reason})
             if run:
                 run.speaking = None
@@ -1023,6 +1024,7 @@ class Kernel:
             image_enabled=bool(self.settings.get("tools.image.enabled", True)),
             image_model=str(self.settings.get("tools.image.model") or "gemini-3.1-flash-image"),
             reminders=self.reminders if self.settings.get("reminders.enabled", True) else None,
+            on_console_output=lambda payload: self.emit("console.output", payload),
         )
         return Toolbox(ctx)
 

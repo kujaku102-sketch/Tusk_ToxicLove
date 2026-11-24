@@ -54,7 +54,7 @@ def looks_like_image_request(text: str) -> bool:
     return bool(_IMAGE_ASK.search(text or ""))
 
 
-WRITE_TOOLS = {"write_artifact", "edit_artifact", "run_cmd"}  # auto 部屋で作業モデルへ切り替えるきっかけ
+WRITE_TOOLS = {"write_artifact", "edit_artifact", "delete_artifact", "move_artifact", "run_cmd"}  # auto 部屋で作業モデルへ切り替えるきっかけ
 
 SPECS: list[ToolSpec] = [
     ToolSpec(
@@ -86,6 +86,27 @@ SPECS: list[ToolSpec] = [
             "type": "object",
             "properties": {"path": {"type": "string"}, "old": {"type": "string"}, "new": {"type": "string"}},
             "required": ["path", "old", "new"],
+        },
+    ),
+    ToolSpec(
+        "delete_artifact",
+        "ワークスペース内のファイルを1件削除する（変更控えに記録され巻き戻し可能。ディレクトリや秘密領域は削除不可）。",
+        {
+            "type": "object",
+            "properties": {"path": {"type": "string", "description": "ワークスペースからの相対パス"}},
+            "required": ["path"],
+        },
+    ),
+    ToolSpec(
+        "move_artifact",
+        "ワークスペース内のファイルを移動またはリネームする（変更控えに記録され巻き戻し可能）。",
+        {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "移動元の相対パス"},
+                "new_path": {"type": "string", "description": "移動先の相対パス"},
+            },
+            "required": ["path", "new_path"],
         },
     ),
     ToolSpec(
@@ -252,6 +273,7 @@ class ToolContext:
     web_fetch_max_chars: int = 20_000
     reminders: Any = None  # reminders.ReminderStore（無ければ set_reminder は出さない）
     pipes: Any = None  # toxic_pipes.ToxicPipes（remember / read_memory）
+    on_console_output: Optional[Callable[[dict[str, Any]], None]] = None
 
 
 class ToolError(Exception):
@@ -339,15 +361,19 @@ class Toolbox:
             return fn
 
         async def file_tool(**kw: Any) -> Any:
-            try:
-                pending = rec.before_file(safe_path(self.ctx.workspace, str(kw.get("path", ""))))
-            except (ToolError, ValueError):
-                pending = None  # パスがおかしい時はツール自身が断る
+            tracked_paths = []
+            for key in ("path", "new_path"):
+                if kw.get(key):
+                    try:
+                        tracked_paths.append(rec.before_file(safe_path(self.ctx.workspace, str(kw[key]))))
+                    except (ToolError, ValueError):
+                        pass
             result = fn(**kw)
             if asyncio.iscoroutine(result):
                 result = await result
-            if pending is not None:
-                rec.after_file(pending, name)
+            for pending in tracked_paths:
+                if pending is not None:
+                    rec.after_file(pending, name)
             return result
 
         async def cmd_tool(**kw: Any) -> Any:
@@ -434,6 +460,29 @@ class Toolbox:
             raise ToolError(f"old が {n} 回出てくる。1回だけになるよう前後を足して")
         p.write_text(text.replace(old, new, 1), encoding="utf-8")
         return f"置き換えた: {_rel(self.ctx.workspace, p)}"
+
+    def _t_delete_artifact(self, path: str) -> str:
+        p = tool_path(self.ctx.workspace, path)
+        if not p.exists():
+            raise ToolError(f"ファイルがない: {path}")
+        if p.is_dir():
+            raise ToolError(f"ディレクトリは削除できない: {path}")
+        rel = _rel(self.ctx.workspace, p)
+        p.unlink()
+        return f"削除した: {rel}"
+
+    def _t_move_artifact(self, path: str, new_path: str) -> str:
+        src = tool_path(self.ctx.workspace, path)
+        dst = tool_path(self.ctx.workspace, new_path)
+        if not src.exists():
+            raise ToolError(f"移動元がない: {path}")
+        if src.is_dir():
+            raise ToolError(f"ディレクトリは移動できない: {path}")
+        if dst.exists():
+            raise ToolError(f"移動先がすでにある: {new_path}")
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        src.rename(dst)
+        return f"移動した: {_rel(self.ctx.workspace, src)} -> {_rel(self.ctx.workspace, dst)}"
 
     def _t_list_files(self, glob: str = "**/*") -> str:
         root = self.ctx.workspace.resolve()
@@ -663,6 +712,23 @@ class Toolbox:
         except asyncio.CancelledError:
             _kill_tree(proc)  # ■（cancel）：待つのをやめるだけでなく、コマンド自体も止める
             raise
+        if self.ctx.on_console_output:
+            import time as _time
+
+            clean_out, _ = secret_guard.redact(stdout or "")
+            clean_err, _ = secret_guard.redact(stderr or "")
+            self.ctx.on_console_output({
+                "room_id": self.ctx.room_id,
+                "source": "agent",
+                "speaker": self.ctx.character.character_id,
+                "speaker_name": self.ctx.character.display_name,
+                "command": command,
+                "cwd": _rel(self.ctx.workspace, wd) or ".",
+                "exit_code": int(proc.returncode or 0),
+                "stdout": clean_out[:20_000],
+                "stderr": clean_err[:20_000],
+                "ts": _time.time(),
+            })
         out = f"exit={proc.returncode}\n--- stdout ---\n{stdout}\n--- stderr ---\n{stderr}"
         return _truncate(out, MAX_OUTPUT_CHARS)
 

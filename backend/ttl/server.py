@@ -13,7 +13,8 @@ import os
 import re
 import socket
 from contextlib import asynccontextmanager
-from typing import Any
+from pathlib import Path
+from typing import Any, Optional
 
 from starlette.applications import Starlette
 from starlette.middleware import Middleware
@@ -172,7 +173,41 @@ async def dispatch(kernel: Kernel, cmd: str, args: dict[str, Any]) -> Any:
     if cmd == "workspace.read":
         return _ws_read(_ws_root(kernel, args), args["path"])
     if cmd == "workspace.write":
-        return _ws_write(_ws_root(kernel, args), args["path"], args.get("text", ""))
+        res = _ws_write(_ws_root(kernel, args), args["path"], args.get("text", ""))
+        if res.get("created"):
+            kernel.emit("workspace.changed", {"room_id": args.get("room_id"), "workspace": args.get("workspace")})
+        return res
+    if cmd == "workspace.create":
+        res = _ws_create(_ws_root(kernel, args), args["path"], args.get("text", ""))
+        kernel.emit("workspace.changed", {"room_id": args.get("room_id"), "workspace": args.get("workspace")})
+        return res
+    if cmd == "workspace.mkdir":
+        res = _ws_mkdir(_ws_root(kernel, args), args["path"])
+        kernel.emit("workspace.changed", {"room_id": args.get("room_id"), "workspace": args.get("workspace")})
+        return res
+    if cmd == "workspace.rename":
+        res = _ws_rename(_ws_root(kernel, args), args["old_path"], args["new_path"])
+        kernel.emit("workspace.changed", {"room_id": args.get("room_id"), "workspace": args.get("workspace")})
+        return res
+    if cmd == "workspace.delete":
+        res = _ws_delete(_ws_root(kernel, args), args["path"])
+        kernel.emit("workspace.changed", {"room_id": args.get("room_id"), "workspace": args.get("workspace")})
+        return res
+    if cmd == "workspace.search":
+        return await asyncio.to_thread(
+            _ws_search, _ws_root(kernel, args), str(args.get("query") or ""), int(args.get("limit") or 100)
+        )
+    if cmd == "workspace.git_status":
+        return await asyncio.to_thread(_ws_git_status, _ws_root(kernel, args))
+    if cmd == "workspace.exec":
+        return await _ws_exec(
+            kernel,
+            _ws_root(kernel, args),
+            str(args.get("command") or ""),
+            cwd=args.get("cwd"),
+            timeout_sec=int(args.get("timeout_sec") or 60),
+            room_id=args.get("room_id"),
+        )
     if cmd == "workspace.roots":
         return {k: str(v) for k, v in kernel.workspace_roots().items()}
     if cmd == "workspace.add":
@@ -432,14 +467,28 @@ PREVIEW_IMAGES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpe
 
 
 def _ws_list(root) -> dict[str, Any]:
+    """SKIP_DIRS を os.walk でディレクトリ単位に枝刈りして高速一覧する（docs/IDE_BACKLOG_AND_PERF.md）。"""
+    from .changes import SKIP_DIRS
+
     root = root.resolve()
     files = []
-    for p in sorted(root.rglob("*")):
-        if p.is_file() and ".git" not in p.relative_to(root).parts:
-            files.append({"path": p.relative_to(root).as_posix(), "size": p.stat().st_size})
-            if len(files) >= WORKSPACE_LIST_MAX:
+    truncated = False
+    if root.is_dir():
+        for dirpath, dirnames, filenames in os.walk(root):
+            dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
+            for name in sorted(filenames):
+                p = Path(dirpath, name)
+                try:
+                    size = p.stat().st_size
+                except OSError:
+                    continue
+                files.append({"path": p.relative_to(root).as_posix(), "size": size})
+                if len(files) >= WORKSPACE_LIST_MAX:
+                    truncated = True
+                    break
+            if truncated:
                 break
-    return {"root": str(root), "files": files, "truncated": len(files) >= WORKSPACE_LIST_MAX}
+    return {"root": str(root), "files": files, "truncated": truncated}
 
 
 def _ws_read(root, rel: str) -> dict[str, Any]:
@@ -472,6 +521,199 @@ def _ws_write(root, rel: str, text: str) -> dict[str, Any]:
     p.write_text(text, encoding="utf-8", newline="")
     return {"path": p.relative_to(root.resolve()).as_posix(), "size": p.stat().st_size,
             "created": not existed}
+
+
+def _ws_create(root, rel: str, text: str = "") -> dict[str, Any]:
+    p = _ws_path(root, rel)
+    if p.exists():
+        raise ValueError(f"already_exists:{rel}")
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(text, encoding="utf-8", newline="")
+    return {"path": p.relative_to(root.resolve()).as_posix(), "size": p.stat().st_size, "created": True}
+
+
+def _ws_mkdir(root, rel: str) -> dict[str, Any]:
+    p = _ws_path(root, rel)
+    if p.is_file():
+        raise ValueError(f"already_exists_file:{rel}")
+    p.mkdir(parents=True, exist_ok=True)
+    return {"path": p.relative_to(root.resolve()).as_posix(), "created": True}
+
+
+def _ws_rename(root, old_rel: str, new_rel: str) -> dict[str, Any]:
+    base = root.resolve()
+    src = _ws_path(base, old_rel)
+    dst = _ws_path(base, new_rel)
+    if src == base:
+        raise ValueError("cannot_rename_root")
+    if not src.exists():
+        raise ValueError(f"not_found:{old_rel}")
+    if dst.exists():
+        raise ValueError(f"already_exists:{new_rel}")
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    src.rename(dst)
+    return {
+        "old_path": src.relative_to(base).as_posix(),
+        "new_path": dst.relative_to(base).as_posix(),
+    }
+
+
+def _ws_delete(root, rel: str) -> dict[str, Any]:
+    import shutil
+
+    base = root.resolve()
+    target = _ws_path(base, rel)
+    if target == base:
+        raise ValueError("cannot_delete_root")
+    if not target.exists():
+        raise ValueError(f"not_found:{rel}")
+    rel_out = target.relative_to(base).as_posix()
+    if target.is_dir():
+        shutil.rmtree(target)
+    else:
+        target.unlink()
+    return {"path": rel_out, "deleted": True}
+
+
+def _ws_search(root, query: str, limit: int = 100) -> dict[str, Any]:
+    from . import secret_guard
+    from .changes import SKIP_DIRS
+
+    q = (query or "").strip()
+    if not q:
+        return {"query": "", "hits": [], "truncated": False}
+    q_low = q.lower()
+    cap = max(1, min(int(limit or 100), 300))
+    base = root.resolve()
+    hits: list[dict[str, Any]] = []
+    truncated = False
+    if base.is_dir():
+        for dirpath, dirnames, filenames in os.walk(base):
+            dirnames[:] = sorted(
+                d for d in dirnames
+                if d not in SKIP_DIRS and secret_guard.denied_reason(Path(dirpath, d).relative_to(base)) is None
+            )
+            for name in sorted(filenames):
+                p = Path(dirpath, name)
+                rel = p.relative_to(base)
+                if secret_guard.denied_reason(rel) is not None:
+                    continue
+                try:
+                    if p.stat().st_size > WORKSPACE_READ_MAX or not _is_text(p):
+                        continue
+                    lines = p.read_text(encoding="utf-8", errors="replace").splitlines()
+                except OSError:
+                    continue
+                for idx, line in enumerate(lines, 1):
+                    if q_low in line.lower():
+                        hits.append({"path": rel.as_posix(), "line": idx, "text": line.strip()[:200]})
+                        if len(hits) >= cap:
+                            truncated = True
+                            break
+                if truncated:
+                    break
+            if truncated:
+                break
+    return {"query": q, "hits": hits, "truncated": truncated}
+
+
+def _ws_git_status(root) -> dict[str, Any]:
+    import subprocess
+
+    base = root.resolve()
+    if not (base / ".git").exists():
+        return {"is_repo": False, "branch": "", "entries": []}
+    r = subprocess.run(
+        ["git", "-c", "core.quotepath=false", "status", "--porcelain", "-b"],
+        cwd=str(base),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=10,
+    )
+    if r.returncode != 0:
+        return {"is_repo": True, "branch": "", "entries": [], "error": (r.stderr or r.stdout).strip()[:200]}
+    branch = ""
+    entries: list[dict[str, str]] = []
+    for ln in r.stdout.splitlines():
+        if ln.startswith("## "):
+            branch = ln[3:].strip()
+            continue
+        if len(ln) >= 4:
+            status = ln[:2].strip() or "?"
+            path = ln[3:].strip().strip('"')
+            if " -> " in path:
+                path = path.split(" -> ", 1)[1].strip('"')
+            entries.append({"status": status, "path": path})
+    return {"is_repo": True, "branch": branch, "entries": entries}
+
+
+async def _ws_exec(
+    kernel: Kernel,
+    root,
+    command: str,
+    *,
+    cwd: Optional[str] = None,
+    timeout_sec: int = 60,
+    room_id: Optional[str] = None,
+) -> dict[str, Any]:
+    import subprocess
+    import time as _time
+    from . import secret_guard
+    from .tools import _kill_tree
+
+    cmd = (command or "").strip()
+    if not cmd:
+        raise ValueError("empty_command")
+    base = root.resolve()
+    wd = _ws_path(base, cwd) if cwd else base
+    if not wd.is_dir():
+        raise ValueError(f"not_a_directory:{cwd}")
+    timeout = max(1, min(int(timeout_sec or 60), 300))
+    pass_env = list(kernel.settings.get("tools.run_cmd.pass_env") or [])
+    popen_kw: dict[str, Any] = {}
+    if os.name == "nt":
+        popen_kw["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
+    else:
+        popen_kw["start_new_session"] = True
+    proc = subprocess.Popen(
+        cmd,
+        shell=True,
+        cwd=str(wd),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        stdin=subprocess.DEVNULL,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        env=secret_guard.child_env(pass_env),
+        **popen_kw,
+    )
+    timed_out = False
+    try:
+        stdout, stderr = await asyncio.to_thread(proc.communicate, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        timed_out = True
+        _kill_tree(proc)
+        stdout, stderr = await asyncio.to_thread(proc.communicate)
+    stdout, _ = secret_guard.redact(stdout or "")
+    stderr, _ = secret_guard.redact(stderr or "")
+    if timed_out:
+        stderr = (stderr + f"\n[timeout after {timeout}s]").strip()
+    rel_cwd = "." if wd == base else wd.relative_to(base).as_posix()
+    payload = {
+        "room_id": room_id,
+        "source": "user",
+        "command": cmd,
+        "cwd": rel_cwd,
+        "exit_code": -1 if timed_out else int(proc.returncode or 0),
+        "stdout": stdout[:20_000],
+        "stderr": stderr[:20_000],
+        "ts": _time.time(),
+    }
+    kernel.emit("console.output", payload)
+    return payload
 
 
 def _enable(kernel: Kernel, char_id: str) -> list[str]:

@@ -1,6 +1,5 @@
-// アーティファクト画面のエディタ。Monaco を読めたら Monaco、読めなかったら素の textarea で代わりをする。
+// アーティファクト画面の複数タブ対応エディタ。Monaco を読めたら Monaco、読めなかったら素の textarea で代わりをする。
 // ビルドなし・TypeScript なし。Monaco の探し方は main.js（同梱 → ttl-core の手元 → CDN）。
-// 仮 GUI（gui/mock/editor.js）から持ってきた部品。
 "use strict";
 
 const MONACO_VERSION = "0.52.2";
@@ -24,7 +23,7 @@ function languageOf(path) {
 function loadScript(src, timeoutMs) {
   return new Promise((resolve, reject) => {
     const s = document.createElement("script");
-    const timer = setTimeout(() => reject(new Error("timeout " + src)), timeoutMs);
+    const timer = setTimeout(() => { s.remove(); reject(new Error("timeout " + src)); }, timeoutMs);
     s.src = src;
     s.onload = () => { clearTimeout(timer); resolve(); };
     s.onerror = () => { clearTimeout(timer); s.remove(); reject(new Error("load " + src)); };
@@ -32,19 +31,26 @@ function loadScript(src, timeoutMs) {
   });
 }
 
-async function loadMonaco(bases) {
-  for (const base of bases) {
+async function loadMonaco(localBases) {
+  const candidates = [...(localBases || [])];
+  // オフライン時は CDN タイムアウト待ちを回避（docs/IDE_BACKLOG_AND_PERF.md §3.5）
+  if (typeof navigator === "undefined" || navigator.onLine !== false) {
+    candidates.push(...CDN_BASES);
+  }
+  for (const base of candidates) {
+    const isCdn = CDN_BASES.includes(base);
+    const scriptTimeout = isCdn ? 3000 : 2500;
+    const mainTimeout = isCdn ? 8000 : 12000;
     try {
       const abs = new URL(base, location.href).href.replace(/\/$/, "");
-      await loadScript(abs + "/loader.js", 8000);
-      // ワーカーは別オリジンから直接読めないので、data: URL から importScripts で読ませる
+      await loadScript(abs + "/loader.js", scriptTimeout);
       const root = abs.replace(/vs$/, "");
       window.MonacoEnvironment = {
         getWorkerUrl: () => "data:text/javascript;charset=utf-8," + encodeURIComponent(
           `self.MonacoEnvironment={baseUrl:${JSON.stringify(root)}};importScripts(${JSON.stringify(abs + "/base/worker/workerMain.js")});`),
       };
       await new Promise((resolve, reject) => {
-        const timer = setTimeout(() => reject(new Error("timeout editor.main")), 20000);
+        const timer = setTimeout(() => reject(new Error("timeout editor.main")), mainTimeout);
         window.require.config({ paths: { vs: abs } });
         window.require(["vs/editor/editor.main"], () => { clearTimeout(timer); resolve(); },
           (err) => { clearTimeout(timer); reject(err); });
@@ -57,28 +63,35 @@ async function loadMonaco(bases) {
   return null;
 }
 
+function tabKey(ws, path) {
+  return `${ws || ""}::${path}`;
+}
+
 class ArtifactEditor {
   constructor(host, noteEl) {
     this.host = host;
     this.note = noteEl;
     this.kind = null;        // "monaco" | "textarea"
+    this.tabs = new Map();   // key -> { key, path, ws, model, text, clean, viewState }
+    this.activeKey = null;
     this.path = null;
+    this.ws = null;
     this.clean = "";
     this.decos = [];
+    this._switching = false;
     this.onChange = () => {};
     this.onMention = () => {};
     this.onSave = () => {};
-    this.onSelect = () => {};  // 選択範囲が変わった時（浮きボタン用）。null か {x, y}（host の中の座標）
+    this.onSelect = () => {};
     this.overlay = document.createElement("div");
     this.overlay.className = "placeholder";
   }
 
-  // bases：先に試す場所（同梱の ./vendor/monaco/vs、ttl-core が配る /vendor/monaco/vs）。最後に CDN。
   async init(bases) {
     this.host.replaceChildren(this.overlay);
-    this.overlay.classList.add("loading");  // 読み込み中はくるくる
+    this.overlay.classList.add("loading");
     this.message("");
-    const got = await loadMonaco([...(bases || []), ...CDN_BASES]);
+    const got = await loadMonaco(bases || []);
     if (got) {
       this.kind = "monaco";
       this.monaco = got.monaco;
@@ -93,7 +106,12 @@ class ArtifactEditor {
       const K = got.monaco.KeyMod, C = got.monaco.KeyCode;
       this.ed.addCommand(K.CtrlCmd | C.KeyL, () => this.onMention());
       this.ed.addCommand(K.CtrlCmd | C.KeyS, () => this.onSave());
-      this.ed.onDidChangeModelContent(() => this.onChange());
+      this.ed.onDidChangeModelContent(() => {
+        if (this._switching) return;
+        const cur = this.tabs.get(this.activeKey);
+        if (cur) cur.text = this.ed.getValue();
+        this.onChange();
+      });
       const anchor = () => this.onSelect(this.selectionAnchor());
       this.ed.onDidChangeCursorSelection(anchor);
       this.ed.onDidScrollChange(anchor);
@@ -107,7 +125,11 @@ class ArtifactEditor {
       this.ta.className = "fallback";
       this.ta.spellcheck = false;
       this.ta.readOnly = true;
-      this.ta.addEventListener("input", () => this.onChange());
+      this.ta.addEventListener("input", () => {
+        const cur = this.tabs.get(this.activeKey);
+        if (cur) cur.text = this.ta.value;
+        this.onChange();
+      });
       const anchor = () => this.onSelect(this.selectionAnchor());
       this.ta.addEventListener("select", anchor);
       this.ta.addEventListener("keyup", anchor);
@@ -119,6 +141,8 @@ class ArtifactEditor {
         if (e.key === "Tab" && !e.shiftKey) {
           e.preventDefault();
           this.ta.setRangeText("\t", this.ta.selectionStart, this.ta.selectionEnd, "end");
+          const cur = this.tabs.get(this.activeKey);
+          if (cur) cur.text = this.ta.value;
           this.onChange();
         }
       });
@@ -127,10 +151,14 @@ class ArtifactEditor {
       this.note.title = "Monaco を読めなかった（ネットか、手元の Monaco が要る）";
     }
     this.overlay.classList.remove("loading");
-    this.message("");  // 空の時は CSS で薄いファイルの絵を出す
+    // init 完了前に開かれたタブがあれば反映
+    if (this.activeKey && this.tabs.has(this.activeKey)) {
+      this._activate(this.activeKey, true);
+    } else {
+      this.message("");
+    }
   }
 
-  // 画面の形（skin.js）に合わせて Monaco の色を変える。c が null なら素の vs
   setSkin(c) {
     this.skinColors = c || null;
     if (this.kind !== "monaco") return;
@@ -156,60 +184,211 @@ class ArtifactEditor {
     this.overlay.hidden = false;
   }
 
-  value() {
-    if (this.kind === "monaco") return this.ed.getValue();
-    if (this.kind === "textarea") return this.ta.value;
-    return "";
+  value(key) {
+    const k = key || this.activeKey;
+    const tab = k ? this.tabs.get(k) : null;
+    if (!tab) return "";
+    if (k === this.activeKey) {
+      if (this.kind === "monaco" && tab.model) return tab.model.getValue();
+      if (this.kind === "textarea" && this.ta) return this.ta.value;
+    }
+    return tab.model ? tab.model.getValue() : (tab.text || "");
   }
 
-  isDirty() { return this.path != null && this.value() !== this.clean; }
+  isDirty(key) {
+    const k = key || this.activeKey;
+    const tab = k ? this.tabs.get(k) : null;
+    return !!tab && this.value(k) !== tab.clean;
+  }
 
-  open(path, text) {
-    this.path = path;
-    this.clean = text;
+  anyDirty() {
+    for (const k of this.tabs.keys()) if (this.isDirty(k)) return true;
+    return false;
+  }
+
+  dirtyTabs() {
+    return [...this.tabs.values()].filter((t) => this.isDirty(t.key));
+  }
+
+  hasTab(path, ws) {
+    return this.tabs.has(tabKey(ws, path));
+  }
+
+  tabList() {
+    return [...this.tabs.values()].map((t) => ({
+      key: t.key,
+      path: t.path,
+      ws: t.ws,
+      dirty: this.isDirty(t.key),
+      active: t.key === this.activeKey,
+    }));
+  }
+
+  _saveViewState() {
+    const cur = this.tabs.get(this.activeKey);
+    if (!cur) return;
+    if (this.kind === "monaco" && this.ed) cur.viewState = this.ed.saveViewState();
+    else if (this.kind === "textarea" && this.ta) {
+      cur.text = this.ta.value;
+      cur.viewState = { s: this.ta.selectionStart, e: this.ta.selectionEnd, top: this.ta.scrollTop };
+    }
+  }
+
+  _activate(key, force) {
+    const tab = this.tabs.get(key);
+    if (!tab) return;
+    if (this.activeKey && this.activeKey !== key) this._saveViewState();
+    if (!force && this.activeKey === key && this.path === tab.path) return;
+    this.activeKey = key;
+    this.path = tab.path;
+    this.ws = tab.ws;
+    this.clean = tab.clean;
     this.overlay.hidden = true;
-    if (this.kind === "monaco") {
-      const old = this.ed.getModel();
-      this.ed.setModel(this.monaco.editor.createModel(text, languageOf(path)));
-      if (old) old.dispose();
-      this.ed.updateOptions({ readOnly: false });
-      this.decos = [];
-    } else if (this.kind === "textarea") {
-      this.ta.value = text;
-      this.ta.readOnly = false;
-      this.ta.scrollTop = 0;
+    this._switching = true;
+    try {
+      if (this.kind === "monaco" && this.ed) {
+        if (!tab.model) tab.model = this.monaco.editor.createModel(tab.text || "", languageOf(tab.path));
+        this.ed.setModel(tab.model);
+        this.ed.updateOptions({ readOnly: false });
+        if (tab.viewState) this.ed.restoreViewState(tab.viewState);
+        this.decos = [];
+      } else if (this.kind === "textarea" && this.ta) {
+        this.ta.value = tab.text || "";
+        this.ta.readOnly = false;
+        if (tab.viewState) {
+          this.ta.setSelectionRange(tab.viewState.s || 0, tab.viewState.e || 0);
+          this.ta.scrollTop = tab.viewState.top || 0;
+        } else {
+          this.ta.scrollTop = 0;
+        }
+      }
+    } finally {
+      this._switching = false;
+    }
+    this.onChange();
+  }
+
+  open(path, text, ws) {
+    const key = tabKey(ws, path);
+    if (this.tabs.has(key)) {
+      const tab = this.tabs.get(key);
+      // 未編集なら最新テキストで同期
+      if (!this.isDirty(key) && text != null && text !== tab.clean) {
+        tab.clean = text;
+        tab.text = text;
+        if (tab.model) tab.model.setValue(text);
+      }
+      this._activate(key, true);
+      return;
+    }
+    const model = this.kind === "monaco" && this.monaco
+      ? this.monaco.editor.createModel(text, languageOf(path))
+      : null;
+    this.tabs.set(key, { key, path, ws: ws || null, model, text, clean: text, viewState: null });
+    this._activate(key, true);
+  }
+
+  switchTab(key) {
+    if (this.tabs.has(key)) this._activate(key, false);
+  }
+
+  closeTab(key) {
+    const k = key || this.activeKey;
+    const tab = this.tabs.get(k);
+    if (!tab) return;
+    const keys = [...this.tabs.keys()];
+    const idx = keys.indexOf(k);
+    this.tabs.delete(k);
+    if (tab.model) tab.model.dispose();
+    if (this.activeKey === k) {
+      const nextKey = keys[idx + 1] || keys[idx - 1] || null;
+      if (nextKey && this.tabs.has(nextKey)) {
+        this._activate(nextKey, true);
+      } else {
+        this.close("");
+      }
+    } else {
+      this.onChange();
+    }
+  }
+
+  renameTab(oldPath, newPath, ws) {
+    const oldKey = tabKey(ws, oldPath);
+    const tab = this.tabs.get(oldKey);
+    if (!tab) return;
+    const newKey = tabKey(ws, newPath);
+    const entries = [...this.tabs.entries()];
+    this.tabs.clear();
+    for (const [k, v] of entries) {
+      if (k === oldKey) {
+        v.key = newKey;
+        v.path = newPath;
+        if (v.model && this.monaco) this.monaco.editor.setModelLanguage(v.model, languageOf(newPath));
+        this.tabs.set(newKey, v);
+      } else {
+        this.tabs.set(k, v);
+      }
+    }
+    if (this.activeKey === oldKey) {
+      this.activeKey = newKey;
+      this.path = newPath;
     }
     this.onChange();
   }
 
   close(reason) {
+    this.activeKey = null;
     this.path = null;
+    this.ws = null;
     this.clean = "";
-    if (this.kind === "monaco") { this.ed.setValue(""); this.ed.updateOptions({ readOnly: true }); }
-    if (this.kind === "textarea") { this.ta.value = ""; this.ta.readOnly = true; }
-    this.message(reason);
+    this._switching = true;
+    try {
+      if (this.kind === "monaco" && this.ed) {
+        const blank = this.monaco.editor.createModel("", "plaintext");
+        const prev = this.ed.getModel();
+        this.ed.setModel(blank);
+        if (prev && ![...this.tabs.values()].some((t) => t.model === prev)) prev.dispose();
+        this.ed.updateOptions({ readOnly: true });
+      }
+      if (this.kind === "textarea" && this.ta) { this.ta.value = ""; this.ta.readOnly = true; }
+    } finally {
+      this._switching = false;
+    }
+    this.message(reason || "");
     this.onChange();
   }
 
-  // キャラが書き換えた時など、ディスクの中身に差し替える（カーソル位置は残す）
   replace(text) {
+    const tab = this.tabs.get(this.activeKey);
     this.clean = text;
-    if (this.kind === "monaco") {
-      const view = this.ed.saveViewState();
-      this.ed.getModel().setValue(text);
-      if (view) this.ed.restoreViewState(view);
-    } else if (this.kind === "textarea") {
-      const { selectionStart: s, selectionEnd: e, scrollTop } = this.ta;
-      this.ta.value = text;
-      this.ta.setSelectionRange(s, e);
-      this.ta.scrollTop = scrollTop;
+    if (tab) { tab.clean = text; tab.text = text; }
+    this._switching = true;
+    try {
+      if (this.kind === "monaco" && this.ed && this.ed.getModel()) {
+        const view = this.ed.saveViewState();
+        this.ed.getModel().setValue(text);
+        if (view) this.ed.restoreViewState(view);
+      } else if (this.kind === "textarea" && this.ta) {
+        const { selectionStart: s, selectionEnd: e, scrollTop } = this.ta;
+        this.ta.value = text;
+        this.ta.setSelectionRange(s, e);
+        this.ta.scrollTop = scrollTop;
+      }
+    } finally {
+      this._switching = false;
     }
     this.onChange();
   }
 
-  markClean() { this.clean = this.value(); this.onChange(); }
+  markClean(key) {
+    const k = key || this.activeKey;
+    const tab = k ? this.tabs.get(k) : null;
+    const v = this.value(k);
+    if (tab) { tab.clean = v; tab.text = v; }
+    if (k === this.activeKey) this.clean = v;
+    this.onChange();
+  }
 
-  // 選択範囲（空ならカーソルの行）を {start_line, end_line, text} で返す
   selection() {
     if (this.path == null) return null;
     if (this.kind === "monaco") {
@@ -221,7 +400,7 @@ class ArtifactEditor {
         sel = new this.monaco.Selection(ln, 1, ln, model.getLineMaxColumn(ln));
       }
       let end = sel.endLineNumber;
-      if (end > sel.startLineNumber && sel.endColumn === 1) end -= 1;  // 行をまるごと選んだ時
+      if (end > sel.startLineNumber && sel.endColumn === 1) end -= 1;
       return { start_line: sel.startLineNumber, end_line: end, text: model.getValueInRange(sel) };
     }
     const v = this.ta.value;
@@ -237,7 +416,6 @@ class ArtifactEditor {
     return { start_line: start, end_line: endLine, text: v.slice(s, e) };
   }
 
-  // 空でない選択範囲の終わりの位置（host の中の座標）。無ければ null
   selectionAnchor() {
     if (this.path == null) return null;
     if (this.kind === "monaco") {
@@ -246,7 +424,7 @@ class ArtifactEditor {
       const p = this.ed.getScrolledVisiblePosition(sel.getEndPosition());
       if (!p) return null;
       const lay = this.ed.getLayoutInfo();
-      if (p.top < 0 || p.top > lay.height - p.height) return null;  // 見えていない所
+      if (p.top < 0 || p.top > lay.height - p.height) return null;
       return { x: Math.min(p.left + 8, lay.width - 40), y: p.top + p.height + 4 };
     }
     if (this.kind === "textarea" && this.ta.selectionStart !== this.ta.selectionEnd) {

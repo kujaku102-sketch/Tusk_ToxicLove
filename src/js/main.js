@@ -9,20 +9,38 @@ function setConn(ok, why) {
   $("conn").title = ok ? `ttl-core ${Core.host}` : why || "ttl-core";
 }
 
+let kernelMonacoBases = [];
+let sideInitialized = false;
+
+function ensureSideReady() {
+  startEditor(kernelMonacoBases);
+  if (!sideInitialized) {
+    sideInitialized = true;
+    refreshFiles();
+  }
+}
+
 Core.onOpen = async () => {
   setConn(true);
   try {
-    const cfg = await Core.call("gui.config");
-    startEditor(cfg.monaco_base ? [Core.url(cfg.monaco_base)] : []);
+    // 依存のない初期 RPC を並列化して起動を短縮（docs/IDE_BACKLOG_AND_PERF.md §3.3）
+    const [cfg, chars] = await Promise.all([
+      Core.call("gui.config"),
+      Core.call("character.list"),
+      loadGui(),
+      refreshRooms(),
+    ]);
+    kernelMonacoBases = cfg.monaco_base ? [Core.url(cfg.monaco_base)] : [];
+    state.chars = chars;
     applyUiIcons();
-    state.chars = await Core.call("character.list");
-    await loadGui();
     loadCommands();
     loadScreens().catch(() => {});
-    await refreshRooms();
     const want = state.current || load("room");
     await selectRoom(roomOf(want) ? want : (state.rooms[0] || {}).room_id);
-    refreshFiles();
+    // 右ペインが閉じている間は Monaco 初期化とファイル一覧取得を遅延する
+    if (!$("app").classList.contains("no-side")) {
+      ensureSideReady();
+    }
     refreshReminders();
     refreshMerge();
   } catch (e) {
@@ -87,12 +105,17 @@ Core.onEvent = (ev, d) => {
     const t = state.live.get(d.turn_id);
     if (t) flowSpeech(rid, t.speaker, t.name, t.chunks.join(""));  // チャットを見ていなければ画面に流す（play.js）
     state.live.delete(d.turn_id);
-    // 履歴が正。終わった発言は履歴から描き直し、ルームがまだ動いているかも聞き直す
+    // 履歴が正。ファイル一覧は workspace.changed 受信時だけ更新して雑談ターンを軽くする
     if (rid === state.current) renderHistory();
     refreshRooms();
-    refreshFilesSoon();
-    reloadOpenFile();
     refreshReminders();
+  } else if (ev === "workspace.changed") {
+    if (!$("app").classList.contains("no-side") || sideInitialized) {
+      refreshFilesSoon();
+      reloadOpenFile();
+    }
+  } else if (ev === "console.output") {
+    pushConsole(d);
   } else if (ev === "distill.start") {
     addSys(rid, "moon", el("span", "pending", charName(d.character_id)));
   } else if (ev === "distill.end") {
@@ -143,18 +166,22 @@ function setupInput() {
 
 function setupClose() {
   // ブラウザで開いている時
-  window.addEventListener("beforeunload", (e) => { if (editor.isDirty()) { e.preventDefault(); e.returnValue = ""; } });
-  // Tauri の殻の中：未保存なら閉じる前に聞く
+  window.addEventListener("beforeunload", (e) => { if (editor.anyDirty()) { e.preventDefault(); e.returnValue = ""; } });
+  // Tauri の殻の中：未保存タブがあれば閉じる前に聞く
   const T = window.__TAURI__;
   if (!T || !T.window || !T.window.getCurrentWindow) return;
   const win = T.window.getCurrentWindow();
   win.onCloseRequested(async (e) => {
-    if (!editor.isDirty()) return;
+    const dirty = editor.dirtyTabs();
+    if (!dirty.length) return;
     e.preventDefault();
-    const answer = await askUnsaved(editor.path);
-    if (answer === "cancel") return;
-    if (answer === "save" && !(await save())) return;
-    editor.markClean();
+    for (const tab of dirty) {
+      editor.switchTab(tab.key);
+      const answer = await askUnsaved(tab.path);
+      if (answer === "cancel") return;
+      if (answer === "save" && !(await save())) return;
+      editor.markClean(tab.key);
+    }
     await win.destroy();
   });
 }
@@ -169,5 +196,5 @@ setupInput();
 setupClose();
 setConn(false);
 Core.connect(false);
-// つながらなくても、同梱か CDN の Monaco で右画面は開けるようにしておく
-setTimeout(() => startEditor([]), 10000);
+// つながらなくても右画面が開いている時だけ Monaco を遅延起動
+setTimeout(() => { if (!$("app").classList.contains("no-side")) startEditor([]); }, 10000);

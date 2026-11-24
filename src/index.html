@@ -147,6 +147,7 @@
     <header class="side-head">
       <button class="tab active" data-tab="artifact" title="アーティファクト"><svg class="ic"><use href="#i-code"/></svg></button>
       <button class="tab" data-tab="surface" title="表面ログ"><svg class="ic"><use href="#i-pulse"/></svg></button>
+      <button class="tab" data-tab="console" title="出力 / コンソール"><svg class="ic"><use href="#i-terminal"/></svg></button>
       <div class="side-sep"></div>
       <div class="side-tools" data-for="artifact">
         <button id="btn-tree" class="icon sm" title="ファイル"><svg class="ic"><use href="#i-folder"/></svg></button>
@@ -161,18 +162,30 @@
         <button id="only-room" class="icon sm on" title="このルームだけ"><svg class="ic"><use href="#i-target"/></svg></button>
         <button id="btn-clear" class="icon sm" title="消す"><svg class="ic"><use href="#i-trash"/></svg></button>
       </div>
+      <div class="side-tools" data-for="console" hidden>
+        <span class="file-name">コンソール出力</span>
+        <button id="btn-console-clear" class="icon sm" title="出力を消す"><svg class="ic"><use href="#i-trash"/></svg></button>
+      </div>
     </header>
 
     <div id="pane-artifact" class="pane artifact">
       <div class="files">
         <div class="files-head">
           <span id="ws-root" class="ws-root"></span>
+          <span id="git-badge" class="git-badge" hidden></span>
+          <button id="btn-new-file" class="icon xs" title="新規ファイル"><svg class="ic"><use href="#i-plus"/></svg></button>
+          <button id="btn-new-dir" class="icon xs" title="新規フォルダ"><svg class="ic"><use href="#i-folder"/></svg></button>
           <button id="btn-files" class="icon xs" title="読み直す"><svg class="ic"><use href="#i-refresh"/></svg></button>
         </div>
-        <label class="filter"><svg class="ic"><use href="#i-search"/></svg><input id="file-filter" type="search" autocomplete="off"></label>
+        <label class="filter">
+          <svg class="ic"><use href="#i-search"/></svg>
+          <input id="file-filter" type="search" autocomplete="off" placeholder="ファイル名">
+          <button id="btn-grep" type="button" class="grep-btn" title="全文検索（Grep）に切替">Aa</button>
+        </label>
         <ul id="file-list" class="file-list"></ul>
       </div>
       <div class="editor-box">
+        <div id="editor-tabs" class="etabs" hidden></div>
         <div id="editor" class="editor"></div>
         <div id="viewer" class="viewer" hidden></div>
         <button id="float-pin" class="float-pin" hidden title="選択範囲を添付（Ctrl+L）"><svg class="ic"><use href="#i-pin"/></svg></button>
@@ -182,6 +195,15 @@
 
     <div id="pane-surface" class="pane surface" hidden>
       <div id="surface-list" class="surface-list"></div>
+    </div>
+
+    <div id="pane-console" class="pane console" hidden>
+      <div id="console-list" class="console-list"></div>
+      <form id="console-form" class="console-bar">
+        <span class="console-prompt">$</span>
+        <input id="console-cmd" type="text" autocomplete="off" placeholder="ワークスペースでコマンドを実行…">
+        <button id="btn-console-run" type="submit" class="icon sm" title="実行"><svg class="ic"><use href="#i-send"/></svg></button>
+      </form>
     </div>
   </aside>
 </div>
