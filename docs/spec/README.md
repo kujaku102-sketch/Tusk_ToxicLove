@@ -17,6 +17,8 @@
 | [`07_selection_mention.md`](07_selection_mention.md) | 選択範囲メンションのペイロード | ドラフト |
 | [`08_error_codes.md`](08_error_codes.md) | TTL 固有エラーコード表（`program_id=TTL`） | ドラフト |
 | [`09_talk_screen.md`](09_talk_screen.md) | トーク画面（見た目の差し替え単位） | ドラフト |
+| [`10_character_events.md`](10_character_events.md) | キャラクターイベント機構（極小コアフック＋`iroha_events` 拡張仕様） | 実装済み（Phase 1） |
+| [`11_stateless_context_assembler.md`](11_stateless_context_assembler.md) | 手元記憶の脱ブラックボックス化（Stateless アダプタ＋4層 `ContextAssembler`） | 実装済み |
 
 ## 用語
 

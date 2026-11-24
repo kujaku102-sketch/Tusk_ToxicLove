@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "characters": {
+    "nanakiba_tasko": {
+      "enabled": true,
+      "provider": "github",
+      "repo": "<owner>/<private-character-repo>",
+      "branch": "main",
+      "allow_public": false,
+      "include_prefixes": [
+        "long_term_memory/"
+      ],
+      "include_files": [
+        "focus_cache/current_focus.md",
+        "focus_cache/landmine.md",
+        "focus_cache/state.json",
+        "focus_cache/associative_routes.json"
+      ]
+    },
+    "hiro_personal": {
+      "enabled": true,
+      "provider": "gdrive",
+      "folder_id": "<google-drive-folder-id>",
+      "token_path": "D:\\google_integration\\token.json",
+      "mappings": [
+        {
+          "file_id": "<drive-diary-doc-id>",
+          "local_path": "long_term_memory/diary_log.md",
+          "extra_local_sources": [
+            "long_term_memory/people/プロデューサー/diary_log.md"
+          ],
+          "kind": "diary_union"
+        },
+        {
+          "file_id": "<drive-chronicle-doc-id>",
+          "local_path": "long_term_memory/people/プロデューサー/chronicle.md",
+          "kind": "doc_sync"
+        }
+      ]
+    }
+  }
+}
