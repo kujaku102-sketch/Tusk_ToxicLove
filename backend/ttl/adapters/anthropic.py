@@ -51,6 +51,7 @@ class AnthropicSession:
         self.client = client
         self.spec = spec
         self.messages: list[dict[str, Any]] = []
+        self._system_blocks: Optional[list[dict[str, Any]]] = None
         self._tokens = 0
         self._limit = int(spec.options.get("context_limit") or DEFAULT_CONTEXT_LIMIT)
         self._effort = spec.options.get("effort") or ("high" if spec.model_kind == "work" else "low")
@@ -62,10 +63,13 @@ class AnthropicSession:
 
         self._cancelled = False
         by_name = {t.name: t for t in tools}
+        system_blocks = self._system_blocks or [
+            {"type": "text", "text": self.spec.system_context, "cache_control": {"type": "ephemeral"}}
+        ]
         kwargs: dict[str, Any] = dict(
             model=self.spec.model,
             max_tokens=MAX_TOKENS,
-            system=[{"type": "text", "text": self.spec.system_context, "cache_control": {"type": "ephemeral"}}],
+            system=system_blocks,
             messages=self.messages,
             output_config={"effort": self._effort},
             betas=[FALLBACK_BETA],
@@ -165,17 +169,54 @@ class AnthropicSession:
                            "is_error": r.is_error})
         return blocks
 
-    async def send(self, text: str, tools: list[ToolSpec], force_tool: Optional[str] = None,
-                   images: Optional[list[tuple[str, bytes]]] = None) -> AsyncIterator[Delta]:
-        # force_tool は使わない（Claude は頼まれたツールをちゃんと呼ぶ。tool_choice で縛ると thinking とぶつかる）
-        content: Any = text
-        if images:
-            import base64
+    @staticmethod
+    def _append_msg(messages: list[dict[str, Any]], role: str, content: Any) -> None:
+        if messages and messages[-1]["role"] == role:
+            prev = messages[-1]["content"]
+            if isinstance(prev, str) and isinstance(content, str):
+                messages[-1]["content"] = f"{prev}\n\n{content}".strip()
+                return
+            prev_blocks = [{"type": "text", "text": prev}] if isinstance(prev, str) else list(prev)
+            new_blocks = [{"type": "text", "text": content}] if isinstance(content, str) else list(content)
+            messages[-1]["content"] = prev_blocks + new_blocks
+            return
+        messages.append({"role": role, "content": content})
 
-            content = [{"type": "image", "source": {"type": "base64", "media_type": mime,
-                                                    "data": base64.standard_b64encode(data).decode("ascii")}}
-                       for mime, data in images] + [{"type": "text", "text": text}]
-        self.messages.append({"role": "user", "content": content})
+    async def send(self, text: str, tools: list[ToolSpec], force_tool: Optional[str] = None,
+                   images: Optional[list[tuple[str, bytes]]] = None,
+                   assembled: Optional[Any] = None) -> AsyncIterator[Delta]:
+        # force_tool は使わない（Claude は頼まれたツールをちゃんと呼ぶ。tool_choice で縛ると thinking とぶつかる）
+        if assembled is not None:
+            blocks: list[dict[str, Any]] = []
+            if getattr(assembled, "layer_a_static", ""):
+                blocks.append({"type": "text", "text": assembled.layer_a_static, "cache_control": {"type": "ephemeral"}})
+            if getattr(assembled, "layer_b_snapshot", ""):
+                blocks.append({"type": "text", "text": assembled.layer_b_snapshot})
+            self._system_blocks = blocks or None
+            rebuilt: list[dict[str, Any]] = []
+            for msg in getattr(assembled, "layer_c_history", ()) or ():
+                role = "assistant" if msg.role == "assistant" else "user"
+                if (msg.text or "").strip():
+                    self._append_msg(rebuilt, role, msg.text.strip())
+            cur_text = str(getattr(assembled, "layer_d_current", "") or text)
+            content: Any = cur_text
+            if images:
+                import base64
+
+                content = [{"type": "image", "source": {"type": "base64", "media_type": mime,
+                                                        "data": base64.standard_b64encode(data).decode("ascii")}}
+                           for mime, data in images] + [{"type": "text", "text": cur_text}]
+            self._append_msg(rebuilt, "user", content)
+            self.messages = rebuilt
+        else:
+            content = text
+            if images:
+                import base64
+
+                content = [{"type": "image", "source": {"type": "base64", "media_type": mime,
+                                                        "data": base64.standard_b64encode(data).decode("ascii")}}
+                           for mime, data in images] + [{"type": "text", "text": text}]
+            self.messages.append({"role": "user", "content": content})
         async for d in self._run(tools):
             yield d
 

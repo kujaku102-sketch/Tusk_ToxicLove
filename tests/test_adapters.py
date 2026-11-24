@@ -18,14 +18,14 @@ async def collect(it):
 
 # ---------------------------------------------------------------- gemini
 
-class FakeChat:
+class FakeModels:
     def __init__(self, scripts):
         self.scripts = scripts
         self.sent = []
         self.configs = []
 
-    async def send_message_stream(self, message, config=None):
-        self.sent.append(message)
+    async def generate_content_stream(self, *, model, contents, config=None):
+        self.sent.append([c for c in contents])
         self.configs.append(config)
         chunks = self.scripts.pop(0)
 
@@ -33,9 +33,6 @@ class FakeChat:
             for c in chunks:
                 yield c
         return gen()
-
-    def get_history(self):
-        return []
 
 
 def resp(*parts, tokens=100):
@@ -46,35 +43,35 @@ def resp(*parts, tokens=100):
 
 
 async def test_gemini_text_then_tool_call():
-    chat = FakeChat([
+    models = FakeModels([
         [resp(types.Part(text="覚えとく")),
          resp(types.Part(function_call=types.FunctionCall(id="c1", name="remember", args={"text": "金曜"})))],
         [resp(types.Part(text="覚えた！"), tokens=150)],
     ])
-    client = SimpleNamespace(aio=SimpleNamespace(chats=SimpleNamespace(create=lambda **kw: chat)))
+    client = SimpleNamespace(aio=SimpleNamespace(models=models))
     s = GeminiSession(client, SessionSpec(model="gemini-3.5-flash-lite", system_context="sys"))
     out = await collect(s.send("金曜覚えて", TOOLS))
     assert [d.kind for d in out] == ["text", "tool_call", "usage", "done"]
     assert out[1].tool_call.args == {"text": "金曜"} and out[-1].reason == "tool_use"
     out = await collect(s.send_tool_results([ToolResult("c1", "remember", "ok")], TOOLS))
     assert out[0].text == "覚えた！" and s.count_tokens() == 150
-    fr = chat.sent[-1][0]
+    fr = models.sent[-1][-1].parts[0]
     assert fr.function_response.name == "remember"
 
 
 async def test_gemini_force_tool_only_for_that_message():
-    chat = FakeChat([
+    models = FakeModels([
         [resp(types.Part(function_call=types.FunctionCall(id="c1", name="remember", args={"text": "x"})))],
         [resp(types.Part(text="ok"))],
     ])
-    client = SimpleNamespace(aio=SimpleNamespace(chats=SimpleNamespace(create=lambda **kw: chat)))
+    client = SimpleNamespace(aio=SimpleNamespace(models=models))
     s = GeminiSession(client, SessionSpec(model="gemini-3.5-flash-lite", system_context="sys"))
     await collect(s.send("覚えて", TOOLS, force_tool="remember"))
     await collect(s.send_tool_results([ToolResult("c1", "remember", "ok")], TOOLS))
-    fc = chat.configs[0].tool_config.function_calling_config
+    fc = models.configs[0].tool_config.function_calling_config
     assert fc.mode == types.FunctionCallingConfigMode.ANY and fc.allowed_function_names == ["remember"]
-    assert chat.configs[0].system_instruction == "sys" and chat.configs[0].tools
-    assert chat.configs[1] is None
+    assert models.configs[0].system_instruction == "sys" and models.configs[0].tools
+    assert models.configs[1].tool_config is None
 
 
 # ---------------------------------------------------------------- anthropic

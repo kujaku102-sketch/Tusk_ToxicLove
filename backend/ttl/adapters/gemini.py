@@ -1,13 +1,12 @@
-"""gemini アダプタ（google-genai 公式 SDK、chats のセッション保持を使う）。
+"""gemini アダプタ（google-genai 公式 SDK・ステートレス generate_content_stream 呼び出し / docs/spec/11）。
 
 API キーは環境変数 GEMINI_API_KEY（無ければ GOOGLE_API_KEY）だけ [A8]。
 
-文脈キャッシュ（02 §4.2）：変化が少ないペルソナ・地雷・フォーカス（SessionSpec.cache_prefix）を
-ツールの定義ごと Gemini の cachedContents に載せ、同じキャラ・同じモデル・同じツールのセッションで使い回す。
-残り（状態値・手元メモ・直近の会話など）はセッション最初の発言の頭に「前提」として付ける。
-キャッシュが作れない時（短すぎる・モデルが対応していない等）は M202 を1回だけ記録して、今までどおり
-system_instruction で送る。キャッシュを使っている時は tool_config を付けられないので、ツールを
-必ず呼ばせる発言（force_tool）だけはキャッシュなしで送る。
+`client.chats` を廃止し、TTL カーネル側の SessionStore + ContextAssembler が組み立てた
+4 層コンテキスト（Layer A: 静的ペルソナキャッシュ / Layer B: 毎ターン最新スナップショット /
+Layer C: 自動掃除済みの短期履歴 / Layer D: 今回ターン）を毎ターン透過的に渡す。
+同一ターン内のツール往復中だけ、プロバイダ固有の生パーツ（function_call / thought_signature 等）を
+一時保持し、次のターンで丸ごと新鮮に組み直す。
 """
 
 from __future__ import annotations
@@ -52,36 +51,56 @@ def _tools_config(tools: list[ToolSpec]):
     ]
 
 
+def _append_content(contents: list[Any], role: str, parts: list[Any]) -> None:
+    """同じ role が連続する時は parts を結合して Gemini の交互ロール制約を守る。"""
+    from google.genai import types
+
+    if not parts:
+        return
+    if contents and getattr(contents[-1], "role", None) == role:
+        existing = list(contents[-1].parts or [])
+        contents[-1] = types.Content(role=role, parts=existing + list(parts))
+    else:
+        contents.append(types.Content(role=role, parts=list(parts)))
+
+
 class GeminiSession:
     def __init__(self, client: Any, spec: SessionSpec):
         self.client = client
         self.spec = spec
-        self._chat = None
-        self._config = None
-        self._plain_config = None
-        self._tools_sig: Optional[tuple] = None
         self._tokens = 0
         self._limit = int(spec.options.get("context_limit") or DEFAULT_CONTEXT_LIMIT)
         self._cancelled = False
         self._cache_key: Optional[tuple] = None
-        self._cache_name: Optional[str] = None  # 今のチャットが載っている cachedContents の名前
+        self._cache_name: Optional[str] = None
+        self._use_cache = bool(spec.options.get("context_cache", True)) and bool(spec.cache_prefix)
+        # 同一ターン内のツール往復用バッファ（毎ターンの send() で新規構築）
+        self._turn_contents: list[Any] = []
+        self._turn_assembled: Optional[Any] = None
+        # assembled 未指定（単体直接呼び出し）時のステートレス履歴
+        self._fallback_contents: list[Any] = []
         self._preamble_sent = False
-        self._use_cache = bool(spec.options.get("context_cache", True)) and bool(spec.cache_prefix) \
-            and spec.system_context.startswith(spec.cache_prefix)
 
     # ---------------------------------------------------------------- 文脈キャッシュ
 
-    def _rest(self) -> str:
-        """キャッシュに載せない残り（前提として最初の発言の頭に付ける）。"""
-        return self.spec.system_context[len(self.spec.cache_prefix):].lstrip("-\n ")
+    def _static_prefix(self, assembled: Optional[Any]) -> str:
+        if assembled is not None and getattr(assembled, "layer_a_static", ""):
+            return str(assembled.layer_a_static)
+        return self.spec.cache_prefix or ""
 
-    async def _cached_name(self, tools: list[ToolSpec]) -> Optional[str]:
+    def _rest(self) -> str:
+        """assembled 未指定時のキャッシュ外前提テキスト。"""
+        if self.spec.cache_prefix and self.spec.system_context.startswith(self.spec.cache_prefix):
+            return self.spec.system_context[len(self.spec.cache_prefix):].lstrip("-\n ")
+        return ""
+
+    async def _cached_name(self, tools: list[ToolSpec], static_text: str) -> Optional[str]:
         from google.genai import types
 
-        if not self._use_cache:
+        if not self._use_cache or not static_text:
             return None
         sig = tuple(t.name for t in tools)
-        digest = hashlib.sha256(self.spec.cache_prefix.encode("utf-8")).hexdigest()[:16]
+        digest = hashlib.sha256(static_text.encode("utf-8")).hexdigest()[:16]
         key = (self.spec.model, digest, sig)
         who = self.spec.cache_key or "-"
         if key in _CACHE_FAILED:
@@ -99,13 +118,14 @@ class GeminiSession:
                 model=self.spec.model,
                 config=types.CreateCachedContentConfig(
                     display_name=f"ttl:{self.spec.cache_key}"[:120],
-                    system_instruction=self.spec.cache_prefix,
+                    system_instruction=static_text,
                     tools=_tools_config(tools),
                     ttl=f"{ttl}s",
                 ),
             )
-        except Exception as exc:  # 短すぎる・対応していないモデル等。次からは試さない
+        except Exception as exc:
             _CACHE_FAILED.add(key)
+            self._use_cache = False
             errors.minor("M202", "adapter.gemini", "cache", self.spec.model, repr(exc)[:300])
             usage_log.record("fail", who=who, model=self.spec.model, reason=repr(exc)[:300])
             return None
@@ -126,66 +146,126 @@ class GeminiSession:
         self._use_cache = False
         self._cache_key = None
         self._cache_name = None
-        self._tools_sig = None  # 次の送信でキャッシュなしのチャットに作り直す
 
-    async def _ensure_chat(self, tools: list[ToolSpec]):
+    # ---------------------------------------------------------------- 4層 contents 組み立て
+
+    def _build_assembled_contents(
+        self,
+        assembled: Any,
+        *,
+        include_layer_b_in_contents: bool,
+        images: Optional[list[tuple[str, bytes]]] = None,
+    ) -> list[Any]:
         from google.genai import types
 
-        sig = tuple(t.name for t in tools)
-        if self._chat is not None and sig == self._tools_sig:
-            return self._chat
-        history = self._chat.get_history() if self._chat is not None else None
+        contents: list[Any] = []
+        # Layer C: 自動掃除済み短期履歴
+        for msg in getattr(assembled, "layer_c_history", ()) or ():
+            role = "model" if msg.role == "assistant" else "user"
+            txt = (msg.text or "").strip()
+            if txt:
+                _append_content(contents, role, [types.Part(text=txt)])
+
+        # Layer B（キャッシュ使用時は最新スナップショットを直前へ注入） + Layer D（今回ターン）
+        cur_text = str(getattr(assembled, "layer_d_current", "") or "")
+        if include_layer_b_in_contents:
+            snap = str(getattr(assembled, "layer_b_snapshot", "") or "").strip()
+            if snap:
+                cur_text = f"【いまの最新状態・スナップショット】\n{snap}\n\n---\n\n{cur_text}" if cur_text else snap
+
+        cur_parts: list[Any] = []
+        if cur_text:
+            cur_parts.append(types.Part(text=cur_text))
+        for mime, data in images or []:
+            cur_parts.append(types.Part.from_bytes(data=data, mime_type=mime))
+        if not cur_parts:
+            cur_parts.append(types.Part(text=" "))
+        _append_content(contents, "user", cur_parts)
+        return contents
+
+    async def _build_config(
+        self,
+        tools: list[ToolSpec],
+        *,
+        assembled: Optional[Any],
+        force_tool: Optional[str] = None,
+    ) -> tuple[Any, bool]:
+        """(GenerateContentConfig, using_cache) を返す。"""
+        from google.genai import types
+
         afc = types.AutomaticFunctionCallingConfig(disable=True)
-        plain = types.GenerateContentConfig(
-            system_instruction=self.spec.system_context if not self._use_cache else self.spec.cache_prefix,
+        static_text = self._static_prefix(assembled)
+        forced = bool(force_tool and any(t.name == force_tool for t in tools))
+
+        # force_tool は cached_content と併用できないため、その1回だけキャッシュ無しで送る
+        cache_name = None if forced else await self._cached_name(tools, static_text)
+        self._cache_name = cache_name or None
+        if cache_name:
+            return types.GenerateContentConfig(cached_content=cache_name, automatic_function_calling=afc), True
+
+        if assembled is not None:
+            sys_inst = assembled.full_system_instruction()
+        else:
+            sys_inst = self.spec.system_context
+
+        cfg = types.GenerateContentConfig(
+            system_instruction=sys_inst,
             tools=_tools_config(tools),
             automatic_function_calling=afc,
         )
-        name = await self._cached_name(tools)
-        if name:
-            config = types.GenerateContentConfig(cached_content=name, automatic_function_calling=afc)
-        else:
-            if self._use_cache:
-                # キャッシュを作れなかった。前提を付ける前なら system_instruction に全部入れる
-                self._use_cache = False
-                if not self._preamble_sent:
-                    plain = plain.model_copy(update={"system_instruction": self.spec.system_context})
-            config = plain
-        self._cache_name = name or None
-        self._chat = self.client.aio.chats.create(model=self.spec.model, config=config, history=history)
-        self._config = config
-        self._plain_config = plain
-        self._tools_sig = sig
-        return self._chat
+        if forced and force_tool:
+            cfg = cfg.model_copy(
+                update={
+                    "tool_config": types.ToolConfig(
+                        function_calling_config=types.FunctionCallingConfig(
+                            mode="ANY",
+                            allowed_function_names=[force_tool],
+                        )
+                    )
+                }
+            )
+        return cfg, False
 
-    def _with_preamble(self, message: Any) -> Any:
-        if not self._use_cache or self._preamble_sent or not isinstance(message, str):
-            return message
-        rest = self._rest()
-        self._preamble_sent = True
-        return f"【このセッションの前提】\n{rest}\n\n---\n\n{message}" if rest else message
-
-    async def _stream(self, message: Any, tools: list[ToolSpec], force_tool: Optional[str] = None) -> AsyncIterator[Delta]:
+    async def _stream_contents(
+        self,
+        tools: list[ToolSpec],
+        *,
+        assembled: Optional[Any],
+        force_tool: Optional[str] = None,
+        rebuild_from_assembled: Optional[tuple[Any, Optional[list[tuple[str, bytes]]]]] = None,
+    ) -> AsyncIterator[Delta]:
         from google.genai import errors as gerr
         from google.genai import types
 
-        chat = await self._ensure_chat(tools)
-        message = self._with_preamble(message)
-        call_config = None
-        if force_tool and any(t.name == force_tool for t in tools):
-            # このメッセージだけ、決めたツールを必ず呼ばせる（Flash-lite が呼ばずに「やってあげる」と答えるのを防ぐ）
-            # キャッシュと tool_config は一緒に使えないので、この1回はキャッシュなしの設定で送る
-            call_config = self._plain_config.model_copy(update={"tool_config": types.ToolConfig(
-                function_calling_config=types.FunctionCallingConfig(mode="ANY", allowed_function_names=[force_tool]))})
         self._cancelled = False
         attempt = 0
         while True:
+            config, using_cache = await self._build_config(tools, assembled=assembled, force_tool=force_tool)
+            if rebuild_from_assembled is not None:
+                asm, imgs = rebuild_from_assembled
+                self._turn_contents = self._build_assembled_contents(
+                    asm, include_layer_b_in_contents=using_cache, images=imgs
+                )
+            elif using_cache and assembled is None and not self._preamble_sent and self._turn_contents:
+                rest = self._rest()
+                if rest:
+                    first_parts = list(self._turn_contents[0].parts or [])
+                    if first_parts and getattr(first_parts[0], "text", None):
+                        first_parts[0] = types.Part(text=f"【このセッションの前提】\n{rest}\n\n---\n\n{first_parts[0].text}")
+                        self._turn_contents[0] = types.Content(role=self._turn_contents[0].role, parts=first_parts)
+                self._preamble_sent = True
+
             produced = False
             last_usage = None
             try:
                 calls: list[ToolCall] = []
-                stream = chat.send_message_stream(message, config=call_config) if call_config else chat.send_message_stream(message)
-                async for chunk in await stream:
+                model_parts: list[Any] = []
+                stream = await self.client.aio.models.generate_content_stream(
+                    model=self.spec.model,
+                    contents=self._turn_contents,
+                    config=config,
+                )
+                async for chunk in stream:
                     if self._cancelled:
                         return
                     usage = getattr(chunk, "usage_metadata", None)
@@ -195,6 +275,7 @@ class GeminiSession:
                     for cand in chunk.candidates or []:
                         content = cand.content
                         for part in (content.parts if content and content.parts else []):
+                            model_parts.append(part)
                             if getattr(part, "thought", False):
                                 continue
                             if part.function_call is not None:
@@ -205,22 +286,19 @@ class GeminiSession:
                             elif part.text:
                                 produced = True
                                 yield Delta("text", text=part.text)
+                if model_parts:
+                    _append_content(self._turn_contents, "model", model_parts)
                 for c in calls:
                     yield Delta("tool_call", tool_call=c)
-                self._log_usage(last_usage, forced=call_config is not None)
+                self._log_usage(last_usage, forced=bool(force_tool and not using_cache))
                 yield Delta("usage", tokens=self._tokens)
                 yield Delta("done", reason="tool_use" if calls else "end")
                 return
             except gerr.APIError as exc:
                 code = getattr(exc, "code", 0) or 0
                 if self._cache_key and not produced and code in (400, 403, 404) and "cach" in str(exc).lower():
-                    # キャッシュの期限切れ・消えた。キャッシュなしで送り直す（前提はもう履歴に入っている）
                     errors.minor("M202", "adapter.gemini", "cache", self.spec.model, f"http_{code}_drop")
-                    history_had_preamble = self._preamble_sent
                     self._drop_cache(f"http_{code}")
-                    chat = await self._ensure_chat(tools)
-                    if not history_had_preamble:
-                        message = self._with_preamble(message)
                     continue
                 if code in (401, 403):
                     raise errors.TTLError("F200", "adapter.gemini", "send", f"http_{code}") from exc
@@ -249,14 +327,34 @@ class GeminiSession:
             total=getattr(usage, "total_token_count", None) or 0,
         )
 
-    async def send(self, text: str, tools: list[ToolSpec], force_tool: Optional[str] = None,
-                   images: Optional[list[tuple[str, bytes]]] = None) -> AsyncIterator[Delta]:
-        message: Any = text
-        if images:
-            from google.genai import types
+    async def send(
+        self,
+        text: str,
+        tools: list[ToolSpec],
+        force_tool: Optional[str] = None,
+        images: Optional[list[tuple[str, bytes]]] = None,
+        assembled: Optional[Any] = None,
+    ) -> AsyncIterator[Delta]:
+        from google.genai import types
 
-            message = [self._with_preamble(text)] + [types.Part.from_bytes(data=d, mime_type=m) for m, d in images]
-        async for d in self._stream(message, tools, force_tool):
+        self._turn_assembled = assembled
+        if assembled is not None:
+            async for d in self._stream_contents(
+                tools,
+                assembled=assembled,
+                force_tool=force_tool,
+                rebuild_from_assembled=(assembled, images),
+            ):
+                yield d
+            return
+
+        # assembled 未指定の単体呼び出し用ステートレス経路
+        parts: list[Any] = [types.Part(text=text)]
+        for mime, data in images or []:
+            parts.append(types.Part.from_bytes(data=data, mime_type=mime))
+        _append_content(self._fallback_contents, "user", parts)
+        self._turn_contents = self._fallback_contents
+        async for d in self._stream_contents(tools, assembled=None, force_tool=force_tool):
             yield d
 
     async def send_tool_results(self, results: list[ToolResult], tools: list[ToolSpec]) -> AsyncIterator[Delta]:
@@ -268,9 +366,9 @@ class GeminiSession:
             )
             for r in results
         ]
-        # view_image：関数の答えの後ろに画像をそのまま付ける
         parts += [types.Part.from_bytes(data=data, mime_type=mime) for r in results for mime, data in r.images]
-        async for d in self._stream(parts, tools):
+        _append_content(self._turn_contents, "user", parts)
+        async for d in self._stream_contents(tools, assembled=self._turn_assembled, force_tool=None):
             yield d
 
     def count_tokens(self) -> int:
@@ -283,7 +381,9 @@ class GeminiSession:
         self._cancelled = True
 
     async def close(self) -> None:
-        self._chat = None
+        self._turn_contents = []
+        self._fallback_contents = []
+        self._turn_assembled = None
 
 
 class GeminiAdapter:

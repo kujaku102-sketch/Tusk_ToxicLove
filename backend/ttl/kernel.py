@@ -107,6 +107,8 @@ class Kernel:
                                    keep_turns=int(self.settings.get("changes.keep_turns", 300)),
                                    max_file_bytes=int(self.settings.get("changes.max_file_kb", 2048)) * 1024)
         self.ext = ExtensionHost(self.paths.extensions, [])
+        self.session_stores: dict[tuple[str, str], context.SessionStore] = {}
+        self.last_assembled: dict[tuple[str, str], context.AssembledContext] = {}
         self.reload()
 
     # ------------------------------------------------------------------ 起動・設定
@@ -748,7 +750,7 @@ class Kernel:
         opts.setdefault("_character_id", char.character_id)
         history = [{"speaker": str(m.get("speaker") or ""), "text": str(m.get("text") or "")} for m in recent]
         spec = SessionSpec(model=model, model_kind=kind, system_context=system, history=history,
-                           cache_key=f"{char.character_id}:{kind}", cache_prefix=context.stable_prefix(char),
+                           cache_key=f"{char.character_id}:{kind}", cache_prefix=context.static_prefix(char),
                            options=opts)
         session = adapter.open_session(spec)
         live = LiveSession(session=session, kind=kind, last_seen=turn.start_index)
@@ -759,6 +761,9 @@ class Kernel:
         for key in [k for k in self.sessions if k[1] == char_id and (room_id is None or k[0] == room_id)]:
             live = self.sessions.pop(key)
             await live.session.close()
+        for sk in [k for k in self.session_stores if k[1] == char_id and (room_id is None or k[0] == room_id)]:
+            self.session_stores.pop(sk, None)
+            self.last_assembled.pop(sk, None)
 
     async def _speak(self, turn: Turn, char: Character, kind: str) -> str:
         room = turn.room
@@ -812,8 +817,41 @@ class Kernel:
         images = (turn.images if fresh else []) + sound + ext_before_images or None
         ext_ctx = {"room_id": room.room_id, "speaker": char.character_id}
         used_tools: list[str] = []
+        turn_tool_rounds: list[tuple[list[dict[str, Any]], list[dict[str, Any]]]] = []
+
+        # Stateless + ContextAssembler（docs/spec/11）：毎ターン 4 層を新鮮に組み立て、モデル横断で履歴を共有
+        store_key = (room.room_id, char.character_id)
+        store = self.session_stores.setdefault(store_key, context.SessionStore())
+        recent_n = int(self.settings.get("context.recent_messages", 20))
+        compress_age = int(self.settings.get("context.tool_compress_age", 2))
+        recent_msgs = self.rooms.history(room.room_id)[: turn.start_index][-recent_n:]
+        assembled = context.ContextAssembler.assemble(
+            char,
+            room,
+            member_names=self._member_names(room),
+            recent=recent_msgs,
+            model_kind=kind,
+            state=state,
+            store=store,
+            heard=heard,
+            hint_block=hint_block,
+            tone=tone,
+            ext_notes=ext_before_notes,
+            sound_note=sound_note,
+            max_turns=recent_n,
+            compress_age=compress_age,
+        )
+        self.last_assembled[store_key] = assembled
 
         turn_id = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:4]
+        if self.settings.get("context.debug_dump", False):
+            assembled.dump_jsonl(
+                self.paths.runtime / "context_debug.jsonl",
+                room_id=room.room_id,
+                speaker=char.character_id,
+                model=char.model_for(kind),
+                turn_id=turn_id,
+            )
         shaper = Shaper(
             room_id=room.room_id, turn_id=turn_id, speaker=char.character_id, speaker_name=char.display_name,
             mode=str(state.get("current_mode") or "default"), modes=char.emotion_modes,
@@ -842,7 +880,7 @@ class Kernel:
             max_steps = self._max_steps(kind)
             steps = 0
             refused = 0
-            calls = await consume(live.session.send(prompt, tools, force_tool=force_tool, images=images))
+            calls = await consume(live.session.send(prompt, tools, force_tool=force_tool, images=images, assembled=assembled))
             while calls:
                 if steps >= max_steps:
                     # 上限：もう実行せず、ここまでの結果で言葉にさせる（呼び出しには必ず答えを返して履歴を壊さない）
@@ -861,6 +899,10 @@ class Kernel:
                     results = [await toolbox.run(c) for c in calls]
                     if toolbox.used_write_tool and room.purpose == "custom" and room.model == "auto":
                         self.work_sticky[room.room_id] = True
+                turn_tool_rounds.append((
+                    [{"call_id": c.call_id, "name": c.name, "args": dict(c.args or {})} for c in calls],
+                    [{"call_id": r.call_id, "name": r.name, "content": r.content, "is_error": r.is_error} for r in results],
+                ))
                 calls = await consume(live.session.send_tool_results(results, tools))
             for rec in shaper.finish():
                 self._write_speech(ext_ctx, rec)
@@ -882,6 +924,12 @@ class Kernel:
                 self.rooms.append(room.room_id, speaker=char.character_id, name=char.short_name,
                                   text=said, kind="char", interrupted=interrupted, extra={"turn_id": turn_id})
             live.last_seen = len(self.rooms.history(room.room_id))
+            store.record_turn(
+                user_text="" if is_heartbeat else heard,
+                assistant_text=said + ("（途中で止まった）" if interrupted else ""),
+                tool_rounds=turn_tool_rounds,
+                meta={"turn_id": turn_id, "model_kind": kind, "is_heartbeat": is_heartbeat},
+            )
             self._auto_log(turn, char, pipes, new_msgs, said, interrupted)
             if self.ext.modules:
                 touched_files = (

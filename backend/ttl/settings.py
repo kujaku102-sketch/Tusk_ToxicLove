@@ -22,6 +22,8 @@ DEFAULTS: dict[str, Any] = {
     "context": {
         "recent_messages": 20,
         "rotate_ratio": 0.7,
+        "tool_compress_age": 2,
+        "debug_dump": False,
     },
     # 1回の発言でツールを呼べる往復の数。雑談も作業も同じ（違いはモデルの強さだけ）
     "agent": {"max_steps": {"chat": 24, "work": 24}},

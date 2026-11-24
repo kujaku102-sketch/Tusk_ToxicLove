@@ -22,8 +22,8 @@ def _client(chat_scripts, cache_tokens=5000, fail=False):
                 raise RuntimeError("404 Not Found")
             return Cache()
 
-    class Chat:
-        async def send_message_stream(self, message, config=None):
+    class Models:
+        async def generate_content_stream(self, *, model, contents, config=None):
             chunks = chat_scripts.pop(0)
 
             async def gen():
@@ -31,16 +31,9 @@ def _client(chat_scripts, cache_tokens=5000, fail=False):
                     yield c
             return gen()
 
-        def get_history(self):
-            return []
-
-    class Chats:
-        def create(self, model, config, history=None):
-            return Chat()
-
     class Aio:
         caches = Caches()
-        chats = Chats()
+        models = Models()
 
     class Client:
         aio = Aio()

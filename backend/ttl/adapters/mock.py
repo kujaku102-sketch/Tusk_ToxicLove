@@ -36,6 +36,7 @@ class MockSession:
         self.received: list[str] = []
         self.forced: list[Optional[str]] = []
         self.images: list[list[tuple[str, bytes]]] = []
+        self.assembled: list[Any] = []
         self._tokens = len(spec.system_context) // 2
         self._cancelled = False
         self._n = 0
@@ -63,9 +64,11 @@ class MockSession:
         yield Delta("done", reason="end")
 
     async def send(self, text: str, tools: list[ToolSpec], force_tool: Optional[str] = None,
-                   images: Optional[list[tuple[str, bytes]]] = None) -> AsyncIterator[Delta]:
+                   images: Optional[list[tuple[str, bytes]]] = None,
+                   assembled: Optional[Any] = None) -> AsyncIterator[Delta]:
         self.forced.append(force_tool)
         self.images.append(list(images or []))
+        self.assembled.append(assembled)
         async for d in self._reply(text):
             yield d
 

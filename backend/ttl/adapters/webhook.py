@@ -437,6 +437,7 @@ class WebhookSession:
         tools: list[ToolSpec],
         force_tool: Optional[str] = None,
         images: Optional[list[tuple[str, bytes]]] = None,
+        assembled: Optional[Any] = None,
     ) -> AsyncIterator[Delta]:
         async for d in self._dispatch_turn(
             sender_role="user",

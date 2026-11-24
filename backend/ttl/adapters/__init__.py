@@ -64,9 +64,11 @@ class Delta:
 
 class ProviderSession(Protocol):
     def send(self, text: str, tools: list[ToolSpec], force_tool: Optional[str] = None,
-             images: Optional[list[tuple[str, bytes]]] = None) -> AsyncIterator[Delta]:
+             images: Optional[list[tuple[str, bytes]]] = None,
+             assembled: Optional[Any] = None) -> AsyncIterator[Delta]:
         """force_tool：このメッセージでそのツールを必ず呼ばせる（できるアダプタだけ。できなければ無視）。
-        images：ユーザーが発言に添えた画像（(mime, 中身)）。hears_audio のアダプタには声（audio/*）も混ざる。"""
+        images：ユーザーが発言に添えた画像（(mime, 中身)）。hears_audio のアダプタには声（audio/*）も混ざる。
+        assembled：ContextAssembler が毎ターン組み立てた 4 層コンテキスト（docs/spec/11）。"""
         ...
 
     def send_tool_results(self, results: list[ToolResult], tools: list[ToolSpec]) -> AsyncIterator[Delta]: ...

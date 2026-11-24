@@ -5,8 +5,12 @@
 
 from __future__ import annotations
 
+import json
+import re
+import time
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional, Sequence
 
 from . import memory
 from .characters import Character
@@ -75,16 +79,366 @@ def _join(parts: list[str]) -> str:
     return SEP.join(p.strip() for p in parts if p and p.strip())
 
 
-def stable_parts(char: Character) -> list[str]:
-    """変化が少ない 1〜3（ペルソナ・地雷・フォーカス）。プロバイダーの文脈キャッシュに載せる（02 §4.2）。"""
+def static_parts(char: Character) -> list[str]:
+    """Layer A（静的ペルソナ）：00_PERSONA と landmine.md。文脈キャッシュの固定土台（docs/spec/11）。"""
     parts: list[str] = [_read(p) for p in char.persona_files()]
     parts.append("# 地雷リスト（landmine.md）\n" + _read(char.focus / "landmine.md"))
+    return parts
+
+
+def static_prefix(char: Character) -> str:
+    return _join(static_parts(char))
+
+
+def stable_parts(char: Character) -> list[str]:
+    """変化が少ない 1〜3（ペルソナ・地雷・フォーカス）。既存互換用。"""
+    parts: list[str] = static_parts(char)
     parts.append("# 現在のフォーカス（current_focus.md）\n" + _read(char.focus / "current_focus.md"))
     return parts
 
 
 def stable_prefix(char: Character) -> str:
     return _join(stable_parts(char))
+
+
+# ------------------------------------------------------------------ Stateless + ContextAssembler（docs/spec/11）
+
+_BOOKMARK_BLOCK_RE = re.compile(
+    r"\[記憶のしおり候補\][^\n]*(?:\n(?:[ \t]*[-*•・][^\n]*|[ \t]*（[^\n]*|[ \t]*※[^\n]*|[ \t]+[^\n]+))*",
+    re.MULTILINE,
+)
+
+
+def strip_bookmark_block(text: str) -> str:
+    """過去ターンに差し込んだ [記憶のしおり候補] ブロックを剥離する。"""
+    if not text or "[記憶のしおり候補]" not in text:
+        return text
+    cleaned = _BOOKMARK_BLOCK_RE.sub("", text)
+    cleaned = re.sub(r"\n{3,}", "\n\n", cleaned).strip()
+    return cleaned
+
+
+def estimate_tokens(text: str) -> int:
+    """日本語混在テキストの軽量トークン推定（ゼロ依存・透明ログ用）。"""
+    if not text:
+        return 0
+    # 日本語は概ね 1〜1.5 字/トークン、ASCII は ~4 字/トークンの中間近似
+    ascii_chars = sum(1 for ch in text if ord(ch) < 128)
+    non_ascii = len(text) - ascii_chars
+    return max(1, (ascii_chars + 3) // 4 + non_ascii)
+
+
+def summarize_tool_result(
+    name: str,
+    args: Optional[dict[str, Any]],
+    content: str,
+    *,
+    is_error: bool = False,
+) -> str:
+    """2ターン以上前の重いツール結果を 1 行サマリへ畳み込む。"""
+    args = args or {}
+    detail = ""
+    if name in ("read_memory", "read_artifact", "write_artifact", "edit_artifact", "open_in_artifact", "view_image"):
+        p = str(args.get("path") or args.get("file") or "").strip()
+        s_line = args.get("start_line")
+        e_line = args.get("end_line")
+        if p and s_line is not None and e_line is not None:
+            detail = f"{p} L{s_line}-L{e_line}"
+        elif p:
+            detail = p
+    elif name == "run_cmd":
+        cmd = str(args.get("command") or args.get("cmd") or "").strip().splitlines()[0][:40] if args else ""
+        detail = cmd or "command"
+    elif name in ("web_search", "search_files"):
+        q = str(args.get("query") or args.get("pattern") or "").strip()[:40]
+        detail = f"q={q}" if q else ""
+    elif name == "web_fetch":
+        detail = str(args.get("url") or "").strip()[:60]
+    status = "エラー" if is_error else f"{len(content)}字"
+    inner = f"{detail}, {status}" if detail else status
+    return f"[過去ツール参照済: {name} ({inner})]"
+
+
+@dataclass
+class NeutralMessage:
+    """プロバイダ非依存の中立メッセージ（docs/spec/11）。"""
+
+    role: str  # "user" | "assistant" | "tool"
+    text: str = ""
+    tool_calls: list[dict[str, Any]] = field(default_factory=list)
+    tool_results: list[dict[str, Any]] = field(default_factory=list)
+    meta: dict[str, Any] = field(default_factory=dict)
+
+    def estimate_tokens(self) -> int:
+        total = estimate_tokens(self.text)
+        for tc in self.tool_calls:
+            total += estimate_tokens(str(tc.get("name", "")) + json.dumps(tc.get("args") or {}, ensure_ascii=False))
+        for tr in self.tool_results:
+            total += estimate_tokens(str(tr.get("name", "")) + str(tr.get("content", "")))
+        return total
+
+    def to_dict(self) -> dict[str, Any]:
+        d: dict[str, Any] = {"role": self.role}
+        if self.text:
+            d["text"] = self.text
+        if self.tool_calls:
+            d["tool_calls"] = self.tool_calls
+        if self.tool_results:
+            d["tool_results"] = self.tool_results
+        if self.meta:
+            d["meta"] = self.meta
+        return d
+
+
+@dataclass
+class SessionTurn:
+    """1 ターンの記録（ユーザー入力 → 任意回のツール往復 → 最終応答）。"""
+
+    user_text: str
+    assistant_text: str
+    tool_rounds: list[tuple[list[dict[str, Any]], list[dict[str, Any]]]] = field(default_factory=list)
+    ts: float = field(default_factory=time.time)
+    meta: dict[str, Any] = field(default_factory=dict)
+
+
+class SessionStore:
+    """TTL カーネルが 100% 所有するプロバイダ非依存の短期会話履歴正本（docs/spec/11）。
+
+    キーは (room_id, char_id) とし、chat（Flash-lite）⇄ work（4-hydrogen / Claude）切替時も履歴を共有する。
+    """
+
+    def __init__(self, max_keep: int = 40):
+        self.turns: list[SessionTurn] = []
+        self.max_keep = max_keep
+
+    def record_turn(
+        self,
+        *,
+        user_text: str,
+        assistant_text: str,
+        tool_rounds: Optional[list[tuple[list[dict[str, Any]], list[dict[str, Any]]]]] = None,
+        meta: Optional[dict[str, Any]] = None,
+    ) -> None:
+        clean_user = strip_bookmark_block(user_text or "").strip()
+        clean_asst = (assistant_text or "").strip()
+        rounds = list(tool_rounds or [])
+        if not clean_user and not clean_asst and not rounds:
+            return
+        self.turns.append(
+            SessionTurn(
+                user_text=clean_user,
+                assistant_text=clean_asst,
+                tool_rounds=rounds,
+                meta=dict(meta or {}),
+            )
+        )
+        if len(self.turns) > self.max_keep:
+            self.turns = self.turns[-self.max_keep :]
+
+    def clear(self) -> None:
+        self.turns.clear()
+
+    def compact_history(self, *, max_turns: int = 20, compress_age: int = 2) -> list[NeutralMessage]:
+        """Layer C 用の自動掃除済み履歴を返す。
+
+        1. 過去ターンの [記憶のしおり候補] を剥離する。
+        2. compress_age ターン以上前のツール生出力を 1 行サマリへ圧縮する。
+        """
+        selected = self.turns[-max_turns:] if max_turns > 0 else []
+        out: list[NeutralMessage] = []
+        total = len(selected)
+        for idx, turn in enumerate(selected):
+            age = total - idx  # 直前のターンが age=1、2ターン前が age=2
+            if turn.user_text:
+                out.append(NeutralMessage(role="user", text=strip_bookmark_block(turn.user_text), meta={"age": age}))
+            if turn.tool_rounds:
+                if age >= compress_age:
+                    # 2ターン以上前のツール往復は 1 行サマリ束へ畳み、モデル応答の文脈だけ残す
+                    summaries = []
+                    for calls, results in turn.tool_rounds:
+                        by_id = {str(c.get("call_id") or c.get("name")): c for c in calls}
+                        for r in results:
+                            cid = str(r.get("call_id") or r.get("name"))
+                            c_args = (by_id.get(cid) or {}).get("args")
+                            summaries.append(
+                                summarize_tool_result(
+                                    str(r.get("name") or "tool"),
+                                    c_args,
+                                    str(r.get("content") or ""),
+                                    is_error=bool(r.get("is_error")),
+                                )
+                            )
+                    if summaries:
+                        combined = "\n".join(summaries)
+                        asst_text = f"{combined}\n{turn.assistant_text}".strip() if turn.assistant_text else combined
+                        out.append(NeutralMessage(role="assistant", text=asst_text, meta={"age": age, "compacted": True}))
+                        continue
+                else:
+                    # 直近ターン（age < compress_age）はツール結果の要点を保ったまま中立表現へ
+                    snippets = []
+                    for calls, results in turn.tool_rounds:
+                        for r in results:
+                            body = str(r.get("content") or "")
+                            if len(body) > 2000:
+                                body = body[:2000] + "\n…（以下略）"
+                            snippets.append(f"[ツール結果: {r.get('name')}] {body}")
+                    if snippets:
+                        joined = "\n".join(snippets)
+                        asst_text = f"{joined}\n{turn.assistant_text}".strip() if turn.assistant_text else joined
+                        out.append(NeutralMessage(role="assistant", text=asst_text, meta={"age": age}))
+                        continue
+            if turn.assistant_text:
+                out.append(NeutralMessage(role="assistant", text=turn.assistant_text, meta={"age": age}))
+        return out
+
+
+@dataclass
+class AssembledContext:
+    """送信直前の 4 層組み立て結果（完全透明化・モデル非依存）。"""
+
+    layer_a_static: str
+    layer_b_snapshot: str
+    layer_c_history: list[NeutralMessage]
+    layer_d_current: str
+    meta: dict[str, Any] = field(default_factory=dict)
+
+    def token_breakdown(self) -> dict[str, int]:
+        a = estimate_tokens(self.layer_a_static)
+        b = estimate_tokens(self.layer_b_snapshot)
+        c = sum(m.estimate_tokens() for m in self.layer_c_history)
+        d = estimate_tokens(self.layer_d_current)
+        return {"layer_a": a, "layer_b": b, "layer_c": c, "layer_d": d, "total": a + b + c + d}
+
+    def full_system_instruction(self) -> str:
+        """キャッシュ非使用時（または単一 system 用）の Layer A + Layer B 結合。"""
+        return _join([self.layer_a_static, self.layer_b_snapshot])
+
+    def to_debug_dict(self) -> dict[str, Any]:
+        return {
+            "tokens": self.token_breakdown(),
+            "meta": dict(self.meta),
+            "layer_a_chars": len(self.layer_a_static),
+            "layer_b_snapshot": self.layer_b_snapshot,
+            "layer_c_history": [m.to_dict() for m in self.layer_c_history],
+            "layer_d_current": self.layer_d_current,
+        }
+
+    def dump_jsonl(self, path: Path, *, room_id: str, speaker: str, model: str, turn_id: str) -> None:
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            rec = {
+                "ts": time.strftime("%Y-%m-%dT%H:%M:%S"),
+                "room_id": room_id,
+                "speaker": speaker,
+                "model": model,
+                "turn_id": turn_id,
+                **self.to_debug_dict(),
+            }
+            with path.open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
+        except OSError:
+            pass
+
+
+class ContextAssembler:
+    """毎ターン 4 層（Layer A/B/C/D）を新鮮に組み立てるハーネス（docs/spec/11）。"""
+
+    @staticmethod
+    def build_layer_b(
+        char: Character,
+        room: Any,
+        *,
+        member_names: list[str],
+        recent: list[dict[str, Any]],
+        model_kind: str,
+        state: dict[str, Any],
+        has_store_history: bool,
+        tone: str = "",
+        ext_notes: Sequence[str] = (),
+    ) -> str:
+        parts: list[str] = []
+        parts.append("# 現在のフォーカス（current_focus.md）\n" + _read(char.focus / "current_focus.md"))
+        clips = memory.clipboard_entries(char)[-8:]
+        if clips:
+            parts.append("# 絶対覚えておくこと（クリップボード、新しい8件）\n" + "\n".join(clips))
+        parts.append("# いまの状態値（state.json）\n" + memory.state_as_text(state))
+        parts.append("# 手元メモ（このルームの全メモ）\n" + _scratch_tail(char, room.room_id))
+        parts.append(MEMORY_TOOLS_NOTE)
+        parts.append(SURFACE_RULES)
+        if room.kind == "group":
+            parts.append(GROUP_RULES.format(room_name=room.display_name, members="、".join(member_names)))
+        if room.kind == "private" and not state.get("private_mode_unlocked", True):
+            parts.append(
+                "【呼び方】ユーザーが自分の呼び方を指定したら propose_nickname を呼んで、その呼び方でいいか1回だけ確認する。"
+                "ユーザーが答えたら confirm_nickname を呼ぶ。呼び方や状態値を自分で書き換えたことにはしない。"
+            )
+        if model_kind == "work":
+            parts.append(
+                "【作業モード】ワークスペースのファイルを読む・書く・コマンドを実行するツールを使える。"
+                "作業は確実に、話し方はいつものキャラのまま。"
+            )
+        else:
+            parts.append(
+                "【ツール】雑談中でも、ワークスペースのファイルを読む・書く・コマンドを実行するツールを使える。"
+                "頼まれた時や話に必要な時だけ使って、ふだんは会話を優先する。"
+            )
+        parts.append("【絵】絵や画像を頼まれたら generate_image を呼ぶ（描くのは専用の画像モデルなので、自分で描けなくても断らない）。")
+        if tone:
+            parts.append(tone)
+        for note in ext_notes:
+            if note and note.strip():
+                parts.append(note.strip())
+        # SessionStore がまだ空（起動直後・蒸留直後）の時だけ、ルーム履歴の直近スナップショットを補う
+        if recent and not has_store_history:
+            lines = [f"{m.get('name', m.get('speaker'))}: {m.get('text', '')}" for m in recent]
+            parts.append("# このルームの直近の会話\n" + "\n".join(lines))
+        return _join(parts)
+
+    @classmethod
+    def assemble(
+        cls,
+        char: Character,
+        room: Any,
+        *,
+        member_names: list[str],
+        recent: list[dict[str, Any]],
+        model_kind: str,
+        state: dict[str, Any],
+        store: Optional[SessionStore],
+        heard: str,
+        hint_block: str = "",
+        tone: str = "",
+        ext_notes: Sequence[str] = (),
+        sound_note: str = "",
+        max_turns: int = 20,
+        compress_age: int = 2,
+    ) -> AssembledContext:
+        layer_a = static_prefix(char)
+        history = store.compact_history(max_turns=max_turns, compress_age=compress_age) if store else []
+        layer_b = cls.build_layer_b(
+            char,
+            room,
+            member_names=member_names,
+            recent=recent,
+            model_kind=model_kind,
+            state=state,
+            has_store_history=bool(history),
+            tone=tone,
+            ext_notes=ext_notes,
+        )
+        layer_d = "\n\n".join(p for p in (hint_block, heard, sound_note) if p)
+        return AssembledContext(
+            layer_a_static=layer_a,
+            layer_b_snapshot=layer_b,
+            layer_c_history=history,
+            layer_d_current=layer_d,
+            meta={
+                "room_id": getattr(room, "room_id", ""),
+                "speaker": char.character_id,
+                "model_kind": model_kind,
+                "history_messages": len(history),
+            },
+        )
 
 
 def build_system_context(
