@@ -324,3 +324,12 @@ def test_cli_trash_ext_call_without_gui(kernel, paths, capsys, monkeypatch):
     rooms = json.loads(capsys.readouterr().out)
     assert any(r["room_id"] == DM for r in rooms)
     assert cli.main(["memory", "conflicts"]) == 0
+
+
+def test_big_logs_rotate_on_start(tmp_path):
+    from ttl.errors import rotate_if_big
+
+    p = tmp_path / "issues.log"
+    p.write_text("x" * 50, encoding="utf-8")
+    assert not rotate_if_big(p, 100)
+    assert rotate_if_big(p, 10) and (tmp_path / "issues.1.log").exists() and not p.exists()

@@ -27,6 +27,9 @@ def configure(path: Optional[Path]) -> None:
     _today.update(date="", tokens=0)
     if path is not None:
         path.parent.mkdir(parents=True, exist_ok=True)
+        from .errors import rotate_if_big
+
+        rotate_if_big(path)
         _seed_today(path)
 
 

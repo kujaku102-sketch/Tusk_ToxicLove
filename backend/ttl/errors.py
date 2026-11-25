@@ -94,6 +94,21 @@ def configure(issue_log: Optional[Path], echo_minor: bool = False) -> None:
     _echo_minor = echo_minor
     if issue_log is not None:
         issue_log.parent.mkdir(parents=True, exist_ok=True)
+        rotate_if_big(issue_log)
+
+
+LOG_MAX_BYTES = 20_000_000
+
+
+def rotate_if_big(path: Path, max_bytes: int = LOG_MAX_BYTES) -> bool:
+    """起動時に、伸びすぎたログを <名前>.1<拡張子> へ回す（1世代だけ残す）。回したら True。"""
+    try:
+        if path.stat().st_size <= max_bytes:
+            return False
+        path.replace(path.with_name(path.stem + ".1" + path.suffix))
+        return True
+    except OSError:
+        return False
 
 
 def _clean(value: object) -> str:
