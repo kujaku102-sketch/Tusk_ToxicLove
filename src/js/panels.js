@@ -163,85 +163,34 @@ async function openChars() {
 }
 
 async function renderChars() {
-  const [chars, roots] = await Promise.all([Core.call("character.list"), Core.call("workspace.roots").catch(() => ({}))]);
-  state.chars = chars;
+  state.chars = await Core.call("character.list");
   const ul = $("char-list");
   ul.replaceChildren(...state.chars.map((c) => {
     const li = el("li", "char" + (c.enabled ? " on" : ""));
     li.title = `${c.display_name} · ${c.character_id}`;
-    const info = el("div", "char-info");
+    // 名前のところを押すとキャラの設定（モデル・場所・履歴など）
+    const info = el("button", "char-info");
+    info.type = "button";
+    info.onclick = () => openCharEdit(c.character_id);
     info.append(el("b", null, c.display_name));
     const meta = el("div", "char-meta");
-    const ad = { gemini: ["g", "G"], anthropic: ["c", "C"] }[c.adapter] || ["x", String(c.adapter || "?").slice(0, 1).toUpperCase()];
-    const badge = el("span", "brand-" + ad[0], ad[1]);
-    badge.title = c.adapter;
-    meta.append(badge);
-    meta.append(el("span", "mono", c.model_chat || ""));
-    if (c.model_work && c.model_work !== c.model_chat) meta.append(icon("work"), el("span", "mono", c.model_work));
-    // 既定の場所（個チャと新しく作る部屋の初期値）
-    const ws = el("label", "cws" + (c.workspace && c.workspace !== "default" ? " on" : ""));
-    const wsSel = el("select");
-    for (const n of Object.keys(roots)) wsSel.append(new Option(n === "default" ? "—" : n, n));
-    if (!(c.workspace in roots)) wsSel.append(new Option(c.workspace, c.workspace));
-    wsSel.value = c.workspace || "default";
-    ws.title = "場所:" + (wsSel.value === "default" ? "" : wsSel.value + " ") + (roots[wsSel.value] || "");
-    wsSel.onchange = async () => {
-      ws.classList.add("busy");
-      try {
-        await Core.call("character.workspace", { character_id: c.character_id, workspace: wsSel.value });
-        await renderChars();
-        await refreshRooms();
-      } catch (e) { ws.title = e.message; ws.classList.remove("busy"); }
+    const slot = (kind) => {
+      const a = c["adapter_" + kind] || c.adapter;
+      const m = c["model_" + kind] || "";
+      const s = el("span", "char-slot");
+      s.title = `${kind === "work" ? "Work" : "Chat"}: ${m}`;
+      s.append(brand(a), el("span", "mono", m));
+      return s;
     };
-    ws.append(icon("folder"), wsSel);
-    meta.append(ws);
-    // 記憶の裏の git（キャラごと）。押すたびに ON/OFF
-    const mg = el("button", "icon mgit" + (c.memory_git ? " on" : ""));
-    mg.type = "button";
-    mg.title = c.memory_git ? "記憶の履歴 ON" : "記憶の履歴 OFF";
-    mg.append(icon("branch"));
-    mg.onclick = async () => {
-      mg.classList.add("busy");
-      try {
-        await Core.call("character.memory_git", { character_id: c.character_id, on: !c.memory_git });
-        await renderChars();
-      } catch (e) { mg.title = e.message; mg.classList.remove("busy"); }
-    };
-    meta.append(mg);
-    // Heartbeat（放っておかれたら自分から話しかける）。押すと ON/OFF、右クリックで性格を順に変える
-    const hbs = c.heartbeat || { enabled: false, preset: "normal" };
-    const presets = ["clingy", "normal", "shy", "quiet"];
-    const words = { clingy: "甘えん坊", normal: "普通", shy: "控えめ", quiet: "静か" };
-    const hbBtn = el("button", "icon hbeat" + (hbs.enabled ? " on" : ""));
-    hbBtn.type = "button";
-    hbBtn.title = `話しかけ ${hbs.enabled ? "ON" : "OFF"}・${words[hbs.preset] || hbs.preset}`;
-    hbBtn.append(icon("pulse"));
-    const setHb = async (args) => {
-      hbBtn.classList.add("busy");
-      try {
-        await Core.call("character.heartbeat", { character_id: c.character_id, ...args });
-        await renderChars();
-      } catch (e) { hbBtn.title = e.message; hbBtn.classList.remove("busy"); }
-    };
-    hbBtn.onclick = () => setHb({ enabled: !hbs.enabled });
-    hbBtn.oncontextmenu = (ev) => {
-      ev.preventDefault();
-      setHb({ preset: presets[(presets.indexOf(hbs.preset) + 1) % presets.length] });
-    };
-    meta.append(hbBtn);
-    // 好感度の段階（キャラごと）。押すたびに ON/OFF
-    const af = el("button", "icon affect" + (c.affection ? " on" : ""));
-    af.type = "button";
-    af.title = c.affection ? "好感度 ON" : "好感度 OFF";
-    af.append(icon("heart"));
-    af.onclick = async () => {
-      af.classList.add("busy");
-      try {
-        await Core.call("character.affection", { character_id: c.character_id, on: !c.affection });
-        await renderChars();
-      } catch (e) { af.title = e.message; af.classList.remove("busy"); }
-    };
-    meta.append(af);
+    meta.append(icon("chat"), slot("chat"));
+    if (c.model_work && (c.model_work !== c.model_chat || c.adapter_work !== c.adapter_chat)) meta.append(icon("work"), slot("work"));
+    // ON のものだけ小さく出す（切り替えはキャラの設定で）
+    const st = el("span", "char-st");
+    if (c.workspace && c.workspace !== "default") { const i = icon("folder"); st.append(i); st.title = "場所:" + c.workspace; }
+    if (c.memory_git) st.append(icon("branch", "st-ok"));
+    if (c.heartbeat && c.heartbeat.enabled) st.append(icon("pulse", "st-focus"));
+    if (c.affection) st.append(icon("heart", "st-danger"));
+    meta.append(st);
     info.append(meta);
     const sw = el("label", "toggle");
     sw.title = c.enabled ? "外す" : "使う";
@@ -265,9 +214,145 @@ async function renderChars() {
   }));
 }
 
+function brand(adapter) {
+  const ad = { gemini: ["g", "G"], anthropic: ["c", "C"] }[adapter] || ["x", String(adapter || "?").slice(0, 1).toUpperCase()];
+  const b = el("span", "brand-" + ad[0], ad[1]);
+  b.title = adapter === "anthropic" ? "Claude" : adapter === "gemini" ? "Gemini" : String(adapter || "");
+  return b;
+}
+
+// ------------------------------------------------------------ キャラの設定（モデル・場所・履歴・話しかけ・好感度）
+
+const ce = { id: null, models: null };
+const HB_PRESETS = ["clingy", "normal", "shy", "quiet"];
+const HB_WORDS = { clingy: "甘えん坊", normal: "普通", shy: "控えめ", quiet: "静か" };
+const ADAPTER_NAMES = { gemini: "Gemini", anthropic: "Claude" };
+
+async function openCharEdit(cid) {
+  ce.id = cid;
+  showCharForm("edit");
+  $("ce-err").textContent = "";
+  await fillCharEdit();
+}
+
+function ceChar() { return state.chars.find((c) => c.character_id === ce.id); }
+
+// value は "adapter|model"。一覧に無い今のモデルも残す
+function fillModelSelect(sel, models, adapter, model, withSame) {
+  sel.replaceChildren();
+  if (withSame) sel.append(new Option("= Chat", ""));
+  const groups = Object.entries(models || {});
+  if (!groups.some(([a, r]) => a === adapter && r.models.includes(model)) && model) {
+    groups.push([adapter, { models: [model], error: null }]);
+  }
+  for (const [a, r] of groups) {
+    const og = document.createElement("optgroup");
+    og.label = ADAPTER_NAMES[a] || a;
+    const seen = new Set();
+    for (const m of r.models) {
+      if (seen.has(m)) continue;
+      seen.add(m);
+      og.append(new Option(m, `${a}|${m}`));
+    }
+    if (og.children.length) sel.append(og);
+  }
+  sel.value = model ? `${adapter}|${model}` : "";
+}
+
+function syncBrands() {
+  const f = $("form-char-edit").elements;
+  for (const k of ["chat", "work"]) {
+    const v = f[k].value || f.chat.value;
+    $(`ce-${k}-brand`).replaceChildren(brand(v.split("|")[0]));
+  }
+}
+
+async function fillCharEdit(refresh) {
+  const c = ceChar();
+  if (!c) return;
+  $("ce-avatar").replaceWith(Object.assign(avatar(c.character_id, charName(c.character_id)), { id: "ce-avatar" }));
+  $("ce-name").textContent = c.display_name;
+  $("ce-id").textContent = c.character_id;
+  const f = $("form-char-edit").elements;
+  const [models, roots] = await Promise.all([
+    (!ce.models || refresh) ? Core.call("models.list", { refresh: !!refresh }).catch(() => ({})) : ce.models,
+    Core.call("workspace.roots").catch(() => ({ default: "" })),
+  ]);
+  ce.models = models;
+  const sameWork = !c.model_work || (c.model_work === c.model_chat && c.adapter_work === c.adapter_chat);
+  fillModelSelect(f.chat, models, c.adapter_chat || c.adapter, c.model_chat, false);
+  fillModelSelect(f.work, models, c.adapter_work || c.adapter, sameWork ? "" : c.model_work, true);
+  syncBrands();
+  const bad = Object.entries(models).filter(([, r]) => r.error).map(([a]) => ADAPTER_NAMES[a] || a);
+  $("ce-model-note").textContent = bad.length ? `${bad.join("・")}：一覧なし（キー？）` : "";
+  // 場所
+  f.workspace.replaceChildren(...Object.keys(roots).map((n) => new Option(n === "default" ? "既定" : n, n)));
+  if (!(c.workspace in roots)) f.workspace.append(new Option(c.workspace, c.workspace));
+  f.workspace.value = c.workspace || "default";
+  const syncPath = () => { $("ce-path").textContent = roots[f.workspace.value] || ""; };
+  f.workspace.onchange = syncPath;
+  syncPath();
+  syncPills();
+}
+
+function syncPills() {
+  const c = ceChar();
+  if (!c) return;
+  const hb = c.heartbeat || { enabled: false, preset: "normal" };
+  const on = { memory_git: !!c.memory_git, heartbeat: !!hb.enabled, affection: !!c.affection };
+  for (const p of document.querySelectorAll("#form-char-edit .ce-pill")) {
+    p.classList.toggle("on", on[p.dataset.k]);
+    p.classList.remove("busy");
+    if (p.dataset.k === "heartbeat") {
+      p.lastChild.textContent = hb.enabled ? `話しかけ・${HB_WORDS[hb.preset] || hb.preset}` : "話しかけ";
+      p.title = "放っておかれたら話しかける（右クリックで性格）";
+    }
+  }
+}
+
+async function togglePill(p, ev) {
+  const c = ceChar();
+  if (!c) return;
+  const k = p.dataset.k;
+  p.classList.add("busy");
+  try {
+    if (k === "memory_git") await Core.call("character.memory_git", { character_id: c.character_id, on: !c.memory_git });
+    if (k === "affection") await Core.call("character.affection", { character_id: c.character_id, on: !c.affection });
+    if (k === "heartbeat") {
+      const hb = c.heartbeat || { enabled: false, preset: "normal" };
+      const args = ev && ev.type === "contextmenu"
+        ? { preset: HB_PRESETS[(HB_PRESETS.indexOf(hb.preset) + 1) % HB_PRESETS.length] }
+        : { enabled: !hb.enabled };
+      await Core.call("character.heartbeat", { character_id: c.character_id, ...args });
+    }
+    await renderChars();
+    syncPills();
+  } catch (e) { $("ce-err").textContent = e.message; p.classList.remove("busy"); }
+}
+
+async function saveCharEdit(ev) {
+  ev.preventDefault();
+  const c = ceChar();
+  const f = $("form-char-edit").elements;
+  $("ce-err").textContent = "";
+  const split = (v) => { const i = v.indexOf("|"); return { adapter: v.slice(0, i), model: v.slice(i + 1) }; };
+  try {
+    if (!f.chat.value) throw new Error("Chat のモデルを選んで");
+    await Core.call("character.models", { character_id: c.character_id, chat: split(f.chat.value),
+                                          work: f.work.value ? split(f.work.value) : null });
+    if ((c.workspace || "default") !== f.workspace.value) {
+      await Core.call("character.workspace", { character_id: c.character_id, workspace: f.workspace.value });
+      await refreshRooms();
+    }
+    await renderChars();
+    showCharForm(null);
+  } catch (e) { $("ce-err").textContent = e.message; }
+}
+
 function showCharForm(which) {
   $("form-char").hidden = which !== "new";
   $("form-import").hidden = which !== "import";
+  $("form-char-edit").hidden = which !== "edit";
   $("char-list").hidden = !!which;
   $("chars-btns").hidden = !!which;
   if (which === "new") {
@@ -759,6 +844,15 @@ function setupPanels() {
   $("nc-cancel").onclick = () => showCharForm(null);
   $("ni-cancel").onclick = () => showCharForm(null);
   $("form-char").onsubmit = createChar;
+  $("form-char-edit").onsubmit = saveCharEdit;
+  $("ce-cancel").onclick = () => showCharForm(null);
+  $("ce-refresh").onclick = () => fillCharEdit(true);
+  $("form-char-edit").elements.chat.onchange = syncBrands;
+  $("form-char-edit").elements.work.onchange = syncBrands;
+  for (const p of document.querySelectorAll("#form-char-edit .ce-pill")) {
+    p.onclick = (ev) => togglePill(p, ev);
+    p.oncontextmenu = (ev) => { ev.preventDefault(); if (p.dataset.k === "heartbeat") togglePill(p, ev); };
+  }
   $("form-import").onsubmit = importChar;
   $("form-char").elements.display_name.addEventListener("input", syncNewAvatar);
   $("form-char").elements.character_id.addEventListener("input", syncNewAvatar);

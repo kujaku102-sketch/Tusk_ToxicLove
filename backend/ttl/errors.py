@@ -78,6 +78,8 @@ CODES: dict[str, str] = {
     "F340": "change_revert_failed",
     "M340": "change_not_kept",
     "M341": "change_revert_conflict",
+    # モデルの一覧（models.py）
+    "M350": "model_list_failed",
 }
 
 RUN_ID = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:6]

@@ -193,6 +193,7 @@ class Kernel:
                 if c:
                     out.append({"character_id": c.character_id, "display_name": c.display_name,
                                 "adapter": c.adapter_id, "enabled": c.character_id in enabled,
+                                "adapter_chat": c.adapter_for("chat"), "adapter_work": c.adapter_for("work"),
                                 "model_chat": c.model_for("chat"), "model_work": c.model_for("work"),
                                 "aliases": c.aliases, "user_name": memory.target_person(c), "talk_screen": c.meta.get("talk_screen"),
                                 "icon": c.meta.get("icon"), "memory_git": c.meta.get("memory_git", True),
@@ -539,12 +540,12 @@ class Kernel:
             out.append((mime, data))
         return out
 
-    async def _heard_for(self, turn: Turn, char: Character, fresh: bool) -> tuple[list[tuple[str, bytes]], str]:
+    async def _heard_for(self, turn: Turn, char: Character, fresh: bool, kind: str = "chat") -> tuple[list[tuple[str, bytes]], str]:
         """このキャラに渡す声と、プロンプトに添える一言。
         声を聞けるアダプタ（Gemini など）には録った声をそのまま渡す。聞けないアダプタ（Claude）にだけ、1回文字にして渡す。"""
         if not turn.audio or not fresh:
             return [], ""
-        if getattr(self.adapters.get(char.adapter_id), "hears_audio", False):
+        if getattr(self.adapters.get(char.adapter_for(kind)), "hears_audio", False):
             return list(turn.audio), "🎤 ユーザーの声が付いてる。聞いて、その中身に返事して。"
         if turn.heard_text is None:
             from . import voice
@@ -847,7 +848,7 @@ class Kernel:
         system = context.build_system_context(
             char, room, member_names=self._member_names(room), recent=recent, model_kind=kind
         )
-        adapter = self.adapters.get(char.adapter_id)
+        adapter = self.adapters.get(char.adapter_for(kind))
         model = char.model_for(kind)
         opts = dict(char.provider.get("options", {}))
         effort_key = "effort_work" if kind == "work" else "effort_chat"
@@ -866,6 +867,52 @@ class Kernel:
                            last_seen=self.seen.get((room.room_id, char.character_id), turn.start_index))
         self.sessions[key] = live
         return live
+
+    async def set_char_models(self, char_id: str, chat: dict[str, Any],
+                              work: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+        """キャラの Chat / Work のモデル（と API）を変える。work が None なら Work も Chat と同じ。
+
+        character.json の provider に書く：adapter / model_chat（Chat）と、違う時だけ adapter_work / model_work。
+        今あるセッションは閉じて、次の発言から新しいモデルで作り直す（画面の会話は続く）。
+        """
+        root = self.paths.characters / char_id
+        if not re.match(r"^[A-Za-z0-9_-]+$", char_id) or not (root / "character.json").is_file():
+            raise ValueError(f"not_found:{char_id}")
+        enabled = list(self.settings.get("adapters.enabled", []))
+
+        def check(slot: dict[str, Any], name: str) -> tuple[str, str]:
+            a, m = str(slot.get("adapter") or ""), str(slot.get("model") or "").strip()
+            if a not in enabled:
+                raise ValueError(f"{name}: 使えない API: {a}")
+            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/@-]{0,127}", m):
+                raise ValueError(f"{name}: モデルIDがおかしい: {m}")
+            return a, m
+
+        ca, cm = check(chat or {}, "chat")
+        wa, wm = check(work, "work") if work else (ca, cm)
+        f = root / "character.json"
+        meta = json.loads(f.read_text(encoding="utf-8"))
+        prov = dict(meta.get("provider") or {})
+        prov.pop("adapter_chat", None)
+        prov["adapter"], prov["model_chat"] = ca, cm
+        if (wa, wm) == (ca, cm):
+            prov.pop("model_work", None)
+            prov.pop("adapter_work", None)
+        else:
+            prov["model_work"] = wm
+            if wa == ca:
+                prov.pop("adapter_work", None)
+            else:
+                prov["adapter_work"] = wa
+        meta["provider"] = prov
+        f.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+        live = self.registry.get(char_id)
+        if live is not None:
+            live.meta["provider"] = prov
+            await self.drop_sessions(char_id)
+        res = {"adapter_chat": ca, "model_chat": cm, "adapter_work": wa, "model_work": wm}
+        self.emit("character.updated", {"character_id": char_id, **res})
+        return res
 
     async def drop_sessions(self, char_id: str, room_id: Optional[str] = None) -> None:
         for key in [k for k in self.sessions if k[1] == char_id and (room_id is None or k[0] == room_id)]:
@@ -902,7 +949,7 @@ class Kernel:
                                    first=first and room.kind == "private")
         # ユーザーが添えた画像・声は、そのユーザー発言をまだ受け取っていないキャラにだけ付ける
         fresh = any(m.get("id") == turn.user_msg_id for m in new_msgs)
-        sound, sound_note = await self._heard_for(turn, char, fresh)
+        sound, sound_note = await self._heard_for(turn, char, fresh, kind)
         is_heartbeat = any(m.get("kind") == "heartbeat" for m in new_msgs)
         ext_before_notes: list[str] = []
         ext_before_images: list[tuple[str, bytes]] = []

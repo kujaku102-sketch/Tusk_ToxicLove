@@ -10,6 +10,8 @@
   ttl char new <id> [--name 表示名] [--adapter gemini] [--alias 呼び名]...   聞きながら雛形を作って有効化
   ttl char add <フォルダ> [--id 新ID]   育成キットなどで作ったキャラフォルダを取り込んで有効化
   ttl char workspace <id> [<名前>|default]   キャラの既定の場所（個チャと新しく作る部屋の初期値）
+  ttl char model <id> [chat|work <モデル> [--adapter gemini|anthropic]]   Chat / Work のモデル（work same で Chat と同じ）
+  ttl models [--refresh]             API で使えるモデルの一覧（Gemini / Claude）
   ttl memory status | init (--remote URL | --create 名前) | sync | off   記憶の GitHub 同期
   ttl memory git <キャラ> on|off                                     キャラごとの裏の git
   ttl reminder list | cancel <id> | test
@@ -428,6 +430,20 @@ async def _distill(args: argparse.Namespace) -> int:
     return 0
 
 
+def _models(args: argparse.Namespace) -> int:
+    from . import keys, models
+    from .settings import Settings
+
+    paths = Paths.resolve()
+    keys.load_into_env(paths.user_data)
+    enabled = [a for a in Settings(paths.settings_file).get("adapters.enabled", []) if a in models.FETCHERS]
+    for a, res in models.list_models(enabled, refresh=args.refresh).items():
+        _out(f"[{a}]" + (f"  取れなかった: {res['error']}" if res["error"] else ""))
+        for m in res["models"]:
+            _out(f"  {m}")
+    return 0
+
+
 def _char(args: argparse.Namespace) -> int:
     from .characters import scaffold
     from .kernel import Kernel
@@ -477,6 +493,37 @@ def _char(args: argparse.Namespace) -> int:
             _out(errors.minor_line("M040", "cli", "char_workspace", args.id, str(exc)))
             return 1
         _out(f"{cid}: 場所 {res['workspace']}")
+        return 0
+    if args.action == "model":  # ttl char model <キャラ> [chat|work <モデル>]
+        char = kernel.registry.get(args.id) or kernel.registry.resolve(args.id)
+        if char is None:
+            _out(errors.minor_line("M040", "cli", "char_model", args.id, "not_loaded"))
+            return 1
+        cur = {k: {"adapter": char.adapter_for(k), "model": char.model_for(k)} for k in ("chat", "work")}
+        if not args.value:
+            for k, v in cur.items():
+                _out(f"{k:<5} {v['adapter']:<10} {v['model']}")
+            return 0
+        if args.value not in ("chat", "work") or not args.value2:
+            _out("ttl char model <キャラ> chat|work <モデル> [--adapter gemini|anthropic]")
+            return 2
+        work = cur["work"] if char.provider.get("model_work") else None
+        if args.value == "work" and args.value2 == "same":
+            work = None
+        else:
+            slot = {"model": args.value2,
+                    "adapter": args.adapter or ("anthropic" if args.value2.startswith("claude") else "gemini")}
+            if args.value == "chat":
+                cur["chat"] = slot
+            else:
+                work = slot
+        try:
+            res = asyncio.run(kernel.set_char_models(char.character_id, cur["chat"], work))
+        except ValueError as exc:
+            _out(errors.minor_line("M040", "cli", "char_model", args.id, str(exc)))
+            return 1
+        _out(f"chat  {res['adapter_chat']:<10} {res['model_chat']}")
+        _out(f"work  {res['adapter_work']:<10} {res['model_work']}")
         return 0
     if args.action == "affection":  # 裏コード（ヘルプには出さない）
         from . import affection, memory
@@ -1120,10 +1167,11 @@ def build_parser() -> argparse.ArgumentParser:
     d.add_argument("--char", required=True)
     d.add_argument("--room")
     ch = sub.add_parser("char", help="キャラの一覧・有効化・新規作成")
-    ch.add_argument("action", choices=["list", "enable", "disable", "new", "add", "refresh", "workspace", "affection"],
-                    metavar="{list,enable,disable,new,add,refresh,workspace}")
+    ch.add_argument("action", choices=["list", "enable", "disable", "new", "add", "refresh", "workspace", "model", "affection"],
+                    metavar="{list,enable,disable,new,add,refresh,workspace,model}")
     ch.add_argument("id", nargs="?", help="キャラID（add の時は取り込むフォルダ）")
     ch.add_argument("value", nargs="?", help=argparse.SUPPRESS)  # 裏コード：ttl char affection <キャラ> [値|on|off]
+    ch.add_argument("value2", nargs="?", help=argparse.SUPPRESS)  # ttl char model <キャラ> chat|work <モデル>
     ch.add_argument("--name", help="表示名")
     ch.add_argument("--adapter", help="gemini / anthropic")
     ch.add_argument("--alias", action="append", help="@で呼ぶ別名（何回でも）")
@@ -1181,6 +1229,8 @@ def build_parser() -> argparse.ArgumentParser:
     ic.add_argument("file", nargs="?")
     st = sub.add_parser("setup", help="API キーを入れる")
     st.add_argument("--cli", action="store_true", help="窓を出さずターミナルで聞く")
+    mo = sub.add_parser("models", help="API で使えるモデルの一覧")
+    mo.add_argument("--refresh", action="store_true", help="覚えている一覧を捨てて取り直す")
     ca = sub.add_parser("cache", help="文脈キャッシュが効いてるか見る")
     ca.add_argument("-n", type=int, default=20, help="最後の何行を出すか")
     ca.add_argument("-f", "--follow", action="store_true", help="出たそばから流す（Ctrl+C で終わる）")
@@ -1277,6 +1327,8 @@ def _main(argv: Optional[list[str]] = None) -> int:
             return _setup(args)
         if args.command == "cache":
             return _cache(args)
+        if args.command == "models":
+            return _models(args)
         if args.command == "changes":
             return _changes(args)
         if args.command == "trash":

@@ -66,7 +66,7 @@ async def _generate(kernel: Any, char: Character, room_id: str, buffer: str, cli
     focus_path = memory.current_focus_path(char)
     focus = focus_path.read_text(encoding="utf-8") if focus_path.exists() else ""
     try:
-        adapter = kernel.adapters.get(char.adapter_id)
+        adapter = kernel.adapters.get(char.adapter_for("work"))
         spec = SessionSpec(
             model=char.model_for("work"),
             model_kind="work",

@@ -529,3 +529,72 @@ async def test_bad_audio_is_dropped(kernel):
     await kernel.post("dm:claude", "これ", attachments=[{"kind": "audio", "data": "data:text/plain;base64,aGk="}])
     await kernel.wait("dm:claude")
     assert kernel.adapters.get("mock").sessions[-1].images[-1] == []
+
+
+# ---------------------------------------------------------------- キャラのモデル（Chat / Work を API ごと選ぶ）
+
+
+async def test_char_models_per_kind(kernel):
+    kernel.settings.set("adapters.enabled", ["mock", "gemini", "anthropic"])
+    res = await kernel.set_char_models("claude", {"adapter": "mock", "model": "m-chat"},
+                                       {"adapter": "anthropic", "model": "claude-x"})
+    assert res == {"adapter_chat": "mock", "model_chat": "m-chat", "adapter_work": "anthropic", "model_work": "claude-x"}
+    prov = json.loads((kernel.paths.characters / "claude" / "character.json").read_text(encoding="utf-8"))["provider"]
+    assert (prov["adapter"], prov["model_chat"], prov["adapter_work"], prov["model_work"]) == \
+        ("mock", "m-chat", "anthropic", "claude-x")
+    c = kernel.registry.get("claude")
+    assert (c.adapter_for("chat"), c.model_for("chat")) == ("mock", "m-chat")
+    assert (c.adapter_for("work"), c.model_for("work")) == ("anthropic", "claude-x")
+    row = next(x for x in kernel.character_list() if x["character_id"] == "claude")
+    assert (row["adapter_work"], row["model_work"]) == ("anthropic", "claude-x")
+    # work を省くと Chat と同じ（adapter_work / model_work は消える）
+    await kernel.set_char_models("claude", {"adapter": "mock", "model": "m2"}, None)
+    prov = json.loads((kernel.paths.characters / "claude" / "character.json").read_text(encoding="utf-8"))["provider"]
+    assert "model_work" not in prov and "adapter_work" not in prov
+    assert (c.adapter_for("work"), c.model_for("work")) == ("mock", "m2")
+    # 話すと Chat のアダプタ・モデルで開く
+    mock.SCRIPT.append("やあ")
+    await kernel.post("dm:claude", "こんにちは")
+    await kernel.wait("dm:claude")
+    assert any(k[1] == "claude" for k in kernel.sessions)
+    for chat, work in (({"adapter": "openai", "model": "x"}, None), ({"adapter": "mock", "model": "bad id"}, None),
+                       ({"adapter": "mock", "model": "ok"}, {"adapter": "nope", "model": "y"})):
+        with pytest.raises(ValueError):
+            await kernel.set_char_models("claude", chat, work)
+    with pytest.raises(ValueError):
+        await kernel.set_char_models("../x", {"adapter": "mock", "model": "m"})
+
+
+def test_models_list_uses_fetchers_and_reports_failures():
+    from ttl import models
+
+    models.clear_cache()
+    calls = []
+
+    def ok():
+        calls.append(1)
+        return ["gemini-3.5-flash", "gemini-4-carbon", "gemini-3.5-flash"]
+
+    def bad():
+        raise RuntimeError("ANTHROPIC_API_KEY_not_set")
+
+    f = {"gemini": ok, "anthropic": bad}
+    res = models.list_models(["gemini", "anthropic", "mock"], fetchers=f)
+    assert res["gemini"] == {"models": ["gemini-4-carbon", "gemini-3.5-flash"], "error": None}
+    assert res["anthropic"]["models"] == [] and "KEY" in res["anthropic"]["error"]
+    assert "mock" not in res
+    models.list_models(["gemini"], fetchers=f)
+    assert len(calls) == 1  # 覚えている
+    models.list_models(["gemini"], fetchers=f, refresh=True)
+    assert len(calls) == 2
+    models.clear_cache()
+
+
+def test_char_models_command(kernel):
+    kernel.settings.set("adapters.enabled", ["mock", "gemini", "anthropic"])
+    with TestClient(create_app(kernel)) as client:
+        with client.websocket_connect("/ws") as ws:
+            res = _ws_call(ws, 1, "character.models", character_id="claude",
+                           chat={"adapter": "anthropic", "model": "claude-a"}, work={"adapter": "gemini", "model": "g-w"})
+            assert res["result"]["adapter_work"] == "gemini"
+            assert not _ws_call(ws, 2, "character.models", character_id="claude", chat={"adapter": "x", "model": "m"})["ok"]

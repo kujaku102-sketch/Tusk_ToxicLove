@@ -66,6 +66,14 @@ class Character:
     def adapter_id(self) -> str:
         return self.provider.get("adapter", "gemini")
 
+    def adapter_for(self, kind: str) -> str:
+        """Chat / Work で別の API を使える（provider.adapter_chat / adapter_work、無ければ adapter）。
+        model_work を書いていない時は Work も Chat と同じモデル・API。"""
+        p = self.provider
+        if kind == "work" and p.get("model_work"):
+            return p.get("adapter_work") or self.adapter_id
+        return p.get("adapter_chat") or self.adapter_id
+
     def model_for(self, kind: str) -> str:
         key = "model_work" if kind == "work" else "model_chat"
         return self.provider.get(key) or self.provider.get("model_chat") or ""

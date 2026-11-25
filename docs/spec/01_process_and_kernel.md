@@ -78,6 +78,8 @@ flowchart LR
 | `room.history` | `room_id`, `before?`, `limit?` | 表示用の履歴 |
 | `room.cancel` | `room_id` | 生成中の発言を止める `[B7]` |
 | `room.create` | `room_id`, `display_name?`, `members[]`, `purpose?`, `model?`, `workspace?` | グループルームを作る（`purpose` は chat / work、`model` は chat / work / auto。`workspace` を省くとメンバーのキャラの既定の場所、03 §1） |
+| `character.models` | `character_id`, `chat`（`{adapter, model}`）, `work?`（同じ形、null で Chat と同じ） | キャラの Chat / Work のモデルと API（02 §3.1）。今のセッションは閉じる |
+| `models.list` | `refresh?` | API で使えるモデルの一覧（`{gemini: {models, error}, anthropic: …}`）。取れた一覧は 10 分覚える |
 | `character.workspace` | `character_id`, `workspace`（名前、`default` か `null` で外す） | キャラの既定の場所（character.json の `workspace`）。個チャと新しく作る部屋の初期値 |
 | `room.update` | `room_id` ＋ 変える項目 | 作った後で部屋の設定を変える（03 §1.1）。グループは `display_name` / `members` / `purpose` / `model` / `order` / `a2a` / `talk_screen` / `workspace` / `icon`、個チャは `purpose` / `model` / `order` / `talk_screen` / `workspace`。`null` はキャラの初期値に戻す（個チャ） |
 | `room.delete` | `room_id` | グループを消す（会話履歴のファイルは残す。同じIDで作り直せば戻る）。個チャは消せない |
