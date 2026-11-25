@@ -303,3 +303,24 @@ def test_surface_cut_waits_for_open_turns_and_keeps_prev(tmp_path):
     assert [r["type"] for r in prev] == ["turn_start", "speech", "turn_end", "cut"]
     log.cut()  # 誰も喋っていなければすぐ切る
     assert log.seq == 0
+
+
+# ---------------------------------------------------------------- 低：CUI だけで触れる口
+
+def test_cli_trash_ext_call_without_gui(kernel, paths, capsys, monkeypatch):
+    import json
+
+    from ttl import cli
+    from ttl.server import _ws_trash
+
+    monkeypatch.setattr(cli, "_running_port", lambda p: None)
+    (paths.workspace / "a.txt").write_text("x", encoding="utf-8")
+    tid = _ws_trash(kernel, paths.workspace, "a.txt")["trash_id"]
+    assert cli.main(["trash"]) == 0 and tid in capsys.readouterr().out
+    assert cli.main(["trash", "restore", tid]) == 0 and (paths.workspace / "a.txt").exists()
+    assert cli.main(["ext", "list"]) == 0
+    capsys.readouterr()
+    assert cli.main(["call", "room.list"]) == 0
+    rooms = json.loads(capsys.readouterr().out)
+    assert any(r["room_id"] == DM for r in rooms)
+    assert cli.main(["memory", "conflicts"]) == 0
