@@ -35,6 +35,7 @@ CODES: dict[str, str] = {
     "F240": "surface_log_write_failed",
     "F260": "api_bind_failed",
     "F280": "room_invalid",
+    "F281": "turn_failed_unexpected",
     "F300": "secret_path_denied",
     # TTL 固有：軽度問題
     "M200": "rate_limited",

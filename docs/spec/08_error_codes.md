@@ -27,6 +27,7 @@ Tusk_core `ERROR_POLICY.md` / `ERROR_CODES.md` に従う `[A5]`。共通コー�
 | `F240` | surface_log_write_failed | 表面ログに書けない |
 | `F260` | api_bind_failed | ローカル API のポートを開けない |
 | `F280` | room_invalid | ルーム定義が壊れている |
+| `F281` | turn_failed_unexpected | 発言の処理中に想定していない例外が出た（ネット切れなど）。その部屋の発言だけ止めて、画面に知らせる |
 | `F300` | secret_path_denied | AI のツールがワークスペース内の秘密の場所（`.env`・`.git`・`secrets`・`*.pem` など）を読み書きしようとしたので止めた。そのツール呼び出しだけ止まり、会話は続く |
 
 ## 軽度問題（M）

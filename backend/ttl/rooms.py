@@ -110,6 +110,9 @@ class RoomStore:
         self.private_dir = base / "private"
         self.rooms: dict[str, Room] = {}
         self._history: dict[str, list[dict[str, Any]]] = {}
+        # 手元に持つ履歴は直近 HISTORY_KEEP 件の窓。窓より前に捨てた件数を覚えて、
+        # 「何件目まで読んだか」を窓がずれても変わらない通し番号（count / since / before）で数える
+        self._dropped: dict[str, int] = {}
 
     # ---- 定義
 
@@ -228,6 +231,7 @@ class RoomStore:
             p.unlink()
         self.rooms.pop(room_id, None)
         self._history.pop(room_id, None)
+        self._dropped.pop(room_id, None)
         return True
 
     def get(self, room_id: str) -> Optional[Room]:
@@ -251,8 +255,24 @@ class RoomStore:
                         items.append(json.loads(line))
                     except json.JSONDecodeError:
                         continue
+            self._dropped[room_id] = max(0, len(items) - HISTORY_KEEP)
             self._history[room_id] = items[-HISTORY_KEEP:]
         return self._history[room_id]
+
+    def count(self, room_id: str) -> int:
+        """そのルームの通し件数（窓から捨てた分も数える）。既読位置はこの番号で持つ。"""
+        hist = self.history(room_id)  # 先に読み込んで、捨てた件数を確定させる
+        return self._dropped.get(room_id, 0) + len(hist)
+
+    def since(self, room_id: str, pos: int) -> list[dict[str, Any]]:
+        """通し番号 pos 以降の発言。pos が窓より前なら窓の頭から。"""
+        hist = self.history(room_id)
+        return list(hist[max(0, pos - self._dropped.get(room_id, 0)):])
+
+    def before(self, room_id: str, pos: int) -> list[dict[str, Any]]:
+        """通し番号 pos より前の発言（窓に残っている分）。"""
+        hist = self.history(room_id)
+        return list(hist[: max(0, pos - self._dropped.get(room_id, 0))])
 
     def append(self, room_id: str, *, speaker: str, name: str, text: str, kind: str,
                interrupted: bool = False, extra: Optional[dict[str, Any]] = None) -> dict[str, Any]:
@@ -271,7 +291,9 @@ class RoomStore:
         hist = self.history(room_id)
         hist.append(msg)
         if len(hist) > HISTORY_KEEP:
-            del hist[: len(hist) - HISTORY_KEEP]
+            over = len(hist) - HISTORY_KEEP
+            del hist[:over]
+            self._dropped[room_id] = self._dropped.get(room_id, 0) + over
         with self._path(room_id).open("a", encoding="utf-8") as fh:
             fh.write(json.dumps(msg, ensure_ascii=False) + "\n")
         return msg
