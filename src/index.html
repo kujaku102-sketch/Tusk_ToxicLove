@@ -147,7 +147,7 @@
     <header class="side-head">
       <button class="tab active" data-tab="artifact" title="アーティファクト"><svg class="ic"><use href="#i-code"/></svg></button>
       <button class="tab" data-tab="surface" title="表面ログ"><svg class="ic"><use href="#i-pulse"/></svg></button>
-      <button class="tab" data-tab="console" title="出力 / コンソール"><svg class="ic"><use href="#i-terminal"/></svg></button>
+      <button class="tab" data-tab="console" title="コンソール"><svg class="ic"><use href="#i-terminal"/></svg></button>
       <div class="side-sep"></div>
       <div class="side-tools" data-for="artifact">
         <button id="btn-tree" class="icon sm" title="ファイル"><svg class="ic"><use href="#i-folder"/></svg></button>
@@ -163,8 +163,8 @@
         <button id="btn-clear" class="icon sm" title="消す"><svg class="ic"><use href="#i-trash"/></svg></button>
       </div>
       <div class="side-tools" data-for="console" hidden>
-        <span class="file-name">コンソール出力</span>
-        <button id="btn-console-clear" class="icon sm" title="出力を消す"><svg class="ic"><use href="#i-trash"/></svg></button>
+        <span class="grow"></span>
+        <button id="btn-console-clear" class="icon sm" title="消す"><svg class="ic"><use href="#i-trash"/></svg></button>
       </div>
     </header>
 
@@ -172,17 +172,18 @@
       <div class="files">
         <div class="files-head">
           <span id="ws-root" class="ws-root"></span>
-          <span id="git-badge" class="git-badge" hidden></span>
-          <button id="btn-new-file" class="icon xs" title="新規ファイル"><svg class="ic"><use href="#i-plus"/></svg></button>
-          <button id="btn-new-dir" class="icon xs" title="新規フォルダ"><svg class="ic"><use href="#i-folder"/></svg></button>
+          <button id="git-badge" type="button" class="git-badge" hidden></button>
+          <button id="btn-new-file" class="icon xs" title="ファイル"><svg class="ic"><use href="#i-plus"/></svg></button>
+          <button id="btn-new-dir" class="icon xs" title="フォルダ"><svg class="ic"><use href="#i-folder"/></svg></button>
           <button id="btn-files" class="icon xs" title="読み直す"><svg class="ic"><use href="#i-refresh"/></svg></button>
         </div>
         <label class="filter">
           <svg class="ic"><use href="#i-search"/></svg>
-          <input id="file-filter" type="search" autocomplete="off" placeholder="ファイル名">
-          <button id="btn-grep" type="button" class="grep-btn" title="全文検索（Grep）に切替">Aa</button>
+          <input id="file-filter" type="search" autocomplete="off">
+          <button id="btn-grep" type="button" class="grep-btn" title="中身を検索">Aa</button>
         </label>
         <ul id="file-list" class="file-list"></ul>
+        <button id="files-undo" type="button" class="files-undo" hidden></button>
       </div>
       <div class="editor-box">
         <div id="editor-tabs" class="etabs" hidden></div>
@@ -201,7 +202,7 @@
       <div id="console-list" class="console-list"></div>
       <form id="console-form" class="console-bar">
         <span class="console-prompt">$</span>
-        <input id="console-cmd" type="text" autocomplete="off" placeholder="ワークスペースでコマンドを実行…">
+        <input id="console-cmd" type="text" autocomplete="off" spellcheck="false">
         <button id="btn-console-run" type="submit" class="icon sm" title="実行"><svg class="ic"><use href="#i-send"/></svg></button>
       </form>
     </div>
@@ -216,7 +217,7 @@
 
 <!-- コマンドパレット（Ctrl+Shift+P）。スラッシュコマンドと同じ一覧 -->
 <dialog id="dlg-palette" class="palette">
-  <label class="pal-q"><svg class="ic"><use href="#i-command"/></svg><input id="pal-q" autocomplete="off" placeholder="/"></label>
+  <label class="pal-q"><svg class="ic"><use id="pal-ic" href="#i-command"/></svg><input id="pal-q" autocomplete="off" placeholder="/"></label>
   <ul id="pal-list" class="cmd-list"></ul>
 </dialog>
 
@@ -514,6 +515,8 @@
 <script src="js/talk.js"></script>
 <script src="js/preview.js"></script>
 <script src="js/side.js"></script>
+<script src="js/files.js"></script>
+<script src="js/console.js"></script>
 <script src="js/dialogs.js"></script>
 <script src="js/panels.js"></script>
 <script src="js/merge.js"></script>

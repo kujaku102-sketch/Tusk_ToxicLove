@@ -224,7 +224,7 @@ const slash = { items: [], at: 0, box: null };
 function renderCmdList(ul, items, at, onPick) {
   ul.replaceChildren(...items.map((c, i) => {
     const li = el("li", "cmd-item" + (i === at ? " at" : "") + (c.state === true ? " on" : c.state === false ? " off" : ""));
-    li.append(icon(c.icon || "dot"), el("span", "cl", c.label), el("span", "cs", "/" + c.slash));
+    li.append(icon(c.icon || "dot"), el("span", "cl", c.label), el("span", "cs", c.hint != null ? c.hint : "/" + c.slash));
     li.onmousedown = (e) => { e.preventDefault(); onPick(c); };
     return li;
   }));
@@ -274,13 +274,38 @@ function setupSlash() {
   }, true);
 }
 
+// Ctrl+P：ファイルを名前で開く（パスの一部でも当たる）
+function matchFiles(q) {
+  const s = q.trim().toLowerCase();
+  const files = state.files || [];
+  const scored = [];
+  for (const f of files) {
+    const p = f.path.toLowerCase();
+    const base = p.slice(p.lastIndexOf("/") + 1);
+    const at = s ? base.indexOf(s) : 0;
+    const score = !s ? 2 : at === 0 ? 0 : at > 0 ? 1 : p.includes(s) ? 2 : -1;
+    if (score >= 0) scored.push([score, f.path]);
+    if (!s && scored.length >= 60) break;
+  }
+  scored.sort((a, b) => a[0] - b[0] || a[1].length - b[1].length);
+  return scored.slice(0, 60).map(([, path]) => {
+    const cut = path.lastIndexOf("/");
+    return { slash: path, aliases: [], label: path.slice(cut + 1), hint: cut >= 0 ? path.slice(0, cut) : "",
+             icon: "code", run: () => openFile(path) };
+  });
+}
+
 function setupPalette() {
   const dlg = $("dlg-palette");
   const q = $("pal-q");
   const ul = $("pal-list");
-  let items = [], at = 0;
+  let items = [], at = 0, mode = "cmd";
   const pick = (c) => { dlg.close(); c.run(); };
-  const update = () => { items = matchCommands(q.value); at = Math.min(at, Math.max(0, items.length - 1)); renderCmdList(ul, items, at, pick); };
+  const update = () => {
+    items = mode === "file" ? matchFiles(q.value) : matchCommands(q.value);
+    at = Math.min(at, Math.max(0, items.length - 1));
+    renderCmdList(ul, items, at, pick);
+  };
   q.addEventListener("input", () => { at = 0; update(); });
   q.addEventListener("keydown", (e) => {
     if (e.isComposing) return;
@@ -294,21 +319,29 @@ function setupPalette() {
     }
   });
   dlg.addEventListener("click", (e) => { if (e.target === dlg) dlg.close(); });
-  const open = () => {
-    if (dlg.open) return dlg.close();
+  const open = async (m) => {
+    if (dlg.open && mode === m) return dlg.close();
+    mode = m;
+    dlg.classList.toggle("files", m === "file");
+    $("pal-ic").setAttribute("href", m === "file" ? "#i-search" : "#i-command");
+    q.placeholder = m === "file" ? "" : "/";
     q.value = "";
     at = 0;
+    if (m === "file" && !(state.files || []).length) {
+      try { const res = await Core.call("workspace.list", { workspace: state.wsName }); state.files = res.files; }
+      catch (_) {}
+    }
     update();
-    dlg.showModal();
+    if (!dlg.open) dlg.showModal();
     q.focus();
   };
-  $("btn-palette").onclick = open;
-  // Ctrl+Shift+P（Monaco の中でも先に取る）
+  $("btn-palette").onclick = () => open("cmd");
+  // Ctrl+Shift+P はコマンド、Ctrl+P はファイル（Monaco の中でも先に取る）
   window.addEventListener("keydown", (e) => {
-    if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "p") {
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "p") {
       e.preventDefault();
       e.stopPropagation();
-      open();
+      open(e.shiftKey ? "cmd" : "file");
     }
   }, true);
 }

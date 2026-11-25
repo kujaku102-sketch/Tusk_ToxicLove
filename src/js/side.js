@@ -1,13 +1,8 @@
-// 右画面：アーティファクト（複数タブ・CRUD・Grep・Git状態）、表面ログ、コンソール出力。
+// 右画面：アーティファクト（複数タブ）、表面ログ、開け閉め。ファイルの木は files.js、コンソールは console.js。
 // トーク画面の色は使わない（docs/spec/09）。
 "use strict";
 
 const editor = new ArtifactEditor($("editor"), $("editor-note"));
-const gitStatusMap = new Map();
-let grepMode = false;
-let grepTimer = null;
-let grepHits = [];
-const consoleLog = [];
 
 // ------------------------------------------------------------ ファイル・タブ・Grep・Git
 
@@ -73,145 +68,7 @@ function onEditorChange() {
   if (open && editor.isDirty()) setFileState("dirty");
   else if (st.contains("dirty") || !open) setFileState("");
   renderEditorTabs();
-  if (!grepMode) {
-    for (const li of $("file-list").children) li.classList.toggle("active", li.dataset.path === editor.path);
-  }
-}
-
-async function refreshGitStatus() {
-  const badge = $("git-badge");
-  if (!badge) return;
-  try {
-    const res = await Core.call("workspace.git_status", { workspace: state.wsName });
-    gitStatusMap.clear();
-    if (!res.is_repo) { badge.hidden = true; return; }
-    for (const e of res.entries || []) gitStatusMap.set(e.path, e.status);
-    const n = (res.entries || []).length;
-    const br = (res.branch || "").split("...")[0];
-    badge.textContent = n ? `${br || "git"} *${n}` : (br || "git");
-    badge.title = n ? `未コミット ${n} 件（${res.branch}）` : `クリーン（${res.branch}）`;
-    badge.hidden = false;
-  } catch (_) {
-    badge.hidden = true;
-  }
-}
-
-async function refreshFiles() {
-  try {
-    const [res] = await Promise.all([
-      Core.call("workspace.list", { workspace: state.wsName }),
-      refreshGitStatus(),
-    ]);
-    state.files = res.files;
-    state.wsRoot = res.root;
-    $("ws-root").textContent = res.root.split(/[\\/]/).filter(Boolean).pop() || res.root;
-    $("ws-root").title = res.root;
-    if (!grepMode) renderFiles();
-  } catch (e) {
-    const li = el("li", "empty");
-    li.append(icon("alert"));
-    li.title = e.message;
-    $("file-list").replaceChildren(li);
-  }
-}
-
-let filesTimer = null;
-function refreshFilesSoon() { clearTimeout(filesTimer); filesTimer = setTimeout(refreshFiles, 300); }
-
-async function runGrep() {
-  const q = $("file-filter").value.trim();
-  const list = $("file-list");
-  if (!q) {
-    grepHits = [];
-    list.replaceChildren(el("li", "empty", "検索語を入力"));
-    return;
-  }
-  try {
-    const res = await Core.call("workspace.search", { workspace: state.wsName, query: q, limit: 120 });
-    grepHits = res.hits || [];
-    if (!grepHits.length) {
-      list.replaceChildren(el("li", "empty", "該当なし"));
-      return;
-    }
-    list.replaceChildren(...grepHits.map((h) => {
-      const li = el("li", "grep-hit");
-      li.title = `${h.path}:${h.line}\n${h.text}`;
-      li.append(el("span", "grep-meta", `${h.path}:${h.line}`), el("span", "grep-line", h.text));
-      li.onclick = () => openFile(h.path, { start_line: h.line, end_line: h.line });
-      return li;
-    }));
-  } catch (e) {
-    list.replaceChildren(el("li", "empty", e.message));
-  }
-}
-
-function renderFiles() {
-  if (grepMode) { runGrep(); return; }
-  const q = $("file-filter").value.trim().toLowerCase();
-  const list = $("file-list");
-  const hits = state.files.filter((f) => !q || f.path.toLowerCase().includes(q));
-  if (!hits.length) {
-    list.replaceChildren(el("li", "empty", "—"));
-    return;
-  }
-  list.replaceChildren(...hits.map((f) => {
-    const li = el("li", f.path === editor.path ? "active" : "");
-    li.dataset.path = f.path;
-    li.title = `${f.path} · ${fmtSize(f.size)}`;
-    const span = el("span", "fpath");
-    const cut = f.path.lastIndexOf("/");
-    if (cut >= 0) span.append(el("span", "dir", f.path.slice(0, cut + 1)));
-    span.append(document.createTextNode(f.path.slice(cut + 1)));
-    li.append(span);
-
-    const gst = gitStatusMap.get(f.path);
-    if (gst) {
-      const badge = el("span", "git-st" + (gst.includes("?") ? " untracked" : ""), gst);
-      li.append(badge);
-    }
-
-    const acts = el("span", "f-acts");
-    const btnRen = document.createElement("button");
-    btnRen.type = "button";
-    btnRen.title = "名前変更 / 移動";
-    btnRen.append(icon("pen"));
-    btnRen.onclick = async (e) => {
-      e.stopPropagation();
-      const next = window.prompt("新しいパス（ワークスペース相対）:", f.path);
-      if (!next || next.trim() === f.path) return;
-      try {
-        const res = await Core.call("workspace.rename", {
-          workspace: state.wsName, old_path: f.path, new_path: next.trim(),
-        });
-        editor.renameTab(f.path, res.new_path, state.wsName);
-        await refreshFiles();
-      } catch (err) { setFileState("error", err.message); }
-    };
-    const btnDel = document.createElement("button");
-    btnDel.type = "button";
-    btnDel.className = "del";
-    btnDel.title = "削除";
-    btnDel.append(icon("trash"));
-    btnDel.onclick = async (e) => {
-      e.stopPropagation();
-      if (!window.confirm(`「${f.path}」を削除しますか？`)) return;
-      try {
-        await Core.call("workspace.delete", { workspace: state.wsName, path: f.path });
-        if (editor.hasTab(f.path, state.wsName)) editor.closeTab(`${state.wsName || ""}::${f.path}`);
-        await refreshFiles();
-      } catch (err) { setFileState("error", err.message); }
-    };
-    acts.append(btnRen, btnDel);
-    li.append(acts);
-
-    li.onclick = () => openFile(f.path);
-    li.draggable = true;
-    li.ondragstart = (e) => {
-      e.dataTransfer.setData("application/x-ttl-file", JSON.stringify({ path: f.path, workspace: state.wsName }));
-      e.dataTransfer.effectAllowed = "copy";
-    };
-    return li;
-  }));
+  markActiveFile();
 }
 
 function showSide(tab) {
@@ -301,6 +158,7 @@ function onlyRoom() { return $("only-room").classList.contains("on"); }
 function surfaceVisible(d) { return !onlyRoom() || !d.room_id || d.room_id === state.current; }
 
 function pushSurface(ev, d) {
+  if (ev.startsWith("console.")) return;  // コンソールの出力は右画面のコンソールで見る
   surfaceLog.push({ ev, d });
   if (surfaceLog.length > 500) surfaceLog.shift();
   if ($("pane-surface").hidden || !surfaceVisible(d)) return;
@@ -349,39 +207,6 @@ function renderSurface() {
   list.scrollTop = list.scrollHeight;
 }
 
-// ------------------------------------------------------------ コンソール出力（docs/IDE_BACKLOG_AND_PERF.md §2.4）
-
-function consoleRow(d) {
-  const box = el("div", "console-entry");
-  const head = el("div", "console-head");
-  const ts = d.ts ? new Date(d.ts * 1000).toLocaleTimeString() : new Date().toLocaleTimeString();
-  const who = d.source === "agent" ? (d.speaker_name || d.speaker || "agent") : "you";
-  const rc = el("span", "rc" + (d.exit_code ? " err" : ""), `exit=${d.exit_code}`);
-  head.append(el("span", null, ts), el("span", "who", who), el("span", null, `$ ${d.command}`), rc);
-  box.append(head);
-  if (d.stdout) box.append(el("pre", "console-out", d.stdout));
-  if (d.stderr) box.append(el("pre", "console-err", d.stderr));
-  return box;
-}
-
-function pushConsole(d) {
-  consoleLog.push(d);
-  if (consoleLog.length > 100) consoleLog.shift();
-  const pane = $("pane-console");
-  if (!pane || pane.hidden) return;
-  const list = $("console-list");
-  list.append(consoleRow(d));
-  list.scrollTop = list.scrollHeight;
-}
-
-function renderConsole() {
-  const pane = $("pane-console");
-  if (!pane || pane.hidden) return;
-  const list = $("console-list");
-  list.replaceChildren(...consoleLog.map(consoleRow));
-  list.scrollTop = list.scrollHeight;
-}
-
 // ------------------------------------------------------------ 幅・開け閉め（覚えておく）
 
 function setupSide() {
@@ -419,63 +244,10 @@ function setupSide() {
   for (const b of document.querySelectorAll(".tab")) b.onclick = () => switchTab(b.dataset.tab);
   $("btn-mention").onclick = mention;
   $("btn-save").onclick = save;
-  $("btn-files").onclick = refreshFiles;
-  $("btn-new-file").onclick = async () => {
-    const p = window.prompt("新規ファイルのパス（例: notes/memo.md）:");
-    if (!p || !p.trim()) return;
-    try {
-      const res = await Core.call("workspace.create", { workspace: state.wsName, path: p.trim(), text: "" });
-      await refreshFiles();
-      await openFile(res.path);
-    } catch (e) { setFileState("error", e.message); }
-  };
-  $("btn-new-dir").onclick = async () => {
-    const p = window.prompt("新規フォルダのパス（例: docs/drafts）:");
-    if (!p || !p.trim()) return;
-    try {
-      await Core.call("workspace.mkdir", { workspace: state.wsName, path: p.trim() });
-      await refreshFiles();
-    } catch (e) { setFileState("error", e.message); }
-  };
-  $("btn-grep").onclick = () => {
-    grepMode = !grepMode;
-    $("btn-grep").classList.toggle("on", grepMode);
-    $("file-filter").placeholder = grepMode ? "全文検索（Grep）…" : "ファイル名";
-    if (grepMode) runGrep();
-    else renderFiles();
-  };
-  $("file-filter").oninput = () => {
-    if (grepMode) {
-      clearTimeout(grepTimer);
-      grepTimer = setTimeout(runGrep, 250);
-    } else {
-      renderFiles();
-    }
-  };
   $("only-room").onclick = () => { $("only-room").classList.toggle("on"); renderSurface(); };
   $("btn-clear").onclick = () => { surfaceLog.length = 0; renderSurface(); };
-  if ($("btn-console-clear")) {
-    $("btn-console-clear").onclick = () => { consoleLog.length = 0; renderConsole(); };
-  }
-  if ($("console-form")) {
-    $("console-form").onsubmit = async (e) => {
-      e.preventDefault();
-      const inp = $("console-cmd");
-      const cmd = (inp.value || "").trim();
-      if (!cmd) return;
-      inp.disabled = true;
-      try {
-        await Core.call("workspace.exec", { workspace: state.wsName, room_id: state.current, command: cmd });
-        inp.value = "";
-      } catch (err) {
-        pushConsole({ source: "user", command: cmd, exit_code: 1, stdout: "", stderr: err.message, ts: Date.now() / 1000 });
-      } finally {
-        inp.disabled = false;
-        inp.focus();
-      }
-    };
-  }
-
+  setupFiles();
+  setupConsole();
   editor.onChange = onEditorChange;
   editor.onMention = mention;
   editor.onSave = save;

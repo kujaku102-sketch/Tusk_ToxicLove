@@ -346,6 +346,8 @@ class TurnChanges:
         self.speaker = speaker
         self.workspace = workspace.resolve()
         self.rec: Optional[dict[str, Any]] = None
+        self.created: set[str] = set()  # この発言で新しくできたファイル（作った会話窓の控え用）
+        self.removed: set[str] = set()
 
     @property
     def touched(self) -> bool:
@@ -359,6 +361,12 @@ class TurnChanges:
 
     def note(self, rel: str, before: Optional[bytes], after: Optional[bytes], how: str) -> None:
         """rel の前後を控える。同じ発言で何度変えても before は最初のまま。"""
+        if before is None and after is not None:
+            self.created.add(rel)
+            self.removed.discard(rel)
+        elif after is None and before is not None:
+            self.removed.add(rel)
+            self.created.discard(rel)
         with self.store.lock:
             files = self._record()["files"]
             f = files.get(rel)

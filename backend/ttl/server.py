@@ -169,29 +169,43 @@ async def dispatch(kernel: Kernel, cmd: str, args: dict[str, Any]) -> Any:
     if cmd == "gui.config":
         return _gui_config(kernel)
     if cmd == "workspace.list":
-        return _ws_list(_ws_root(kernel, args))
+        root = _ws_root(kernel, args)
+        res = _ws_list(root)
+        res["origins"] = _ws_origins(kernel, root, res["files"])
+        return res
     if cmd == "workspace.read":
         return _ws_read(_ws_root(kernel, args), args["path"])
     if cmd == "workspace.write":
-        res = _ws_write(_ws_root(kernel, args), args["path"], args.get("text", ""))
+        root = _ws_root(kernel, args)
+        res = _ws_write(root, args["path"], args.get("text", ""))
         if res.get("created"):
-            kernel.emit("workspace.changed", {"room_id": args.get("room_id"), "workspace": args.get("workspace")})
+            kernel.origins.mark(root, res["path"], args.get("room_id"), "user")
+            _ws_changed(kernel, args)
         return res
     if cmd == "workspace.create":
-        res = _ws_create(_ws_root(kernel, args), args["path"], args.get("text", ""))
-        kernel.emit("workspace.changed", {"room_id": args.get("room_id"), "workspace": args.get("workspace")})
+        root = _ws_root(kernel, args)
+        res = _ws_create(root, args["path"], args.get("text", ""))
+        kernel.origins.mark(root, res["path"], args.get("room_id"), "user")
+        _ws_changed(kernel, args)
         return res
     if cmd == "workspace.mkdir":
         res = _ws_mkdir(_ws_root(kernel, args), args["path"])
-        kernel.emit("workspace.changed", {"room_id": args.get("room_id"), "workspace": args.get("workspace")})
+        _ws_changed(kernel, args)
         return res
     if cmd == "workspace.rename":
-        res = _ws_rename(_ws_root(kernel, args), args["old_path"], args["new_path"])
-        kernel.emit("workspace.changed", {"room_id": args.get("room_id"), "workspace": args.get("workspace")})
+        root = _ws_root(kernel, args)
+        res = _ws_rename(root, args["old_path"], args["new_path"])
+        kernel.origins.move(root, res["old_path"], res["new_path"])
+        _ws_changed(kernel, args)
         return res
     if cmd == "workspace.delete":
-        res = _ws_delete(_ws_root(kernel, args), args["path"])
-        kernel.emit("workspace.changed", {"room_id": args.get("room_id"), "workspace": args.get("workspace")})
+        root = _ws_root(kernel, args)
+        res = _ws_trash(kernel, root, args["path"])
+        _ws_changed(kernel, args)
+        return res
+    if cmd == "workspace.restore":
+        res = _ws_restore(kernel, str(args["trash_id"]))
+        _ws_changed(kernel, args)
         return res
     if cmd == "workspace.search":
         return await asyncio.to_thread(
@@ -199,15 +213,22 @@ async def dispatch(kernel: Kernel, cmd: str, args: dict[str, Any]) -> Any:
         )
     if cmd == "workspace.git_status":
         return await asyncio.to_thread(_ws_git_status, _ws_root(kernel, args))
+    if cmd == "workspace.git_diff":
+        return await asyncio.to_thread(_ws_git_diff, _ws_root(kernel, args), str(args["path"]))
     if cmd == "workspace.exec":
         return await _ws_exec(
             kernel,
             _ws_root(kernel, args),
             str(args.get("command") or ""),
             cwd=args.get("cwd"),
-            timeout_sec=int(args.get("timeout_sec") or 60),
+            timeout_sec=int(args.get("timeout_sec") or 0),
             room_id=args.get("room_id"),
+            exec_id=args.get("id"),
         )
+    if cmd == "workspace.exec_stop":
+        from . import console
+
+        return {"stopped": console.stop(str(args["id"]))}
     if cmd == "workspace.roots":
         return {k: str(v) for k, v in kernel.workspace_roots().items()}
     if cmd == "workspace.add":
@@ -472,10 +493,13 @@ def _ws_list(root) -> dict[str, Any]:
 
     root = root.resolve()
     files = []
+    dirs = []  # 空のフォルダも木に出すため
     truncated = False
     if root.is_dir():
         for dirpath, dirnames, filenames in os.walk(root):
             dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
+            for d in dirnames:
+                dirs.append(Path(dirpath, d).relative_to(root).as_posix())
             for name in sorted(filenames):
                 p = Path(dirpath, name)
                 try:
@@ -488,7 +512,17 @@ def _ws_list(root) -> dict[str, Any]:
                     break
             if truncated:
                 break
-    return {"root": str(root), "files": files, "truncated": truncated}
+    return {"root": str(root), "files": files, "dirs": dirs, "truncated": truncated}
+
+
+def _ws_changed(kernel: Kernel, args: dict[str, Any]) -> None:
+    kernel.emit("workspace.changed", {"room_id": args.get("room_id"), "workspace": args.get("workspace")})
+
+
+def _ws_origins(kernel: Kernel, root, files: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """一覧に出ているファイルのうち、作った会話窓がわかっている分。"""
+    known = kernel.origins.all(root)
+    return {f["path"]: known[f["path"]] for f in files if f["path"] in known}
 
 
 def _ws_read(root, rel: str) -> dict[str, Any]:
@@ -575,6 +609,63 @@ def _ws_delete(root, rel: str) -> dict[str, Any]:
     return {"path": rel_out, "deleted": True}
 
 
+TRASH_KEEP = 50
+
+
+def _ws_trash(kernel: Kernel, root, rel: str) -> dict[str, Any]:
+    """画面から消したものは、すぐ消さずに runtime/trash/<id>/ へ移す（↶ で戻せる）。古いものから50件を超えた分を捨てる。"""
+    import json
+    import shutil
+    import time as _time
+    import uuid
+
+    base = root.resolve()
+    target = _ws_path(base, rel)
+    if target == base:
+        raise ValueError("cannot_delete_root")
+    if not target.exists():
+        raise ValueError(f"not_found:{rel}")
+    rel_out = target.relative_to(base).as_posix()
+    trash = kernel.paths.runtime / "trash"
+    tid = f"{int(_time.time() * 1000)}-{uuid.uuid4().hex[:6]}"
+    box = trash / tid
+    box.mkdir(parents=True)
+    shutil.move(str(target), str(box / target.name))
+    origins = {k: v for k, v in kernel.origins.all(base).items() if k == rel_out or k.startswith(rel_out + "/")}
+    kernel.origins.drop(base, rel_out)
+    (box / "meta.json").write_text(json.dumps({"workspace": str(base), "path": rel_out, "name": target.name,
+                                               "dir": box.joinpath(target.name).is_dir(), "origins": origins,
+                                               "ts": _time.time()}, ensure_ascii=False), encoding="utf-8")
+    boxes = sorted(p for p in trash.iterdir() if p.is_dir())
+    for old in boxes[:-TRASH_KEEP]:
+        shutil.rmtree(old, ignore_errors=True)
+    return {"path": rel_out, "deleted": True, "trash_id": tid}
+
+
+def _ws_restore(kernel: Kernel, tid: str) -> dict[str, Any]:
+    import json
+    import shutil
+    from pathlib import Path as _P
+
+    if not tid or "/" in tid or "\\" in tid or tid.startswith("."):
+        raise ValueError(f"not_found:{tid}")
+    box = kernel.paths.runtime / "trash" / tid
+    try:
+        meta = json.loads((box / "meta.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise ValueError(f"not_found:{tid}") from None
+    base = _P(meta["workspace"])
+    dst = _ws_path(base, meta["path"])
+    if dst.exists():
+        raise ValueError(f"already_exists:{meta['path']}")
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    shutil.move(str(box / meta["name"]), str(dst))
+    for rel, o in (meta.get("origins") or {}).items():
+        kernel.origins.mark(base, rel, o.get("room_id"), o.get("speaker") or "user")
+    shutil.rmtree(box, ignore_errors=True)
+    return {"path": meta["path"], "restored": True}
+
+
 def _ws_search(root, query: str, limit: int = 100) -> dict[str, Any]:
     from . import secret_guard
     from .changes import SKIP_DIRS
@@ -624,7 +715,7 @@ def _ws_git_status(root) -> dict[str, Any]:
     if not (base / ".git").exists():
         return {"is_repo": False, "branch": "", "entries": []}
     r = subprocess.run(
-        ["git", "-c", "core.quotepath=false", "status", "--porcelain", "-b"],
+        ["git", "-c", "core.quotepath=false", "status", "--porcelain", "-b", "--untracked-files=all"],
         cwd=str(base),
         capture_output=True,
         text=True,
@@ -649,19 +740,42 @@ def _ws_git_status(root) -> dict[str, Any]:
     return {"is_repo": True, "branch": branch, "entries": entries}
 
 
+def _ws_git_diff(root, rel: str) -> dict[str, Any]:
+    """最後のコミット（HEAD）と今の中身。差分画面（changes.js）でそのまま出す。"""
+    import subprocess
+
+    base = root.resolve()
+    p = _ws_path(base, rel)
+    rel = p.relative_to(base).as_posix()
+    r = subprocess.run(["git", "-c", "core.quotepath=false", "show", f"HEAD:{rel}"], cwd=str(base),
+                       capture_output=True, timeout=10)
+    before = r.stdout if r.returncode == 0 else b""
+    after = p.read_bytes() if p.is_file() else b""
+    if max(len(before), len(after)) > WORKSPACE_READ_MAX:
+        return {"path": rel, "skipped": True}
+    if b"\0" in before[:8192] or b"\0" in after[:8192]:
+        return {"path": rel, "binary": True}
+    return {"path": rel, "before": before.decode("utf-8", errors="replace"),
+            "after": after.decode("utf-8", errors="replace"),
+            "created": r.returncode != 0, "deleted": not p.exists()}
+
+
 async def _ws_exec(
     kernel: Kernel,
     root,
     command: str,
     *,
     cwd: Optional[str] = None,
-    timeout_sec: int = 60,
+    timeout_sec: int = 0,
     room_id: Optional[str] = None,
+    exec_id: Optional[str] = None,
 ) -> dict[str, Any]:
-    import subprocess
+    """画面のコンソールから打ったコマンド。出た分から console.chunk で流し、■（workspace.exec_stop）で止められる。
+
+    ユーザーが自分で打つので確認は挟まない。時間切れは既定なし（■で止める）、timeout_sec を渡せばその秒数。
+    """
     import time as _time
-    from . import secret_guard
-    from .tools import _kill_tree
+    from . import console, secret_guard
 
     cmd = (command or "").strip()
     if not cmd:
@@ -670,49 +784,30 @@ async def _ws_exec(
     wd = _ws_path(base, cwd) if cwd else base
     if not wd.is_dir():
         raise ValueError(f"not_a_directory:{cwd}")
-    timeout = max(1, min(int(timeout_sec or 60), 300))
+    timeout = max(1, min(int(timeout_sec), 3600)) if timeout_sec else None
     pass_env = list(kernel.settings.get("tools.run_cmd.pass_env") or [])
-    popen_kw: dict[str, Any] = {}
-    if os.name == "nt":
-        popen_kw["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
-    else:
-        popen_kw["start_new_session"] = True
-    proc = subprocess.Popen(
-        cmd,
-        shell=True,
-        cwd=str(wd),
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        stdin=subprocess.DEVNULL,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        env=secret_guard.child_env(pass_env),
-        **popen_kw,
-    )
-    timed_out = False
-    try:
-        stdout, stderr = await asyncio.to_thread(proc.communicate, timeout=timeout)
-    except subprocess.TimeoutExpired:
-        timed_out = True
-        _kill_tree(proc)
-        stdout, stderr = await asyncio.to_thread(proc.communicate)
-    stdout, _ = secret_guard.redact(stdout or "")
-    stderr, _ = secret_guard.redact(stderr or "")
-    if timed_out:
-        stderr = (stderr + f"\n[timeout after {timeout}s]").strip()
+    eid = str(exec_id or console.new_id())[:40]
     rel_cwd = "." if wd == base else wd.relative_to(base).as_posix()
+    head = {"id": eid, "room_id": room_id, "source": "user", "command": cmd, "cwd": rel_cwd}
+    proc = console.popen(cmd, str(wd), secret_guard.child_env(pass_env))
+    kernel.emit("console.start", {**head, "ts": _time.time()})
+    stdout, stderr, timed_out, stopped = await console.run(
+        proc, exec_id=eid, timeout=timeout,
+        on_chunk=lambda stream, text: kernel.emit("console.chunk", {"id": eid, "stream": stream, "text": text}),
+    )
+    stdout, _ = secret_guard.redact(stdout)
+    stderr, _ = secret_guard.redact(stderr)
     payload = {
-        "room_id": room_id,
-        "source": "user",
-        "command": cmd,
-        "cwd": rel_cwd,
-        "exit_code": -1 if timed_out else int(proc.returncode or 0),
-        "stdout": stdout[:20_000],
-        "stderr": stderr[:20_000],
+        **head,
+        "exit_code": -1 if timed_out or stopped else int(proc.returncode or 0),
+        "timed_out": timed_out,
+        "stopped": stopped,
+        "stdout": console.tail(stdout),
+        "stderr": console.tail(stderr),
         "ts": _time.time(),
     }
     kernel.emit("console.output", payload)
+    kernel.emit("workspace.changed", {"room_id": room_id})  # コマンドでファイルが増えたり消えたりするので
     return payload
 
 
@@ -737,6 +832,9 @@ async def _disable(kernel: Kernel, char_id: str) -> list[str]:
     return enabled
 
 
+BACKGROUND_CMDS = {"workspace.exec"}
+
+
 def create_app(kernel: Kernel) -> Starlette:
     async def ws_endpoint(ws: WebSocket) -> None:
         await ws.accept()
@@ -747,18 +845,28 @@ def create_app(kernel: Kernel) -> Starlette:
             while True:
                 await ws.send_json(await queue.get())
 
+        async def answer(msg: dict[str, Any]) -> None:
+            mid = msg.get("id")
+            try:
+                result = await dispatch(kernel, msg.get("cmd", ""), msg.get("args") or {})
+                queue.put_nowait({"id": mid, "ok": True, "result": result})
+            except errors.TTLError as exc:
+                queue.put_nowait({"id": mid, "ok": False, "error": exc.code, "marker": exc.marker})
+            except (KeyError, ValueError, OSError, TypeError) as exc:
+                queue.put_nowait({"id": mid, "ok": False, "error": "M040", "detail": str(exc)})
+
         pumper = asyncio.create_task(pump())
+        background: set[asyncio.Task] = set()
         try:
             while True:
                 msg = await ws.receive_json()
-                mid = msg.get("id")
-                try:
-                    result = await dispatch(kernel, msg.get("cmd", ""), msg.get("args") or {})
-                    queue.put_nowait({"id": mid, "ok": True, "result": result})
-                except errors.TTLError as exc:
-                    queue.put_nowait({"id": mid, "ok": False, "error": exc.code, "marker": exc.marker})
-                except (KeyError, ValueError, OSError, TypeError) as exc:
-                    queue.put_nowait({"id": mid, "ok": False, "error": "M040", "detail": str(exc)})
+                if msg.get("cmd") in BACKGROUND_CMDS:
+                    # 長く走るもの（コンソールのコマンド）は待たない。走っている間も ■ やほかの操作を受ける
+                    t = asyncio.create_task(answer(msg))
+                    background.add(t)
+                    t.add_done_callback(background.discard)
+                else:
+                    await answer(msg)
         except (WebSocketDisconnect, json.JSONDecodeError, RuntimeError):
             pass
         finally:

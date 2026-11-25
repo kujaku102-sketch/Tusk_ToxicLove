@@ -114,8 +114,8 @@ Core.onEvent = (ev, d) => {
       refreshFilesSoon();
       reloadOpenFile();
     }
-  } else if (ev === "console.output") {
-    pushConsole(d);
+  } else if (ev.startsWith("console.")) {
+    onConsoleEvent(ev, d);
   } else if (ev === "distill.start") {
     addSys(rid, "moon", el("span", "pending", charName(d.character_id)));
   } else if (ev === "distill.end") {
