@@ -169,6 +169,7 @@ class ToxicPipes:
         reply_text: str,
         speaker: str = "user",
         other_messages: list[tuple[str, str]] | None = None,
+        turn_id: str = "",
     ) -> dict[str, Any]:
         """1ターン分の入力と整形済み表面出力を機械的にセッションログへ追記する."""
         return self.auto_log.append_turn(
@@ -176,6 +177,7 @@ class ToxicPipes:
             reply_text=reply_text,
             speaker=speaker,
             other_messages=other_messages,
+            turn_id=turn_id,
         ).to_dict()
 
     def clear_clipboard(self) -> None:

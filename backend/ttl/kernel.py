@@ -864,26 +864,41 @@ class Kernel:
 
         # Stateless + ContextAssembler（docs/spec/11）：毎ターン 4 層を新鮮に組み立て、モデル横断で履歴を共有
         store_key = (room.room_id, char.character_id)
-        store = self.session_stores.setdefault(store_key, context.SessionStore())
         recent_n = int(self.settings.get("context.recent_messages", 20))
         compress_age = int(self.settings.get("context.tool_compress_age", 2))
         recent_msgs = self.rooms.history(room.room_id)[: turn.start_index][-recent_n:]
-        assembled = context.ContextAssembler.assemble(
-            char,
-            room,
-            member_names=self._member_names(room),
-            recent=recent_msgs,
-            model_kind=kind,
-            state=state,
-            store=store,
-            heard=heard,
-            hint_block=hint_block,
-            tone=tone,
-            ext_notes=ext_before_notes,
-            sound_note=sound_note,
-            max_turns=recent_n,
-            compress_age=compress_age,
-        )
+
+        def assemble(heard_text: str) -> tuple[context.SessionStore, context.AssembledContext]:
+            st = self.session_stores.setdefault(store_key, context.SessionStore())
+            self._sync_store(st, char, room, turn, recent_n)
+            asm = context.ContextAssembler.assemble(
+                char,
+                room,
+                member_names=self._member_names(room),
+                recent=recent_msgs,
+                model_kind=kind,
+                state=state,
+                store=st,
+                heard=heard_text,
+                hint_block=hint_block,
+                tone=tone,
+                ext_notes=ext_before_notes,
+                sound_note=sound_note,
+                max_turns=recent_n,
+                compress_age=compress_age,
+            )
+            return st, asm
+
+        store, assembled = assemble(heard)
+        # 7割判定の一段目：送る前に、組んだ文脈の推定トークンで見る（長い貼り付けで溢れる前に手を打つ）
+        pre = await self._precheck_context(turn, char, kind, live, assembled, assemble, heard)
+        if pre is not None:
+            live, store, assembled, heard = pre
+            pipes = self.pipes_for(char, room.room_id)  # 蒸留で作り直した記憶パイプ
+            toolbox = self._toolbox(turn, char)
+            if run:
+                run.speaking = live
+            prompt = "\n\n".join(p for p in (hint_block, tone, *ext_before_notes, heard, sound_note) if p)
         self.last_assembled[store_key] = assembled
 
         turn_id = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:4]
@@ -968,13 +983,15 @@ class Kernel:
                 self.rooms.append(room.room_id, speaker=char.character_id, name=char.short_name,
                                   text=said, kind="char", interrupted=interrupted, extra={"turn_id": turn_id})
             live.last_seen = self.seen[store_key] = len(self.rooms.history(room.room_id))
+            # 履歴の正本は手元メモ③（全メモ）。先にそこへ書いて、その見出しで控え（SessionStore）をつなぐ
+            log_turn = self._auto_log(turn, char, pipes, new_msgs, said, interrupted, turn_id=turn_id)
             store.record_turn(
                 user_text="" if is_heartbeat else heard,
                 assistant_text=said + ("（途中で止まった）" if interrupted else ""),
                 tool_rounds=turn_tool_rounds,
-                meta={"turn_id": turn_id, "model_kind": kind, "is_heartbeat": is_heartbeat},
+                meta={"turn_id": turn_id, "model_kind": kind, "is_heartbeat": is_heartbeat,
+                      **({"log_turn": log_turn} if log_turn else {})},
             )
-            self._auto_log(turn, char, pipes, new_msgs, said, interrupted)
             if (said and context.spillover_enabled(char)
                     and any(context.is_spillover_tag(t) for t in shaper.event_tags)):
                 # 手元メモ v2.0 ②本音ログ：蒸留しても残す（キャラごとに character.json の memory.spillover_log で ON）
@@ -1042,22 +1059,123 @@ class Kernel:
         self.surface.write(rec)
 
     def _auto_log(self, turn: Turn, char: Character, pipes: ToxicPipes, heard: list[dict[str, Any]],
-                  said: str, interrupted: bool) -> None:
-        """全メモ：受け取った発言と自分の発言を、整形済みのまま手元メモへ機械的に追記する。"""
+                  said: str, interrupted: bool, *, turn_id: str = "") -> str:
+        """全メモ：受け取った発言と自分の発言を、整形済みのまま手元メモへ機械的に追記する。
+
+        手元メモ③が会話履歴の正本。書いたターンの見出し（「### [日時] turn=N id=…」）を返す。書かなかった・
+        書けなかった時は空文字。
+        """
         # Heartbeat の ping は記憶の入力にしない（キャラの返事だけ残す）
         others = [(str(m.get("name") or m.get("speaker")),
                    str(m.get("text", "")) + ("（途中で止まった）" if m.get("interrupted") else ""))
                   for m in heard if m.get("kind") != "heartbeat"]
         reply = said + ("（途中で止まった）" if interrupted else "")
         if not others and not reply:
-            return
-        res = pipes.append_auto_log(user_text="", reply_text=reply, other_messages=others)
+            return ""
+        res = pipes.append_auto_log(user_text="", reply_text=reply, other_messages=others, turn_id=turn_id)
         if not res.get("ok"):
             errors.minor("M221", "pipes", "auto_log", f"{char.character_id}@{turn.room.room_id}",
                          str(res.get("message", "")))
-        elif res.get("needs_distill_hint"):
+            return ""
+        if res.get("needs_distill_hint"):
             turn.distill_requests.add(char.character_id)  # 全メモが閾値を超えたので、このターンの後に蒸留する
             turn.full_logs.add(char.character_id)
+        return str(res.get("header") or "")
+
+    def _sync_store(self, store: context.SessionStore, char: Character, room: Room, turn: Turn,
+                    recent_n: int) -> str:
+        """控え（SessionStore）を正本（手元メモ③）に合わせる。足りない分は、正本より前のルーム履歴で補う。
+
+        再起動の直後は③のターンから、蒸留の直後（③が空）はルーム履歴の直近 recent_n 件から組み直す。
+        """
+        group = room.kind == "group"
+        log = context.turns_from_log(memory.scratchpad_turn_blocks(char, room.room_id), char.short_name,
+                                     group=group)
+        had = bool(store.log_keys())
+        status = store.sync_with_log(log)
+        if had and status == "rebuilt":
+            # 控えがあったのに正本とずれていた（蒸留に失敗して退避した・別端末の記憶と合流した など）
+            errors.minor("M205", "sessions", "store_rebuilt", f"{char.character_id}@{room.room_id}",
+                         f"log_turns={len(log)}")
+        if status != "ok" and len(store.turns) < recent_n:
+            hist = self.rooms.history(room.room_id)[: turn.start_index]
+            older = self._room_before_log(hist, char.character_id, log)
+            store.backfill_from_room(older[-recent_n:], char.character_id, group=group, limit=recent_n)
+        return status
+
+    @staticmethod
+    def _room_before_log(hist: list[dict[str, Any]], speaker_id: str,
+                         log: list[context.SessionTurn]) -> list[dict[str, Any]]:
+        """ルーム履歴のうち、正本（手元メモ③）の最初のターンより前の分。③が空なら全部。
+
+        ③の見出しの id とルーム履歴の turn_id で突き合わせる。見つからない時は重ならないよう何も足さない。
+        """
+        if not log:
+            return list(hist)
+        first = str(log[0].meta.get("log_turn") or "")
+        tid = first.split(" id=", 1)[1].strip() if " id=" in first else ""
+        if not tid:
+            return []
+        idx = next((i for i, m in enumerate(hist) if m.get("turn_id") == tid), None)
+        if idx is None:
+            return []
+        # 最初のターンが聞いた発言は、その前の自分の発言の直後から。そこまでが「前の分」
+        prev = next((i for i in range(idx - 1, -1, -1) if hist[i].get("speaker") == speaker_id), None)
+        return list(hist[: prev + 1]) if prev is not None else []
+
+    async def _precheck_context(self, turn: Turn, char: Character, kind: str, live: LiveSession,
+                                assembled: context.AssembledContext, assemble, heard: str):
+        """7割判定の一段目（送る前）。組んだ文脈の推定トークンが上限の7割を超えそうなら、送る前に手を打つ。
+
+        1. 手元メモ③に未蒸留の分があれば、先に蒸留して文脈を作り直す（M203）。
+        2. それでも入らなければ、古い履歴（Layer C）を外し、最後に今回の発言（長い貼り付け）の途中を省く（M204）。
+        何もしなくてよければ None。手を打ったら (live, store, assembled, heard) を返す。
+        二段目（モデルが返した実測トークン）は今までどおり _maybe_rotate が見る。
+        """
+        limit = live.session.context_limit() or 0
+        ratio = float(self.settings.get("context.rotate_ratio", 0.7))
+        if not limit or not self.settings.get("context.precheck", True):
+            return None
+        budget = int(limit * ratio)
+        est = assembled.token_breakdown()["total"]
+        if est <= budget:
+            return None
+        room = turn.room
+        where = f"{char.character_id}@{room.room_id}"
+        store = self.session_stores.get((room.room_id, char.character_id))
+        if memory.scratchpad_buffer(char, room.room_id):
+            errors.minor("M203", "sessions", "precheck", where, f"est={est}/{limit}")
+            if not await self.run_distill(char, room.room_id, reason="context_precheck"):
+                await self.drop_sessions(char.character_id, room.room_id)
+            live = await self._session(turn, char, kind)
+            store, assembled = assemble(heard)
+            est = assembled.token_breakdown()["total"]
+        if est > budget:
+            hist = assembled.layer_c_history
+            dropped = 0
+            while hist and est > budget:
+                est -= hist.pop(0).estimate_tokens()
+                dropped += 1
+            while hist and hist[0].role != "user":  # 履歴は user から始める
+                est -= hist.pop(0).estimate_tokens()
+                dropped += 1
+            cut = 0
+            if est > budget:
+                over = est - budget
+                short, cut = context.fit_text(heard, context.estimate_tokens(heard) - over)
+                if cut and heard:
+                    assembled.layer_d_current = assembled.layer_d_current.replace(heard, short, 1)
+                    heard = short
+                est = assembled.token_breakdown()["total"]
+            assembled.meta["history_messages"] = len(hist)
+            assembled.meta["precheck"] = {"dropped_messages": dropped, "cut_chars": cut}
+            errors.minor("M204", "sessions", "precheck_trim", where,
+                         f"est={est}/{limit} dropped={dropped} cut={cut}")
+            if cut:
+                self.notice(f"長すぎるので途中 {cut} 字を省いて送った")
+        if store is None:
+            store = self.session_stores.setdefault((room.room_id, char.character_id), context.SessionStore())
+        return live, store, assembled, heard
 
     def _toolbox(self, turn: Turn, char: Character):
         from .tools import ToolContext, Toolbox
