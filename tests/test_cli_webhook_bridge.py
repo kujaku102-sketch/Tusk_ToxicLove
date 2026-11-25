@@ -129,3 +129,40 @@ async def test_cli_bridge_cancel_kills_subprocess(monkeypatch):
         httpd.shutdown()
         httpd.server_close()
         th.join(timeout=3)
+
+
+def test_cli_bridge_refuses_browser_origin_and_unsigned_start(monkeypatch, capsys):
+    """ブラウザ（Origin 付き）からは署名があっても断る。署名なしでは --no-auth を付けないと起動しない。"""
+    import urllib.error
+    import urllib.request
+
+    from tools.bridges import ttl_cli_webhook_bridge as bridge
+
+    rt = BridgeRuntime(backend_name="fake-cli", command_builder=lambda t, p: [sys.executable, "-c", "print(1)"],
+                       secret="", timeout_sec=5)
+    httpd = build_bridge_server(rt, host="127.0.0.1", port=0)
+    th = threading.Thread(target=httpd.serve_forever, daemon=True)
+    th.start()
+    try:
+        base = f"http://127.0.0.1:{httpd.server_port}"
+        for req in (
+            urllib.request.Request(f"{base}/v1/turn", data=b'{"message":{"text":"hi"}}', method="POST",
+                                   headers={"Origin": "https://evil.example", "Content-Type": "text/plain"}),
+            urllib.request.Request(f"{base}/v1/health", headers={"Origin": "null"}),
+        ):
+            try:
+                urllib.request.urlopen(req, timeout=5)
+                raise AssertionError("should be refused")
+            except urllib.error.HTTPError as exc:
+                assert exc.code == 403
+        assert not rt._jobs  # ジョブは1件も作られていない
+        # Origin 無し（TTL 本体と同じ）なら通る
+        with urllib.request.urlopen(f"{base}/v1/health", timeout=5) as res:
+            assert res.status == 200
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+    monkeypatch.delenv("TTL_WEBHOOK_SECRET_AGY", raising=False)
+    assert bridge.main(["--port", "0"]) == 2
+    assert "--no-auth" in capsys.readouterr().err

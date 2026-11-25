@@ -12,6 +12,9 @@ TTL の「非APIペルソナ枠」として接続する：
 
 起動例：
     python -m tools.bridges.ttl_cli_webhook_bridge --port 9101 --backend agy --model gemini-3.8-flash-low --secret-env TTL_WEBHOOK_SECRET_AGY
+
+署名（--secret-env）なしでは起動しない（わざと外す時だけ --no-auth）。Origin ヘッダー付き（ブラウザから）の
+リクエストは署名があっても 403 で断る。
 """
 
 from __future__ import annotations
@@ -269,6 +272,10 @@ def build_bridge_server(runtime: BridgeRuntime, *, host: str = "127.0.0.1", port
             self.end_headers()
             self.wfile.write(raw)
 
+        def _from_browser(self) -> bool:
+            # ブラウザは別のサイトから送る時に必ず Origin を付ける。TTL 本体（urllib）は付けないので、付いていたら断る
+            return bool(self.headers.get("Origin"))
+
         def _auth_ok(self, raw_body: bytes) -> bool:
             if not runtime.secret:
                 return True
@@ -277,6 +284,9 @@ def build_bridge_server(runtime: BridgeRuntime, *, host: str = "127.0.0.1", port
             return verify_signature(runtime.secret, ts, raw_body, sig)
 
         def do_GET(self) -> None:
+            if self._from_browser():
+                self._send(403, {"ok": False, "error": "origin_denied"})
+                return
             if not self._auth_ok(b""):
                 self._send(401, {"ok": False, "error": "invalid_signature"})
                 return
@@ -304,6 +314,9 @@ def build_bridge_server(runtime: BridgeRuntime, *, host: str = "127.0.0.1", port
             self._send(404, {"error": "not_found"})
 
         def do_POST(self) -> None:
+            if self._from_browser():
+                self._send(403, {"ok": False, "error": "origin_denied"})
+                return
             length = int(self.headers.get("Content-Length") or "0")
             raw = self.rfile.read(length) if length > 0 else b""
             if not self._auth_ok(raw):
@@ -369,6 +382,8 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser.add_argument("--model", default="")
     parser.add_argument("--effort", default="low")
     parser.add_argument("--secret-env", default="")
+    parser.add_argument("--no-auth", action="store_true",
+                        help="署名なしで立てる（危ない。手元だけで試す時に、わざと外す時だけ）")
     parser.add_argument("--timeout-sec", type=int, default=120)
     parser.add_argument("--sandbox", action="store_true")
     parser.add_argument("--cwd", default="")
@@ -377,6 +392,10 @@ def main(argv: Optional[list[str]] = None) -> int:
     secret = os.environ.get(args.secret_env, "").strip() if args.secret_env else ""
     if args.secret_env and not secret:
         print(f"ERROR: env {args.secret_env} is not set", file=sys.stderr)
+        return 2
+    if not secret and not args.no_auth:
+        print("ERROR: --secret-env を付けて立てる（署名なしだと、ほかのプログラムからも agy を動かせてしまう）。"
+              "わざと外す時だけ --no-auth", file=sys.stderr)
         return 2
 
     rt = build_agy_runtime(
