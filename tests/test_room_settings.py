@@ -325,20 +325,12 @@ async def test_gemini_cache_falls_back_when_create_fails(kernel):
     pytest.importorskip("google.genai")
     from ttl.adapters import SessionSpec, gemini
 
-    created = {}
-
     class Caches:
         async def create(self, model, config):
             raise RuntimeError("too small")
 
-    class Chats:
-        def create(self, model, config, history=None):
-            created["config"] = config
-            return object()
-
     class Aio:
         caches = Caches()
-        chats = Chats()
 
     class Client:
         aio = Aio()
@@ -347,53 +339,65 @@ async def test_gemini_cache_falls_back_when_create_fails(kernel):
                        cache_key="c:chat", options={"context_cache": True})
     gemini._CACHE_FAILED.clear()
     s = gemini.GeminiSession(Client(), spec)
-    await s._ensure_chat([])
-    assert created["config"].system_instruction == "PERSONA\n\n---\n\nSTATE"  # 全部 system_instruction に戻す
-    assert s._with_preamble("hi") == "hi"
+    config, using_cache = await s._build_config([], assembled=None)
+    assert using_cache is False
+    assert config.system_instruction == "PERSONA\n\n---\n\nSTATE"  # 全部 system_instruction に戻す
+    assert s._use_cache is False  # 次からは前提を発言の頭に付けない
     assert "M202" in kernel.paths.issue_log.read_text(encoding="utf-8")
+
+
+def _fake_stream_client(seen, *, cache_name="cachedContents/abc"):
+    from google.genai import types
+
+    class Cache:
+        name = cache_name
+
+    class Caches:
+        async def create(self, model, config):
+            seen.setdefault("cache_si", []).append(config.system_instruction)
+            return Cache()
+
+    class Models:
+        async def generate_content_stream(self, *, model, contents, config=None):
+            seen.setdefault("contents", []).append(list(contents))
+            seen.setdefault("configs", []).append(config)
+
+            async def gen():
+                yield types.GenerateContentResponse(
+                    candidates=[types.Candidate(content=types.Content(role="model", parts=[types.Part(text="ok")]))])
+            return gen()
+
+    class Aio:
+        caches = Caches()
+        models = Models()
+
+    class Client:
+        aio = Aio()
+
+    return Client()
 
 
 async def test_gemini_cache_used_and_rest_goes_first(kernel):
     pytest.importorskip("google.genai")
     from ttl.adapters import SessionSpec, gemini
 
-    seen = {}
-
-    class Cache:
-        name = "cachedContents/abc"
-
-    class Caches:
-        async def create(self, model, config):
-            seen["cache_si"] = config.system_instruction
-            return Cache()
-
-    class Chats:
-        def create(self, model, config, history=None):
-            seen["config"] = config
-            return object()
-
-    class Aio:
-        caches = Caches()
-        chats = Chats()
-
-    class Client:
-        aio = Aio()
-
     gemini._CACHES.clear()
     gemini._CACHE_FAILED.clear()
     spec = SessionSpec(model="gemini-y", system_context="PERSONA\n\n---\n\nSTATE", cache_prefix="PERSONA",
                        cache_key="c:chat", options={"context_cache": True})
-    s = gemini.GeminiSession(Client(), spec)
-    await s._ensure_chat([])
-    assert seen["cache_si"] == "PERSONA" and seen["config"].cached_content == "cachedContents/abc"
-    first = s._with_preamble("hi")
+    seen: dict = {}
+    s = gemini.GeminiSession(_fake_stream_client(seen), spec)
+    _ = [d async for d in s.send("hi", [])]
+    assert seen["cache_si"] == ["PERSONA"] and seen["configs"][0].cached_content == "cachedContents/abc"
+    first = seen["contents"][0][0].parts[0].text
     assert first.startswith("【このセッションの前提】\nSTATE") and first.endswith("hi")
-    assert s._with_preamble("again") == "again"
+    _ = [d async for d in s.send("again", [])]
+    assert seen["contents"][1][-1].parts[0].text == "again"  # 前提は最初の1回だけ
     # 別のセッションでも同じキャッシュを使い回す（作り直さない）
     seen.clear()
-    s2 = gemini.GeminiSession(Client(), spec)
-    await s2._ensure_chat([])
-    assert "cache_si" not in seen and seen["config"].cached_content == "cachedContents/abc"
+    s2 = gemini.GeminiSession(_fake_stream_client(seen), spec)
+    _ = [d async for d in s2.send("hi", [])]
+    assert "cache_si" not in seen and seen["configs"][0].cached_content == "cachedContents/abc"
 
 
 # ---------------------------------------------------------------- 画面の配線
