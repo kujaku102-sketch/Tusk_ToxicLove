@@ -13,6 +13,8 @@ TTL の「非APIペルソナ枠」として接続する：
 起動例：
     python -m tools.bridges.ttl_cli_webhook_bridge --port 9101 --backend agy --model gemini-3.8-flash-low --secret-env TTL_WEBHOOK_SECRET_AGY
 
+agy は既定で --sandbox を付けて動かす（TTL の run_cmd の承認を通らないため）。外す時だけ --no-sandbox。
+
 署名（--secret-env）なしでは起動しない（わざと外す時だけ --no-auth）。Origin ヘッダー付き（ブラウザから）の
 リクエストは署名があっても 403 で断る。
 """
@@ -56,7 +58,12 @@ class JobState:
 
 
 def _resolve_agy_exe() -> str:
-    found = shutil.which("agy")
+    """agy の実体（.exe）。Windows の .cmd / .bat は引数が cmd.exe を通り、発言の & や " で別のコマンドが
+    走りうるので使わない。"""
+    found = shutil.which("agy.exe") if os.name == "nt" else None
+    found = found or shutil.which("agy")
+    if found and Path(found).suffix.lower() in (".cmd", ".bat"):
+        raise FileNotFoundError(f"agy が {Path(found).name}（バッチ）しか見つからない。agy.exe のある場所を PATH に入れて")
     if found:
         return found
     win_default = Path.home() / "AppData" / "Local" / "agy" / "bin" / "agy.exe"
@@ -87,7 +94,7 @@ def make_agy_command(
     prompt: str,
     *,
     timeout_sec: int = 120,
-    sandbox: bool = False,
+    sandbox: bool = True,
     model: str = "",
     effort: str = "low",
     conversation_id: str = "",
@@ -171,9 +178,33 @@ class BridgeRuntime:
         self._jobs: dict[str, JobState] = {}
         self._by_req_id: dict[str, str] = {}
         self._conversations: dict[tuple[str, str], str] = {}  # (room_id, character_id) -> conversation_id
+        self._seen_sigs: dict[str, float] = {}  # 使い回し止め：受けた署名 → 受けた時刻
+
+    def fresh_signature(self, signature: str, *, window_sec: float = 120.0) -> bool:
+        """同じ署名の POST は1回だけ通す（署名の有効時間の中で同じ中身を送り直されても agy を2回動かさない）。"""
+        if not signature:
+            return True
+        now = time.time()
+        with self._lock:
+            for k in [k for k, t in self._seen_sigs.items() if now - t > window_sec]:
+                self._seen_sigs.pop(k, None)
+            if signature in self._seen_sigs:
+                return False
+            self._seen_sigs[signature] = now
+            return True
+
+    def _evict(self, keep_sec: float = 3600.0) -> None:
+        """終わって1時間たったジョブを忘れる（溜まり続けないように）。_lock を持って呼ぶ。"""
+        now = time.time()
+        for jid in [j for j, job in self._jobs.items()
+                    if job.status in ("completed", "failed", "cancelled") and now - job.created_at > keep_sec]:
+            job = self._jobs.pop(jid)
+            if self._by_req_id.get(job.request_id) == jid:
+                self._by_req_id.pop(job.request_id, None)
 
     def submit(self, request_id: str, turn: dict[str, Any]) -> JobState:
         with self._lock:
+            self._evict()
             existing_id = self._by_req_id.get(request_id)
             if existing_id and existing_id in self._jobs:
                 return self._jobs[existing_id]
@@ -336,6 +367,9 @@ def build_bridge_server(runtime: BridgeRuntime, *, host: str = "127.0.0.1", port
                 self._send(200, {"job_id": job.job_id, "status": job.status})
                 return
             if self.path == "/v1/turn":
+                if runtime.secret and not runtime.fresh_signature(self.headers.get("X-TTL-Signature", "")):
+                    self._send(409, {"ok": False, "error": "replayed_request"})
+                    return
                 req_id = self.headers.get("X-TTL-Request-Id") or str(data.get("request_id") or "")
                 job = runtime.submit(req_id, data)
                 self._send(202, {"job_id": job.job_id, "status": job.status})
@@ -350,7 +384,7 @@ def build_agy_runtime(
     secret: str = "",
     model: str = "",
     effort: str = "low",
-    sandbox: bool = False,
+    sandbox: bool = True,
     cwd: Optional[Path] = None,
     timeout_sec: int = 120,
 ) -> BridgeRuntime:
@@ -385,7 +419,9 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser.add_argument("--no-auth", action="store_true",
                         help="署名なしで立てる（危ない。手元だけで試す時に、わざと外す時だけ）")
     parser.add_argument("--timeout-sec", type=int, default=120)
-    parser.add_argument("--sandbox", action="store_true")
+    parser.add_argument("--sandbox", action="store_true", help="（既定で ON。互換のために残してある）")
+    parser.add_argument("--no-sandbox", action="store_true",
+                        help="agy の sandbox を外す（危ない。agy が TTL の承認を通らずにコマンドを動かせる）")
     parser.add_argument("--cwd", default="")
     args = parser.parse_args(argv)
 
@@ -402,7 +438,7 @@ def main(argv: Optional[list[str]] = None) -> int:
         secret=secret,
         model=args.model,
         effort=args.effort,
-        sandbox=args.sandbox,
+        sandbox=not args.no_sandbox,
         cwd=Path(args.cwd) if args.cwd else None,
         timeout_sec=args.timeout_sec,
     )

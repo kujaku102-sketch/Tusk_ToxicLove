@@ -162,3 +162,55 @@ def test_gateway_policy_not_from_args_or_workspace(tmp_path, monkeypatch):
     outside.write_text("{}", encoding="utf-8")
     monkeypatch.setenv("TTL_GATEWAY_POLICY", str(outside))
     assert common.load_policy() == {}
+
+
+# ---------------------------------------------------------------- 8：agy ブリッジ
+
+def _bridge():
+    import sys
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from tools.bridges import ttl_cli_webhook_bridge as bridge
+
+    return bridge
+
+
+def test_agy_bridge_sandbox_on_by_default(monkeypatch):
+    bridge = _bridge()
+    monkeypatch.setattr(bridge, "_resolve_agy_exe", lambda: "agy")
+    assert "--sandbox" in bridge.make_agy_command("hi")
+    assert "--sandbox" not in bridge.make_agy_command("hi", sandbox=False)
+    seen = {}
+    monkeypatch.setattr(bridge, "build_agy_runtime", lambda **kw: seen.update(kw) or (_ for _ in ()).throw(SystemExit(0)))
+    monkeypatch.setenv("S", "x")
+    with pytest.raises(SystemExit):
+        bridge.main(["--secret-env", "S", "--port", "0"])
+    assert seen["sandbox"] is True
+
+
+def test_agy_bridge_refuses_batch_shim(monkeypatch, tmp_path):
+    bridge = _bridge()
+    shim = tmp_path / "agy.cmd"
+    shim.write_text("@echo off", encoding="utf-8")
+    monkeypatch.setattr(bridge.shutil, "which", lambda name: str(shim))
+    with pytest.raises(FileNotFoundError, match="バッチ"):
+        bridge._resolve_agy_exe()
+
+
+def test_agy_bridge_rejects_replayed_post_and_evicts_jobs(monkeypatch):
+    import sys
+    import time as _time
+
+    bridge = _bridge()
+    rt = bridge.BridgeRuntime(backend_name="fake", command_builder=lambda t, p: [sys.executable, "-c", "print(1)"],
+                              secret="s", timeout_sec=15)
+    assert rt.fresh_signature("sha256=abc") and not rt.fresh_signature("sha256=abc")
+    job = rt.submit("r1", {})
+    for _ in range(100):
+        if rt.get(job.job_id).status == "completed":
+            break
+        _time.sleep(0.05)
+    job.created_at -= 7200
+    rt.submit("r2", {})
+    assert rt.get(job.job_id) is None
