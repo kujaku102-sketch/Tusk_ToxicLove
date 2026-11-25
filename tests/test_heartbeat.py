@@ -375,7 +375,11 @@ async def test_kernel_heartbeat_includes_recalled_memory(kernel):
     # 必ず思い出を引くようにテスト用確率を 1.0 に設定
     iroha.meta.setdefault("heartbeat", {})["memory_recall_prob"] = 1.0
     mock.SCRIPT.append("ねえねえ、プリンの約束忘れてないよね？")
-    fired = await kernel.heartbeat_tick(dt=600, rng=Always())
+    class AlwaysLow(Always):
+        def random(self):  # 思い出を添える確率（夜は 0.4 まで下がる）も必ず当てる
+            return 0.0
+
+    fired = await kernel.heartbeat_tick(dt=600, rng=AlwaysLow())
     assert fired == ["nanakiba_iroha"]
     await kernel.wait("dm:nanakiba_iroha")
     hb_msg = kernel.rooms.history("dm:nanakiba_iroha")[0]["text"]

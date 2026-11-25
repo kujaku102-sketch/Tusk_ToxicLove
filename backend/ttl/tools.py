@@ -799,6 +799,14 @@ class Toolbox:
                 errors.minor(code, "tools", "read_memory", path, "not_found")
             raise ToolError(f"{code} {res.get('message', '')}".strip())
         head = f"{res['path']}（L{res['start_line']}-L{res['end_line']} / 全{res['total_lines']}行）"
+        # 手元メモ v2.0：読んだ場所を①ホット索引の一番上へ（蒸留しても残る）
+        try:
+            first = next((ln.strip().lstrip("#").strip() for ln in str(res.get("content") or "").splitlines()
+                          if ln.strip().lstrip("#").strip()), "")
+            memory.record_hot_index(self.ctx.character, self.ctx.room_id,
+                                    f"{res['path']}#L{res['start_line']}-L{res['end_line']}", first[:60])
+        except OSError:
+            pass
         tail = f"\n…続きは start_line={res['next_start_line']}" if res.get("has_more") else ""
         return f"{head}\n{res['content']}{tail}"
 

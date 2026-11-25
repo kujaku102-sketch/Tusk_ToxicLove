@@ -18,6 +18,7 @@ from . import errors
 # ------------------------------------------------------------------ ③ 感情
 
 VOICE_EMOTION_KEYS = ("joy", "anger", "sorrow", "fun")
+AFFECTION_TAG_MAX = 0.05  # モデルのタグで1発言に動かせる好感度の幅（= の直接指定は受けない）
 STATE_DELTA_KEYS = ("affection", "anxiety", "boredom", "combat_focus", "curiosity_wait")
 DEFAULT_BASE = {"joy": 0.5, "anger": 0.0, "sorrow": 0.0, "fun": 0.5}
 
@@ -146,6 +147,8 @@ class Shaper:
         on_emotion: Optional[Callable[[dict[str, float]], None]] = None,
         on_state_delta: Optional[Callable[[dict[str, tuple[str, float]]], None]] = None,
         on_event: Optional[Callable[[str], None]] = None,
+        affection_tags: bool = True,
+        affection_tag_max: float = AFFECTION_TAG_MAX,
     ):
         self.room_id = room_id
         self.turn_id = turn_id
@@ -159,6 +162,9 @@ class Shaper:
         self.on_emotion = on_emotion
         self.on_state_delta = on_state_delta
         self.on_event = on_event
+        self.affection_tags = affection_tags  # 好感度の段階が OFF のキャラは、タグで好感度を動かさない
+        self.affection_tag_max = max(0.0, float(affection_tag_max))
+        self._affection_moved = 0.0  # この発言でタグが動かした好感度の合計（±affection_tag_max まで）
         self.event_tags: list[str] = []
         self.emotion: Optional[dict[str, float]] = normalize_emotion(initial_emotion)
         self.tag: Optional[str] = None
@@ -173,6 +179,23 @@ class Shaper:
         self.filtered = 0
 
     # ---- 入口
+
+    def _limit_affection(self, ops: dict[str, tuple[str, float]]) -> dict[str, tuple[str, float]]:
+        """タグの affection は +/- の増減だけ、1発言の合計で ±affection_tag_max まで。= の直接指定や OFF のキャラは捨てる。"""
+        if "affection" not in ops:
+            return ops
+        out = dict(ops)
+        op, val = out.pop("affection")
+        if not self.affection_tags or op not in ("+", "-"):
+            return out
+        signed = abs(float(val)) * (1 if op == "+" else -1)
+        cap = self.affection_tag_max
+        new_total = max(-cap, min(cap, self._affection_moved + signed))
+        step = round(new_total - self._affection_moved, 4)
+        self._affection_moved = new_total
+        if step:
+            out["affection"] = ("+", step) if step > 0 else ("-", -step)
+        return out
 
     def feed(self, text: str) -> list[dict[str, Any]]:
         self.raw += text
@@ -262,7 +285,7 @@ class Shaper:
                 ops, legacy = parse_delta_tag(raw_value)
                 if ops:
                     voice_ops = {k: v for k, v in ops.items() if k in VOICE_EMOTION_KEYS}
-                    state_ops = {k: v for k, v in ops.items() if k in STATE_DELTA_KEYS}
+                    state_ops = self._limit_affection({k: v for k, v in ops.items() if k in STATE_DELTA_KEYS})
                     if voice_ops:
                         cur = self.emotion if self.emotion is not None else compute_emotion(
                             self.mode, self.tag, self.modes, self.tag_deltas

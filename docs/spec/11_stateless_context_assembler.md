@@ -28,3 +28,12 @@ Gemini アダプタで SDK の `client.chats` に進行中の会話履歴を委�
 ## 4. デバッグ可視化
 - 送信直前の `AssembledContext` と層別推定トークン数（`layer_a`, `layer_b`, `layer_c`, `layer_d`, `total`）をカーネルが保持する（`kernel.last_assembled[(room_id, char_id)]`）。
 - `settings.json` の `context.debug_dump: true` で `runtime/context_debug.jsonl` へ送信直前の全層スナップショットを出力できる。
+
+## 5. 手元メモ v2.0 と、空の SessionStore の組み直し
+- 手元メモ（`focus_cache/sessions/<room>.md`）は Nanakiba-Tasko の scratchpad v2.0 と同じ3つに分ける。
+  - `## ホット記憶索引（蒸留しても残る）`：`read_memory` で読んだ場所と1行。新しい順に12件（同じファイルは繰り上げ）。
+  - `## 本音ログ（蒸留しても残る）`：`[EV: raw_spillover]`（または `T13`）を付けた発言を、索引・きっかけ・中身ごと。新しい順に5件。`character.json` の `memory.spillover_log: true` のキャラだけ。
+  - `## バッファログ（未蒸留）`：毎ターンの全メモ。蒸留で消すのはここだけ。
+- Layer B には①②を毎ターン入れる。③の末尾は Layer C と重なるので、SessionStore が空の時だけ入れる。
+- SessionStore が空（起動直後・蒸留の後・呼び方の解禁の後）なら、ルーム履歴の直近 `context.recent_messages` 件をターンに組み直して入れてから組み立てる。2ターン目以降も直近の会話が抜けない。
+- ルーム履歴の既読位置は「ルーム×キャラ」で1本（`kernel.seen`）。`/work` の1発言で作業モデルを使っても、次の雑談でその発言を新しい発言として聞き直さない。

@@ -49,7 +49,7 @@ new_char/                                      ← フォルダ名はキャラID
 ## 感情値と状態値（0.0〜1.0 デルタ駆動）
 
 * `joy` / `anger` / `sorrow` / `fun` および `affection` / `anxiety` / `boredom` / `combat_focus` / `curiosity_wait` はすべて **`0.0〜1.0` の範囲だけで連続的に動く**（個別の上限・下限ロックや好感度の日次上限 `per_day_max` は既定なし）。
-* キャラは会話の流れに応じて文頭に相対増減タグ（例：`[EMO: joy+0.15, sorrow-0.20, affection+0.03, anxiety-0.30]` / `[STATE: combat_focus+0.30]`）を出せる。タグは画面にも声にも出ない。
+* キャラは会話の流れに応じて文頭に相対増減タグ（例：`[EMO: joy+0.15, sorrow-0.20, affection+0.03, anxiety-0.30]` / `[STATE: combat_focus+0.30]`）を出せる。タグは画面にも声にも出ない。`affection` だけは増減（+/-）のみで、1発言で合計 ±0.05 まで（`=` の直接指定は無視、好感度の段階が OFF のキャラは動かない）。
 
 ## 好感度の段階（`character.json` の `affection`）
 

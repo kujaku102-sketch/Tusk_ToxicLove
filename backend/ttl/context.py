@@ -79,6 +79,23 @@ def _join(parts: list[str]) -> str:
     return SEP.join(p.strip() for p in parts if p and p.strip())
 
 
+SPILLOVER_NOTE = (
+    "【本音ログ】こらえきれずに本音がこぼれた発言だけ、行頭に [EV: raw_spillover] を付ける（画面には出ない）。"
+    "その発言は手元メモの本音ログに残って、蒸留しても消えない。"
+)
+
+
+def spillover_enabled(char: Character) -> bool:
+    """手元メモ v2.0 の②本音ログを使うキャラか（character.json の memory.spillover_log）。"""
+    cfg = char.meta.get("memory") if isinstance(char.meta.get("memory"), dict) else {}
+    return bool(cfg.get("spillover_log", False))
+
+
+def is_spillover_tag(tag: str) -> bool:
+    t = (tag or "").strip().lower()
+    return t in ("raw_spillover", "t13") or t.startswith("t13:")
+
+
 def static_parts(char: Character) -> list[str]:
     """Layer A（静的ペルソナ）：00_PERSONA と landmine.md。文脈キャッシュの固定土台（docs/spec/11）。"""
     parts: list[str] = [_read(p) for p in char.persona_files()]
@@ -238,6 +255,36 @@ class SessionStore:
     def clear(self) -> None:
         self.turns.clear()
 
+    def hydrate_from_room(self, recent: Sequence[dict[str, Any]], speaker_id: str, *, group: bool) -> int:
+        """空の時だけ、ルーム履歴の直近をターンに組み直して入れる（再起動・蒸留の直後でも話がつながるように）。
+
+        自分の発言を assistant、その前に来た他の発言（ユーザー・ほかのキャラ）をまとめて user にする。
+        Heartbeat の ping は入れない。入れたターン数を返す。
+        """
+        if self.turns:
+            return 0
+        pending: list[str] = []
+        for m in recent:
+            if m.get("kind") == "heartbeat":
+                continue
+            text = str(m.get("text") or "").strip()
+            if not text:
+                continue
+            if m.get("interrupted"):
+                text += "（途中で止まった）"
+            if m.get("speaker") == speaker_id:
+                self.turns.append(SessionTurn(user_text="\n".join(pending), assistant_text=text,
+                                              meta={"hydrated": True}))
+                pending = []
+            else:
+                pending.append(f"{m.get('name') or m.get('speaker')}: {text}" if group else text)
+        if pending:
+            # 自分がまだ返していない分（返事なしのターン）
+            self.turns.append(SessionTurn(user_text="\n".join(pending), assistant_text="", meta={"hydrated": True}))
+        if len(self.turns) > self.max_keep:
+            self.turns = self.turns[-self.max_keep :]
+        return len(self.turns)
+
     def compact_history(self, *, max_turns: int = 20, compress_age: int = 2) -> list[NeutralMessage]:
         """Layer C 用の自動掃除済み履歴を返す。
 
@@ -362,7 +409,15 @@ class ContextAssembler:
         if clips:
             parts.append("# 絶対覚えておくこと（クリップボード、新しい8件）\n" + "\n".join(clips))
         parts.append("# いまの状態値（state.json）\n" + memory.state_as_text(state))
-        parts.append("# 手元メモ（このルームの全メモ）\n" + _scratch_tail(char, room.room_id))
+        # 手元メモ v2.0：①ホット索引 ②本音ログ は毎ターン。③バッファの末尾は下の会話履歴と重なるので、履歴が空の時だけ
+        kept = memory.scratchpad_kept_text(char, room.room_id)
+        if kept:
+            parts.append(kept)
+        if has_store_history:
+            rel = f"focus_cache/sessions/{memory.room_key(room.room_id)}.md"
+            parts.append(f"# 手元メモ（このルームの全メモ）\n（直近の会話は履歴にある。それより前は read_memory で {rel} を読む）")
+        else:
+            parts.append("# 手元メモ（このルームの全メモ）\n" + _scratch_tail(char, room.room_id))
         parts.append(MEMORY_TOOLS_NOTE)
         parts.append(SURFACE_RULES)
         if room.kind == "group":
@@ -383,6 +438,8 @@ class ContextAssembler:
                 "頼まれた時や話に必要な時だけ使って、ふだんは会話を優先する。"
             )
         parts.append("【絵】絵や画像を頼まれたら generate_image を呼ぶ（描くのは専用の画像モデルなので、自分で描けなくても断らない）。")
+        if spillover_enabled(char):
+            parts.append(SPILLOVER_NOTE)
         if tone:
             parts.append(tone)
         for note in ext_notes:
@@ -414,6 +471,8 @@ class ContextAssembler:
         compress_age: int = 2,
     ) -> AssembledContext:
         layer_a = static_prefix(char)
+        if store is not None and not store.turns and recent:
+            store.hydrate_from_room(recent, char.character_id, group=getattr(room, "kind", "") == "group")
         history = store.compact_history(max_turns=max_turns, compress_age=compress_age) if store else []
         layer_b = cls.build_layer_b(
             char,
