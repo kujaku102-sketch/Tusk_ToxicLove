@@ -63,6 +63,9 @@ DEFAULTS: dict[str, Any] = {
     # danmaku：チャットを見ていない時（右画面を触っている時）、キャラの発言を画面に流す。fx：toxic の画面効果
     "gui": {"theme": None, "danmaku": True, "fx": {"crt": True, "tint": True, "bubbles": True}},
     "server": {"host": "127.0.0.1", "port": 8765, "allowed_origins": []},
+    # 使いすぎの上限（1日のトークン数、0 で無し）。auto_daily_tokens を超えたら Heartbeat と放っておいた時の蒸留を止める。
+    # daily_tokens を超えたら発言も受けない（F204）。数えるのは会話の応答だけ（埋め込み・検索・画像は入らない）
+    "limits": {"auto_daily_tokens": 1_000_000, "daily_tokens": 0},
 }
 
 
@@ -88,9 +91,28 @@ class Settings:
     def __init__(self, path: Path):
         self.path = path
         self.data: dict[str, Any] = copy.deepcopy(DEFAULTS)
+        self._stamp: Any = None  # 最後に読んだ・書いた時のファイルの (mtime_ns, size)
         self.load()
 
+    def _file_stamp(self) -> Any:
+        try:
+            st = self.path.stat()
+            return (st.st_mtime_ns, st.st_size)
+        except OSError:
+            return None
+
+    def refresh(self) -> None:
+        """ほかのプロセス（カーネルが動いている間の `ttl config set` など）がファイルを書き換えていたら読み直す。
+        読み直さないと、古い中身のまま保存して相手の変更を消してしまう。"""
+        stamp = self._file_stamp()
+        if stamp is not None and stamp != self._stamp:
+            try:
+                self.load()
+            except (OSError, ValueError):
+                self._stamp = None  # 書きかけを読んだ時などは次の機会に読み直す
+
     def load(self) -> None:
+        self._stamp = self._file_stamp()
         if self.path.exists():
             raw = json.loads(self.path.read_text(encoding="utf-8") or "{}")
             self.data = _merge(DEFAULTS, raw)
@@ -113,8 +135,10 @@ class Settings:
         tmp = self.path.with_suffix(".tmp")
         tmp.write_text(json.dumps(self.data, ensure_ascii=False, indent=2), encoding="utf-8")
         tmp.replace(self.path)
+        self._stamp = self._file_stamp()
 
     def get(self, key: str, default: Any = None) -> Any:
+        self.refresh()
         node: Any = self.data
         for part in key.split("."):
             if not isinstance(node, dict) or part not in node:
@@ -125,6 +149,7 @@ class Settings:
     def set(self, key: str, value: Any, *, save: bool = True) -> None:
         if isinstance(value, str):
             value = _coerce(value)
+        self.refresh()
         parts = key.split(".")
         node = self.data
         for part in parts[:-1]:

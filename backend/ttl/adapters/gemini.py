@@ -64,6 +64,17 @@ def _append_content(contents: list[Any], role: str, parts: list[Any]) -> None:
         contents.append(types.Content(role=role, parts=list(parts)))
 
 
+def _is_network_error(exc: BaseException) -> bool:
+    """ネットの一時的な切れか（httpx の通信系・OS の接続エラー）。待てば直るかもしれないものだけ。"""
+    try:
+        import httpx
+
+        if isinstance(exc, (httpx.TransportError,)):
+            return True
+    except ImportError:
+        pass
+    return isinstance(exc, (ConnectionError, TimeoutError))
+
 class GeminiSession:
     def __init__(self, client: Any, spec: SessionSpec):
         self.client = client
@@ -312,6 +323,18 @@ class GeminiSession:
                     await asyncio.sleep(2 ** attempt)
                     continue
                 raise errors.TTLError("F203", "adapter.gemini", "send", f"http_{code}") from exc
+            except errors.TTLError:
+                raise
+            except Exception as exc:
+                # SDK は接続切れ（httpx の ConnectError / ReadTimeout など）を APIError に包まずに投げる
+                if not produced and attempt < RETRIES and _is_network_error(exc):
+                    attempt += 1
+                    errors.minor("M021", "adapter.gemini", "send", self.spec.model,
+                                 f"{type(exc).__name__}_retry_{attempt}")
+                    await asyncio.sleep(2 ** attempt)
+                    continue
+                raise errors.TTLError("F203", "adapter.gemini", "send",
+                                      f"{type(exc).__name__}:{str(exc)[:120]}") from exc
 
     def _log_usage(self, usage: Any, forced: bool) -> None:
         """応答1回分のトークン数。cached は明示（cachedContents）でも暗黙キャッシュでも付く。"""

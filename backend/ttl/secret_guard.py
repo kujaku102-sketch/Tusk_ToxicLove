@@ -31,6 +31,10 @@ SECRET_ENV_WORDS = {"KEY", "APIKEY", "TOKEN", "SECRET", "PASSWORD", "PASSWD", "C
 # 語の判定に当たっても渡すもの（切ると普段のコマンドが動かなくなる）
 SAFE_ENV_NAMES = {"SSH_AUTH_SOCK", "TTL_KEYS_FILE_BACKEND"}
 REDACTED = "[伏せ字]"
+
+# AI のツールに触らせないフォルダ（TTL のユーザーデータ：settings.json・キャラの記憶・拡張の .py）。
+# ワークスペースがこれを含む場所でも、ここから下は読み書きさせない。カーネルが起動時に足す
+PROTECTED_ROOTS: set[str] = set()
 MIN_REDACT_LEN = 8
 
 
@@ -100,3 +104,34 @@ def redact(text: str, environ: Mapping[str, str] | None = None) -> tuple[str, in
             n += text.count(v)
             text = text.replace(v, REDACTED)
     return text, n
+
+
+def protect(root: str | PurePath) -> None:
+    """AI のツールから守るフォルダを足す（Kernel が user_data を渡す）。"""
+    from pathlib import Path
+
+    PROTECTED_ROOTS.add(str(Path(root).resolve()))
+
+
+def protected_hit(target: str | PurePath) -> str | None:
+    """target が守るフォルダの中（か、そのもの）なら、そのフォルダを返す。"""
+    from pathlib import Path
+
+    t = Path(target).resolve()
+    for r in PROTECTED_ROOTS:
+        rp = Path(r)
+        if t == rp or rp in t.parents:
+            return r
+    return None
+
+
+def overlaps_protected(folder: str | PurePath) -> str | None:
+    """folder が守るフォルダを含むか、その中なら、そのフォルダを返す（ワークスペースの登録で断る）。"""
+    from pathlib import Path
+
+    f = Path(folder).resolve()
+    for r in PROTECTED_ROOTS:
+        rp = Path(r)
+        if f == rp or rp in f.parents or f in rp.parents:
+            return r
+    return None

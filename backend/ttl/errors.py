@@ -28,6 +28,7 @@ CODES: dict[str, str] = {
     "F201": "adapter_unavailable",
     "F202": "model_not_found",
     "F203": "provider_fatal",
+    "F204": "daily_token_limit",
     "F220": "memory_layout_invalid",
     "F221": "distill_failed",
     "F222": "memory_sync_failed",
@@ -35,6 +36,7 @@ CODES: dict[str, str] = {
     "F240": "surface_log_write_failed",
     "F260": "api_bind_failed",
     "F280": "room_invalid",
+    "F281": "turn_failed_unexpected",
     "F300": "secret_path_denied",
     # TTL 固有：軽度問題
     "M200": "rate_limited",
@@ -62,6 +64,7 @@ CODES: dict[str, str] = {
     "M203": "context_precheck_distilled",
     "M204": "context_precheck_trimmed",
     "M205": "session_store_rebuilt",
+    "M206": "auto_token_limit",
     "M300": "web_fetch_blocked",
     "M301": "web_search_failed",
     "M302": "image_generate_failed",
@@ -91,6 +94,21 @@ def configure(issue_log: Optional[Path], echo_minor: bool = False) -> None:
     _echo_minor = echo_minor
     if issue_log is not None:
         issue_log.parent.mkdir(parents=True, exist_ok=True)
+        rotate_if_big(issue_log)
+
+
+LOG_MAX_BYTES = 20_000_000
+
+
+def rotate_if_big(path: Path, max_bytes: int = LOG_MAX_BYTES) -> bool:
+    """起動時に、伸びすぎたログを <名前>.1<拡張子> へ回す（1世代だけ残す）。回したら True。"""
+    try:
+        if path.stat().st_size <= max_bytes:
+            return False
+        path.replace(path.with_name(path.stem + ".1" + path.suffix))
+        return True
+    except OSError:
+        return False
 
 
 def _clean(value: object) -> str:

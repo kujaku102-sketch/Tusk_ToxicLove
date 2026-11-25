@@ -120,7 +120,6 @@ def execute_github_action(
 
 def main(argv: Optional[list[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="TTL isolated GitHub gateway")
-    parser.add_argument("--policy", help="Path to gateway policy JSON (or set TTL_GATEWAY_POLICY)")
     parser.add_argument("action", choices=["repo-info", "pr-list", "issue-list", "issue-create", "pr-create"])
     parser.add_argument("--repo", required=True)
     parser.add_argument("--state", default="open")
@@ -131,7 +130,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser.add_argument("--head", default="")
     args = parser.parse_args(argv)
     try:
-        policy = load_policy(args.policy)
+        policy = load_policy()
         res = execute_github_action(
             policy,
             args.action,

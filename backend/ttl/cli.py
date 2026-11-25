@@ -26,6 +26,10 @@
   ttl changes [ルームID] | show <発言ID> [パス] | revert <発言ID> [パス…] [--force] | undo <発言ID>
                                      AI が書き換えたファイル（発言ごと）の一覧・差分・戻す・戻したのを取り消す
   ttl setup [--cli]                  API キーを入れる窓（--cli ならターミナルで伏せ字入力）
+  ttl trash [list] | restore <id>    画面やキャラが消したファイル（ゴミ箱）の一覧・戻す
+  ttl ext list | on <id> | off <id>  拡張機能の一覧・ON/OFF
+  ttl memory conflicts | resolve <キャラ> <パス> --pick ours|theirs|merged|base   記憶のぶつかりを見る・直す
+  ttl call <コマンド> ['{"引数": …}']   画面と同じ口（room.list・workspace.search など）を CUI から直接呼ぶ
 
 `ttl chat` は、`ttl serve` が動いていればそこへ接続し、無ければ自前でカーネルを起動する。
 強制停止時は [TUSK_FORCE_STOP] を1行出して非0で終わる。
@@ -195,6 +199,116 @@ def _running_port(paths: Paths) -> Optional[int]:
         return None
 
 
+def _remote_call(port: int, cmd: str, args: Optional[dict[str, Any]] = None, timeout: float = 600.0) -> Any:
+    """動いているカーネルに WebSocket で1回だけ頼む（返事が来るまで待つ）。"""
+    import websockets
+
+    async def run() -> Any:
+        async with websockets.connect(f"ws://127.0.0.1:{port}/ws", max_size=None) as ws:
+            await ws.send(json.dumps({"id": 1, "cmd": cmd, "args": args or {}}, ensure_ascii=False))
+            async with asyncio.timeout(timeout):
+                async for raw in ws:
+                    msg = json.loads(raw)
+                    if msg.get("id") == 1:
+                        if not msg.get("ok"):
+                            raise RuntimeError(msg.get("marker") or msg.get("detail") or msg.get("error"))
+                        return msg.get("result")
+
+    return asyncio.run(run())
+
+
+MUTATING = {"char", "room", "workspace", "config", "import", "icon", "memory", "heartbeat", "reminder", "changes"}
+
+
+def _core(cmd: str, cargs: Optional[dict[str, Any]] = None) -> Any:
+    """画面と同じ口（server.dispatch）を呼ぶ。カーネルが動いていればそこへ、無ければこのプロセスで。"""
+    port = _running_port(Paths.resolve())
+    if port:
+        return _remote_call(port, cmd, cargs or {})
+    from .kernel import Kernel
+    from .server import dispatch
+
+    return asyncio.run(dispatch(Kernel(), cmd, cargs or {}))
+
+
+def _call(args: argparse.Namespace) -> int:
+    try:
+        cargs = json.loads(args.json) if args.json else {}
+    except json.JSONDecodeError as exc:
+        _out(errors.minor_line("M040", "cli", "call", "-", f"json:{exc}"))
+        return 2
+    if not isinstance(cargs, dict):
+        _out(errors.minor_line("M040", "cli", "call", "-", "args_must_be_object"))
+        return 2
+    try:
+        res = _core(args.cmd, cargs)
+    except RuntimeError as exc:
+        _out(str(exc))
+        return 1
+    print(json.dumps(res, ensure_ascii=False, indent=2), flush=True)
+    return 0
+
+
+def _trash(args: argparse.Namespace) -> int:
+    if args.action == "restore":
+        if not args.id:
+            _out("ttl trash restore <id>")
+            return 2
+        try:
+            res = _core("workspace.restore", {"trash_id": args.id})
+        except RuntimeError as exc:
+            _out(str(exc))
+            return 1
+        _out(f"戻した: {res['path']}")
+        return 0
+    box = Paths.resolve().runtime / "trash"
+    rows = []
+    for d in sorted(box.iterdir(), reverse=True) if box.is_dir() else []:
+        try:
+            meta = json.loads((d / "meta.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        rows.append((d.name, meta))
+    if not rows:
+        _out("ゴミ箱は空")
+    for tid, meta in rows:
+        kind = "📁" if meta.get("dir") else "📄"
+        _out(f"  {tid}  {kind} {meta.get('path')}  （{meta.get('workspace')}）")
+    return 0
+
+
+def _ext(args: argparse.Namespace) -> int:
+    try:
+        if args.action in ("on", "off"):
+            if not args.id:
+                _out(f"ttl ext {args.action} <id>")
+                return 2
+            rows = _core("extension.set", {"extension_id": args.id, "enabled": args.action == "on"})
+        else:
+            rows = _core("extension.list")
+    except RuntimeError as exc:
+        _out(str(exc))
+        return 1
+    for r in rows or []:
+        rid = r.get("extension_id") or r.get("id")
+        bad = "  ※" + " / ".join(r["problems"]) if r.get("problems") else ""
+        _out(f"  {rid}: {'ON ' if r.get('enabled') else 'OFF'}  {r.get('kind') or '-'}{bad}")
+    return 0
+
+
+def _poke_running(command: str) -> None:
+    """CUI で設定・キャラ・ルームを書いたら、動いているカーネルに読み直させる（古い中身で上書きされないように）。"""
+    if command not in MUTATING:
+        return
+    port = _running_port(Paths.resolve())
+    if not port:
+        return
+    try:
+        _remote_call(port, "kernel.reload", timeout=10)
+    except Exception as exc:  # 届かなくても CUI の結果は変えない
+        _out(errors.minor_line("M040", "cli", "reload_running", str(port), repr(exc)[:120]))
+
+
 async def _chat_remote(args: argparse.Namespace, port: int) -> int:
     import websockets
 
@@ -290,6 +404,13 @@ async def _wait_idle(call, room_id: str, approvals: Optional[asyncio.Queue] = No
 async def _distill(args: argparse.Namespace) -> int:
     from .kernel import Kernel
 
+    port = _running_port(Paths.resolve())
+    if port:  # 動いているカーネルに頼む（手元メモを2つのプロセスで同時に書かない）
+        res = await asyncio.to_thread(_remote_call, port, "distill.run",
+                                      {"character_id": args.char, "room_id": args.room})
+        if not (res or {}).get("distilled"):
+            _out("蒸留するものがなかった（手元メモが空）")
+        return 0
     kernel = Kernel()
     char = kernel.registry.resolve(args.char)
     if char is None:
@@ -554,6 +675,20 @@ def _memory(args: argparse.Namespace) -> int:
             _out(f"  {c['character_id']}: 裏の git {state}  未コミット {c['dirty']} 件")
         if st["legacy"]:
             _out("  前の版の characters/.git はもう使ってない（push 先だけ引き継いだ）。要らなければ消していい。")
+        return 0
+    if args.action == "conflicts":
+        rows = _core("memory.conflicts")
+        if not rows:
+            _out("記憶のぶつかりは無い")
+        for r in rows or []:
+            _out(f"  {r.get('character_id')}: {r.get('path')}")
+        return 0
+    if args.action == "resolve":
+        if not args.char or not args.value or not args.pick:
+            _out("ttl memory resolve <キャラ> <パス> --pick ours|theirs|merged|base")
+            return 2
+        res = _core("memory.resolve", {"character_id": args.char, "path": args.value, "pick": args.pick})
+        _out(f"直した: {args.char} {args.value}（{args.pick}）" + ("" if res.get("committed") else "  ※コミットは無し"))
         return 0
     if args.action == "git":
         if not args.char or args.value not in ("on", "off"):
@@ -953,7 +1088,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="command", required=True)
     sv = sub.add_parser("serve", help="カーネルだけ起動")
     sv.add_argument("--attach", action="store_true",
-                    help="もう動いていれば、そのポートを1行出して終わる（GUI の殻が使う。カーネルを2つ立てない）")
+                    help="（今は既定。もう動いていれば、そのポートを1行出して終わる。カーネルを2つ立てない）")
     sub.add_parser("gui", help="仮 GUI をブラウザで開く（カーネルが無ければ起動）")
     c = sub.add_parser("chat", help="個チャ・グループで話す")
     g = c.add_mutually_exclusive_group(required=True)
@@ -982,9 +1117,10 @@ def build_parser() -> argparse.ArgumentParser:
     ch.add_argument("--reset-affection", action="store_true",
                     help="refresh の時、好感度とモードをテンプレートの初期値に戻す")
     mem = sub.add_parser("memory", help="記憶の GitHub 同期")
-    mem.add_argument("action", choices=["status", "init", "sync", "off", "git"])
+    mem.add_argument("action", choices=["status", "init", "sync", "off", "git", "conflicts", "resolve"])
     mem.add_argument("char", nargs="?", help="git の時：キャラID")
-    mem.add_argument("value", nargs="?", help="git の時：on / off")
+    mem.add_argument("value", nargs="?", help="git の時：on / off、resolve の時：ぶつかったファイルのパス")
+    mem.add_argument("--pick", choices=["ours", "theirs", "merged", "base"], help="resolve の時：どれを残すか")
     mem.add_argument("--remote", help="push 先（非公開リポの URL）")
     mem.add_argument("--create", help="gh で非公開リポを作る時の名前")
     hn = sub.add_parser("hints", help="しおりの引き当てを試す（辞書・全文検索・意味検索）")
@@ -1034,6 +1170,15 @@ def build_parser() -> argparse.ArgumentParser:
     chg.add_argument("paths", nargs="*", help="そのファイルだけ")
     chg.add_argument("--force", action="store_true", help="あとで変わったファイルも上書きして戻す")
     chg.add_argument("-n", type=int, default=20, help="list で最後の何発言を出すか")
+    tr = sub.add_parser("trash", help="ゴミ箱（消したファイル）の一覧・戻す")
+    tr.add_argument("action", nargs="?", default="list", choices=["list", "restore"])
+    tr.add_argument("id", nargs="?")
+    ex = sub.add_parser("ext", help="拡張機能の一覧・ON/OFF")
+    ex.add_argument("action", nargs="?", default="list", choices=["list", "on", "off"])
+    ex.add_argument("id", nargs="?")
+    cl = sub.add_parser("call", help="画面と同じ口を直接呼ぶ（上級者向け）")
+    cl.add_argument("cmd")
+    cl.add_argument("json", nargs="?", help="引数（JSON のオブジェクト）")
     cf = sub.add_parser("config", help="設定")
     cf.add_argument("action", choices=["get", "set"])
     cf.add_argument("key", nargs="?")
@@ -1042,6 +1187,13 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Optional[list[str]] = None) -> int:
+    rc = _main(argv)
+    if rc == 0:
+        _poke_running(build_parser().parse_args(argv).command)
+    return rc
+
+
+def _main(argv: Optional[list[str]] = None) -> int:
     for stream in (sys.stdout, sys.stderr):
         try:
             stream.reconfigure(encoding="utf-8")  # Windows のコンソールで文字化けしないように
@@ -1058,7 +1210,8 @@ def main(argv: Optional[list[str]] = None) -> int:
                 print(f"GUI: {url}", flush=True)
                 webbrowser.open(url)
                 return 0
-        if args.command == "serve" and args.attach:
+        if args.command == "serve":
+            # もう動いていればそれにつなぐだけ（カーネルを2つ立てると時計も2本になり、Heartbeat やリマインダーが二重に鳴る）
             port = _running_port(Paths.resolve())
             if port:
                 print(f"ttl-core: http://127.0.0.1:{port}  (attached)", flush=True)
@@ -1105,6 +1258,12 @@ def main(argv: Optional[list[str]] = None) -> int:
             return _cache(args)
         if args.command == "changes":
             return _changes(args)
+        if args.command == "trash":
+            return _trash(args)
+        if args.command == "ext":
+            return _ext(args)
+        if args.command == "call":
+            return _call(args)
     except errors.TTLError as exc:
         exc.record()
         _out(exc.marker)

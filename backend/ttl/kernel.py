@@ -65,6 +65,9 @@ class Kernel:
     def __init__(self, paths: Optional[Paths] = None, settings: Optional[Settings] = None):
         self.paths = paths or Paths.resolve()
         self.paths.ensure()
+        from . import secret_guard
+
+        secret_guard.protect(self.paths.user_data)  # 設定・記憶・拡張の置き場は AI のツールから触らせない
         errors.configure(self.paths.issue_log)
         from . import usage_log
 
@@ -92,6 +95,7 @@ class Kernel:
         self.last_user_input = 0.0  # どこかの部屋でユーザーが最後に打った時刻（Heartbeat の割り込み禁止に使う）
         self._last_ping_at = 0.0    # どのキャラでも、最後に Heartbeat が鳴った時刻
         self._git_missing_noted = False
+        self._limit_noted = ""  # 自動の上限に当たったことを知らせた日
         from .os_notify import Notifier
         from .reminders import ReminderStore
 
@@ -282,9 +286,16 @@ class Kernel:
     def add_workspace(self, name: str, path: str) -> dict[str, str]:
         if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_-]{0,31}", name or ""):
             raise ValueError(f"ワークスペースの名前は英数字・_・- だけ: {name}")
+        from . import secret_guard
+
         p = Path(path).expanduser()
         if not p.is_absolute():
             raise ValueError(f"絶対パスで: {path}")
+        r = p.resolve()
+        if r == Path(r.anchor) or r == Path.home().resolve():
+            raise ValueError(f"ドライブやホームのまるごとはワークスペースにしない: {path}")
+        if secret_guard.overlaps_protected(r):
+            raise ValueError(f"TTL の設定と記憶の置き場と重なる場所はワークスペースにしない: {path}")
         p.mkdir(parents=True, exist_ok=True)
         conf = dict(self.settings.get("workspaces") or {})
         conf[name] = str(p)
@@ -374,6 +385,8 @@ class Kernel:
         room = self.rooms.get(room_id)
         if room is None:
             raise errors.TTLError("F280", "router", "post", f"room_not_found:{room_id}")
+        if kind in ("user", "action"):  # 頼んであったリマインダーは上限でも届ける
+            self.check_daily_limit()
         if room_id in self.runs:
             await self.cancel(room_id)
         if kind == "user" and not attachments:
@@ -406,7 +419,7 @@ class Kernel:
                 c = self.registry.get(cid)
                 if c is not None:
                     memory.on_user_input(c, self._template_meta(cid))
-        start = len(self.rooms.history(room_id))
+        start = self.rooms.count(room_id)  # 通し番号（履歴の窓がずれても変わらない）
         user_msg = self.rooms.append(room_id, speaker="user", name=name or self._user_name(room), text=shown, kind=kind,
                                      extra={**({"images": len(images)} if images else {}),
                                             **({"audio": len(audio)} if audio else {})} or None)
@@ -584,6 +597,11 @@ class Kernel:
             exc.record()
             self.notice(exc.marker)
             return
+        except Exception as exc:  # 想定外（ネット切れなど）でも黙って消さない。記録して画面に出す
+            err = errors.TTLError("F281", "router", "turn", f"{type(exc).__name__}:{str(exc)[:160]}")
+            err.record()
+            self.notice(err.marker)
+            return
         # 呼び方が決まったキャラは、Stage B の状態で初期文脈を組み直す [F5]
         for cid in turn.unlocked:
             await self.drop_sessions(cid)
@@ -602,11 +620,10 @@ class Kernel:
 
     def _input_for(self, room: Room, char: Character, live: LiveSession) -> tuple[str, list[dict[str, Any]]]:
         """このキャラがまだ受け取っていない発言をまとめて入力にする。全メモ用に元の発言も返す。"""
-        hist = self.rooms.history(room.room_id)
         key = (room.room_id, char.character_id)
         start = self.seen.get(key, live.last_seen)
-        new = [m for m in hist[start:] if m.get("speaker") != char.character_id]
-        live.last_seen = self.seen[key] = len(hist)
+        new = [m for m in self.rooms.since(room.room_id, start) if m.get("speaker") != char.character_id]
+        live.last_seen = self.seen[key] = self.rooms.count(room.room_id)
         if room.kind == "private":
             return "\n".join(m["text"] for m in new) or "（続けて）", new
         lines = []
@@ -621,8 +638,9 @@ class Kernel:
 
         いま話しているルームと、ほかのキャラがいないルームは入れない。Heartbeat の ping も入れない。
         """
-        now = time.time()
-        since = now - max(0.0, float(hours)) * 3600
+        if float(hours) <= 0:  # 期間なし（ts は 1ms に丸めるので、now と比べると今の発言が入ることがある）
+            return []
+        since = time.time() - float(hours) * 3600
         found = []
         for r in self.rooms.list():
             if r.room_id == current_room_id:
@@ -773,7 +791,7 @@ class Kernel:
         if live is not None:
             return live
         recent_n = int(self.settings.get("context.recent_messages", 20))
-        recent = self.rooms.history(room.room_id)[: turn.start_index][-recent_n:]
+        recent = self.rooms.before(room.room_id, turn.start_index)[-recent_n:]
         system = context.build_system_context(
             char, room, member_names=self._member_names(room), recent=recent, model_kind=kind
         )
@@ -866,7 +884,7 @@ class Kernel:
         store_key = (room.room_id, char.character_id)
         recent_n = int(self.settings.get("context.recent_messages", 20))
         compress_age = int(self.settings.get("context.tool_compress_age", 2))
-        recent_msgs = self.rooms.history(room.room_id)[: turn.start_index][-recent_n:]
+        recent_msgs = self.rooms.before(room.room_id, turn.start_index)[-recent_n:]
 
         def assemble(heard_text: str) -> tuple[context.SessionStore, context.AssembledContext]:
             st = self.session_stores.setdefault(store_key, context.SessionStore())
@@ -972,7 +990,7 @@ class Kernel:
                                 "speaker": char.character_id, "speaker_name": char.display_name})
             errors.minor("M281", "router", "cancel", room.room_id, turn_id)
             raise
-        except errors.TTLError:
+        except Exception:
             reason = "error"
             raise
         finally:
@@ -982,7 +1000,7 @@ class Kernel:
             if said or interrupted or touched:  # 黙ってファイルだけ書いた発言も、差分を出せるように残す
                 self.rooms.append(room.room_id, speaker=char.character_id, name=char.short_name,
                                   text=said, kind="char", interrupted=interrupted, extra={"turn_id": turn_id})
-            live.last_seen = self.seen[store_key] = len(self.rooms.history(room.room_id))
+            live.last_seen = self.seen[store_key] = self.rooms.count(room.room_id)
             # 履歴の正本は手元メモ③（全メモ）。先にそこへ書いて、その見出しで控え（SessionStore）をつなぐ
             log_turn = self._auto_log(turn, char, pipes, new_msgs, said, interrupted, turn_id=turn_id)
             store.record_turn(
@@ -1098,7 +1116,7 @@ class Kernel:
             errors.minor("M205", "sessions", "store_rebuilt", f"{char.character_id}@{room.room_id}",
                          f"log_turns={len(log)}")
         if status != "ok" and len(store.turns) < recent_n:
-            hist = self.rooms.history(room.room_id)[: turn.start_index]
+            hist = self.rooms.before(room.room_id, turn.start_index)
             older = self._room_before_log(hist, char.character_id, log)
             store.backfill_from_room(older[-recent_n:], char.character_id, group=group, limit=recent_n)
         return status
@@ -1387,7 +1405,7 @@ class Kernel:
         割り込み禁止：どこかの部屋が話し中、またはユーザーが直近 recent_input_guard_sec 以内に打っていたら鳴らさない。
         同時発火防止：1 Tick で鳴るのは1人だけ。誰かが鳴ったら global_cooldown_sec は誰も鳴らさない。
         """
-        if not self.settings.get("heartbeat.enabled", True):
+        if not self.settings.get("heartbeat.enabled", True) or self.auto_over_limit("heartbeat"):
             return []
         hb = importlib.import_module("ttl.heartbeat")  # 呼ばれた時だけ読み込む
         now = now or time.time()
@@ -1475,7 +1493,9 @@ class Kernel:
                 self.emit("distill.start", {"character_id": char.character_id, "room_id": rid, "reason": reason})
                 try:
                     path = await distill.distill(self, char, rid, reason=reason)
-                except errors.TTLError as exc:
+                except Exception as exc:
+                    if not isinstance(exc, errors.TTLError):  # 想定外も蒸留の失敗として同じ扱いに
+                        exc = errors.TTLError("F221", "distill", "run", f"{type(exc).__name__}:{str(exc)[:160]}")
                     exc.record()
                     self.notice(exc.marker)
                     archived = self._archive_scratchpad(char, rid) if archive_on_fail else None
@@ -1501,7 +1521,33 @@ class Kernel:
             self.drop_pipes(char.character_id)  # turn 番号を数え直させる
         return path
 
+    def auto_over_limit(self, what: str) -> bool:
+        """今日のトークンが limits.auto_daily_tokens を超えていたら、自分から動くもの（Heartbeat・放置の蒸留）を止める。"""
+        from . import usage_log
+
+        cap = int(self.settings.get("limits.auto_daily_tokens", 0) or 0)
+        used = usage_log.today_tokens()
+        if not cap or used < cap:
+            return False
+        day = time.strftime("%Y-%m-%d")
+        if self._limit_noted != day:
+            self._limit_noted = day
+            errors.minor("M206", "kernel", what, "-", f"today={used} cap={cap}")
+            self.notice(f"今日のトークンが自動の上限（{cap:,}）を超えたので、Heartbeat と放置の蒸留を明日まで止める")
+        return True
+
+    def check_daily_limit(self) -> None:
+        """limits.daily_tokens（0 で無し）を超えていたら発言を受けない（F204）。"""
+        from . import usage_log
+
+        cap = int(self.settings.get("limits.daily_tokens", 0) or 0)
+        used = usage_log.today_tokens()
+        if cap and used >= cap:
+            raise errors.TTLError("F204", "router", "post", f"today={used} cap={cap}")
+
     async def check_idle_distill(self, now: Optional[float] = None) -> list[str]:
+        if self.auto_over_limit("distill_timer"):
+            return []
         now = now or time.time()
         hours = float(self.settings.get("distill.idle_hours", 24))
         out = []

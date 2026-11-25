@@ -20,6 +20,7 @@ Tusk_core `ERROR_POLICY.md` / `ERROR_CODES.md` に従う `[A5]`。共通コー�
 | `F201` | adapter_unavailable | アダプタが読み込めない・未有効化 |
 | `F202` | model_not_found | 指定したモデルIDが使えない |
 | `F203` | provider_fatal | リトライしても LLM 呼び出しが失敗した |
+| `F204` | daily_token_limit | 今日使ったトークンが `limits.daily_tokens` を超えたので、発言を受けない（0 なら上限なし） |
 | `F220` | memory_layout_invalid | キャラの記憶フォルダ構成が壊れている |
 | `F221` | distill_failed | 蒸留が途中で失敗した（手元メモは消さない） |
 | `F222` | memory_sync_failed | 記憶の commit・fetch・push が失敗した（ぶつかりは自動で合流するので、ここには来ない） |
@@ -27,6 +28,7 @@ Tusk_core `ERROR_POLICY.md` / `ERROR_CODES.md` に従う `[A5]`。共通コー�
 | `F240` | surface_log_write_failed | 表面ログに書けない |
 | `F260` | api_bind_failed | ローカル API のポートを開けない |
 | `F280` | room_invalid | ルーム定義が壊れている |
+| `F281` | turn_failed_unexpected | 発言の処理中に想定していない例外が出た（ネット切れなど）。その部屋の発言だけ止めて、画面に知らせる |
 | `F300` | secret_path_denied | AI のツールがワークスペース内の秘密の場所（`.env`・`.git`・`secrets`・`*.pem` など）を読み書きしようとしたので止めた。そのツール呼び出しだけ止まり、会話は続く |
 
 ## 軽度問題（M）
@@ -39,6 +41,7 @@ Tusk_core `ERROR_POLICY.md` / `ERROR_CODES.md` に従う `[A5]`。共通コー�
 | `M203` | context_precheck_distilled | 送る前に組んだ文脈の推定トークンが上限の7割を超えそうなので、送る前に蒸留して組み直した |
 | `M204` | context_precheck_trimmed | 蒸留しても7割に収まらないので、古い履歴（Layer C）を外した・今回の発言の途中を省いて送った |
 | `M205` | session_store_rebuilt | 履歴の控え（SessionStore）が正本の手元メモ③とずれていたので、手元メモから組み直した |
+| `M206` | auto_token_limit | 今日使ったトークンが `limits.auto_daily_tokens` を超えたので、Heartbeat と放っておいた時の蒸留を止めた（その日1回だけ記録） |
 | `M220` | distill_scheduled | 24時間経過で蒸留を予約した |
 | `M221` | pipe_log_write_failed | ToxicPipes: `sessions/<room_key>.md` / `clipboard.md` への追記失敗（会話は継続） |
 | `M222` | pipe_clip_limit_exceeded | ToxicPipes: クリップボードの1セッション上限超過 |

@@ -57,13 +57,27 @@ def safe_subpath(root: Path, rel: str) -> Path:
     return target
 
 
-def load_policy(policy_path: Optional[str | Path] = None) -> dict[str, Any]:
-    raw_path = policy_path or os.environ.get("TTL_GATEWAY_POLICY")
-    if not raw_path:
-        raise GatewayPolicyError("policy_path_required (pass --policy or set TTL_GATEWAY_POLICY)")
-    p = Path(raw_path)
+DEFAULT_POLICY = Path.home() / ".ttl_gateway" / "policy.json"
+
+
+def policy_path() -> Path:
+    """ポリシーの置き場。呼ぶ側（AI の run_cmd）が引数で選べないよう、環境変数か決まった場所だけを見る。"""
+    raw = os.environ.get("TTL_GATEWAY_POLICY", "").strip()
+    return Path(raw).expanduser() if raw else DEFAULT_POLICY
+
+
+def load_policy(path: Optional[str | Path] = None, *, cwd: Optional[Path] = None) -> dict[str, Any]:
+    """ポリシーを読む。path は Python から直接呼ぶ時（テストなど）だけ。CLI からは渡せない。
+
+    今いるフォルダ（＝ run_cmd のワークスペース）の中にあるポリシーは、AI が書き換えられるので断る。
+    """
+    p = Path(path) if path else policy_path()
     if not p.is_file():
-        raise GatewayPolicyError(f"policy_not_found:{p}")
+        raise GatewayPolicyError(f"policy_not_found:{p} (置き場は {DEFAULT_POLICY} か TTL_GATEWAY_POLICY)")
+    here = (cwd or Path.cwd()).resolve()
+    rp = p.resolve()
+    if rp == here or here in rp.parents:
+        raise GatewayPolicyError("policy_inside_workspace_denied (ワークスペースの外に置く)")
     data = json.loads(p.read_text(encoding="utf-8"))
     if not isinstance(data, dict):
         raise GatewayPolicyError("policy_must_be_json_object")

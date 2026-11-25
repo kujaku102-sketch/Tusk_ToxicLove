@@ -476,6 +476,8 @@ class SurfaceLog:
         self._lock = threading.Lock()
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.seq = self._last_seq()
+        self._open: set[str] = set()  # 喋っている途中のターン（turn_start は来たが turn_end がまだ）
+        self._cut_pending = False
 
     def _last_seq(self) -> int:
         if not self.path.exists():
@@ -503,15 +505,40 @@ class SurfaceLog:
                     fh.flush()
             except OSError as exc:
                 raise errors.TTLError("F240", "surface", "write", str(exc)) from exc
+        tid = str(rec.get("turn_id") or "")
+        if rec["type"] == "turn_start" and tid:
+            self._open.add(tid)
+        elif rec["type"] == "turn_end":
+            self._open.discard(tid)
         if self.on_record:
             self.on_record(rec)
+        if rec["type"] == "turn_end" and self._cut_pending and not self._open:
+            self._cut_now()
         return rec
 
+    @property
+    def prev_path(self) -> Path:
+        """切る前の中身の置き場（読み遅れた拡張が、取りこぼした分をここで読める）。"""
+        return self.path.with_name(self.path.stem + ".prev" + self.path.suffix)
+
     def cut(self) -> None:
-        """蒸留が終わったら cut を書き、ファイルを空にして seq を 0 から振り直す [E3]。"""
+        """蒸留が終わったら cut を書き、ファイルを空にして seq を 0 から振り直す [E3]。
+
+        ほかのルームで喋っている途中なら、そのターンが終わるまで待ってから切る（途中で seq が戻らないように）。
+        切る前の中身は surface_speech_stream.prev.jsonl に残す（cut を読む前に空になった拡張が追える）。
+        """
+        if self._open:
+            self._cut_pending = True
+            return
+        self._cut_now()
+
+    def _cut_now(self) -> None:
+        self._cut_pending = False
         self.write({"type": "cut", "reason": "distilled"})
         with self._lock:
             try:
+                if self.path.exists():
+                    self.path.replace(self.prev_path)
                 self.path.write_text("", encoding="utf-8")
             except OSError as exc:
                 raise errors.TTLError("F240", "surface", "cut", str(exc)) from exc
