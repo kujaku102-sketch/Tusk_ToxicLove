@@ -214,3 +214,49 @@ def test_agy_bridge_rejects_replayed_post_and_evicts_jobs(monkeypatch):
     job.created_at -= 7200
     rt.submit("r2", {})
     assert rt.get(job.job_id) is None
+
+
+# ---------------------------------------------------------------- 9：CUI と動いているカーネル
+
+def test_settings_pick_up_changes_from_another_process(paths):
+    from ttl.settings import Settings
+
+    a = Settings(paths.settings_file)
+    a.save()
+    b = Settings(paths.settings_file)  # 別のプロセス（ttl config set）のつもり
+    b.set("tools.run_cmd.timeout_sec", 999)
+    assert a.get("tools.run_cmd.timeout_sec") == 999
+    a.set("heartbeat.tick_sec", 30)  # a が保存しても b の変更は消えない
+    c = Settings(paths.settings_file)
+    assert c.get("tools.run_cmd.timeout_sec") == 999 and c.get("heartbeat.tick_sec") == 30
+
+
+def test_kernel_reload_command_sees_new_room(kernel, paths):
+    from starlette.testclient import TestClient
+
+    from ttl.rooms import RoomStore
+    from ttl.server import create_app
+
+    other = RoomStore(paths.rooms)  # CUI が別のプロセスでルームを作った
+    other.load(list(kernel.registry))
+    other.create_group("cui_room", "CUIで作った", ["nanakiba_iroha"])
+    assert kernel.rooms.get("cui_room") is None
+    with TestClient(create_app(kernel)) as client, client.websocket_connect("/ws") as ws:
+        ws.send_json({"id": 1, "cmd": "kernel.reload", "args": {}})
+        while True:
+            r = ws.receive_json()
+            if r.get("id") == 1:
+                break
+        assert r["ok"]
+    assert kernel.rooms.get("cui_room") is not None
+
+
+def test_cli_pokes_running_kernel_after_mutation(monkeypatch):
+    from ttl import cli
+
+    calls = []
+    monkeypatch.setattr(cli, "_running_port", lambda p: 8765)
+    monkeypatch.setattr(cli, "_remote_call", lambda port, cmd, args=None, timeout=0: calls.append(cmd))
+    cli._poke_running("room")
+    cli._poke_running("hints")
+    assert calls == ["kernel.reload"]

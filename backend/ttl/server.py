@@ -153,7 +153,15 @@ async def dispatch(kernel: Kernel, cmd: str, args: dict[str, Any]) -> Any:
             raise ValueError(f"character_not_found:{args['character_id']}")
         return {"distilled": await kernel.run_distill(char, args.get("room_id"))}
     if cmd == "settings.get":
+        kernel.settings.refresh()
         return kernel.settings.get(args["key"]) if args.get("key") else kernel.settings.data
+    if cmd == "kernel.reload":
+        # CUI（ttl room / char / config など）が別のプロセスでファイルを書いた後に、動いているカーネルに読み直させる
+        kernel.settings.refresh()
+        kernel.reload()
+        kernel.emit("characters.changed", {"added": []})
+        kernel.emit("rooms.changed", {})
+        return {"ok": True}
     if cmd == "settings.set":
         kernel.settings.set(args["key"], args["value"])
         return {"ok": True}

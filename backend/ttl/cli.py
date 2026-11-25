@@ -195,6 +195,40 @@ def _running_port(paths: Paths) -> Optional[int]:
         return None
 
 
+def _remote_call(port: int, cmd: str, args: Optional[dict[str, Any]] = None, timeout: float = 600.0) -> Any:
+    """動いているカーネルに WebSocket で1回だけ頼む（返事が来るまで待つ）。"""
+    import websockets
+
+    async def run() -> Any:
+        async with websockets.connect(f"ws://127.0.0.1:{port}/ws", max_size=None) as ws:
+            await ws.send(json.dumps({"id": 1, "cmd": cmd, "args": args or {}}, ensure_ascii=False))
+            async with asyncio.timeout(timeout):
+                async for raw in ws:
+                    msg = json.loads(raw)
+                    if msg.get("id") == 1:
+                        if not msg.get("ok"):
+                            raise RuntimeError(msg.get("marker") or msg.get("detail") or msg.get("error"))
+                        return msg.get("result")
+
+    return asyncio.run(run())
+
+
+MUTATING = {"char", "room", "workspace", "config", "import", "icon", "memory", "heartbeat", "reminder", "changes"}
+
+
+def _poke_running(command: str) -> None:
+    """CUI で設定・キャラ・ルームを書いたら、動いているカーネルに読み直させる（古い中身で上書きされないように）。"""
+    if command not in MUTATING:
+        return
+    port = _running_port(Paths.resolve())
+    if not port:
+        return
+    try:
+        _remote_call(port, "kernel.reload", timeout=10)
+    except Exception as exc:  # 届かなくても CUI の結果は変えない
+        _out(errors.minor_line("M040", "cli", "reload_running", str(port), repr(exc)[:120]))
+
+
 async def _chat_remote(args: argparse.Namespace, port: int) -> int:
     import websockets
 
@@ -290,6 +324,13 @@ async def _wait_idle(call, room_id: str, approvals: Optional[asyncio.Queue] = No
 async def _distill(args: argparse.Namespace) -> int:
     from .kernel import Kernel
 
+    port = _running_port(Paths.resolve())
+    if port:  # 動いているカーネルに頼む（手元メモを2つのプロセスで同時に書かない）
+        res = await asyncio.to_thread(_remote_call, port, "distill.run",
+                                      {"character_id": args.char, "room_id": args.room})
+        if not (res or {}).get("distilled"):
+            _out("蒸留するものがなかった（手元メモが空）")
+        return 0
     kernel = Kernel()
     char = kernel.registry.resolve(args.char)
     if char is None:
@@ -953,7 +994,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="command", required=True)
     sv = sub.add_parser("serve", help="カーネルだけ起動")
     sv.add_argument("--attach", action="store_true",
-                    help="もう動いていれば、そのポートを1行出して終わる（GUI の殻が使う。カーネルを2つ立てない）")
+                    help="（今は既定。もう動いていれば、そのポートを1行出して終わる。カーネルを2つ立てない）")
     sub.add_parser("gui", help="仮 GUI をブラウザで開く（カーネルが無ければ起動）")
     c = sub.add_parser("chat", help="個チャ・グループで話す")
     g = c.add_mutually_exclusive_group(required=True)
@@ -1042,6 +1083,13 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Optional[list[str]] = None) -> int:
+    rc = _main(argv)
+    if rc == 0:
+        _poke_running(build_parser().parse_args(argv).command)
+    return rc
+
+
+def _main(argv: Optional[list[str]] = None) -> int:
     for stream in (sys.stdout, sys.stderr):
         try:
             stream.reconfigure(encoding="utf-8")  # Windows のコンソールで文字化けしないように
@@ -1058,7 +1106,8 @@ def main(argv: Optional[list[str]] = None) -> int:
                 print(f"GUI: {url}", flush=True)
                 webbrowser.open(url)
                 return 0
-        if args.command == "serve" and args.attach:
+        if args.command == "serve":
+            # もう動いていればそれにつなぐだけ（カーネルを2つ立てると時計も2本になり、Heartbeat やリマインダーが二重に鳴る）
             port = _running_port(Paths.resolve())
             if port:
                 print(f"ttl-core: http://127.0.0.1:{port}  (attached)", flush=True)
