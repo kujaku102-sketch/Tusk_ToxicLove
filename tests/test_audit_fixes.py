@@ -283,3 +283,23 @@ async def test_token_limits(kernel, paths):
     mock.SCRIPT.append("はーい。")
     await kernel.post(DM, "おはよ")
     await kernel.wait(DM)
+
+
+# ---------------------------------------------------------------- 11：表面ログの cut
+
+def test_surface_cut_waits_for_open_turns_and_keeps_prev(tmp_path):
+    import json
+
+    from ttl.surface import SurfaceLog
+
+    log = SurfaceLog(tmp_path / "surface_speech_stream.jsonl")
+    log.write({"type": "turn_start", "room_id": "a", "turn_id": "t1"})
+    log.write({"type": "speech", "room_id": "a", "turn_id": "t1", "text": "途中"})
+    log.cut()  # 別のルームの蒸留。t1 が喋っている途中なので待つ
+    assert log.seq == 2 and not log.prev_path.exists()
+    log.write({"type": "turn_end", "room_id": "a", "turn_id": "t1"})
+    assert log.seq == 0 and log.path.read_text(encoding="utf-8") == ""
+    prev = [json.loads(x) for x in log.prev_path.read_text(encoding="utf-8").splitlines()]
+    assert [r["type"] for r in prev] == ["turn_start", "speech", "turn_end", "cut"]
+    log.cut()  # 誰も喋っていなければすぐ切る
+    assert log.seq == 0
