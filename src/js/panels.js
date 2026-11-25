@@ -163,7 +163,8 @@ async function openChars() {
 }
 
 async function renderChars() {
-  state.chars = await Core.call("character.list");
+  const [chars, roots] = await Promise.all([Core.call("character.list"), Core.call("workspace.roots").catch(() => ({}))]);
+  state.chars = chars;
   const ul = $("char-list");
   ul.replaceChildren(...state.chars.map((c) => {
     const li = el("li", "char" + (c.enabled ? " on" : ""));
@@ -177,6 +178,23 @@ async function renderChars() {
     meta.append(badge);
     meta.append(el("span", "mono", c.model_chat || ""));
     if (c.model_work && c.model_work !== c.model_chat) meta.append(icon("work"), el("span", "mono", c.model_work));
+    // 既定の場所（個チャと新しく作る部屋の初期値）
+    const ws = el("label", "cws" + (c.workspace && c.workspace !== "default" ? " on" : ""));
+    const wsSel = el("select");
+    for (const n of Object.keys(roots)) wsSel.append(new Option(n === "default" ? "—" : n, n));
+    if (!(c.workspace in roots)) wsSel.append(new Option(c.workspace, c.workspace));
+    wsSel.value = c.workspace || "default";
+    ws.title = "場所:" + (wsSel.value === "default" ? "" : wsSel.value + " ") + (roots[wsSel.value] || "");
+    wsSel.onchange = async () => {
+      ws.classList.add("busy");
+      try {
+        await Core.call("character.workspace", { character_id: c.character_id, workspace: wsSel.value });
+        await renderChars();
+        await refreshRooms();
+      } catch (e) { ws.title = e.message; ws.classList.remove("busy"); }
+    };
+    ws.append(icon("folder"), wsSel);
+    meta.append(ws);
     // 記憶の裏の git（キャラごと）。押すたびに ON/OFF
     const mg = el("button", "icon mgit" + (c.memory_git ? " on" : ""));
     mg.type = "button";

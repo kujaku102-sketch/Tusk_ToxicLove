@@ -133,6 +133,54 @@ def test_workspace_commands_follow_room(kernel, tmp_path):
             assert _ws_call(ws, 9, "room.delete", room_id="r2")["result"] == {"deleted": True}
 
 
+async def test_char_default_workspace(kernel, tmp_path):
+    """キャラの既定の場所：個チャと新しく作る部屋の初期値。グループは作った後は部屋の設定のまま。"""
+    repo = tmp_path / "iroha_repo"
+    kernel.add_workspace("iroha_repo", str(repo))
+    # 個チャで変えてあった場所は、キャラの場所を決めると外れて揃う
+    other = tmp_path / "other"
+    kernel.add_workspace("other", str(other))
+    await kernel.update_room("dm:nanakiba_iroha", {"workspace": "other"})
+    assert kernel.set_char_workspace("nanakiba_iroha", "iroha_repo") == {"workspace": "iroha_repo"}
+    meta = json.loads((kernel.paths.characters / "nanakiba_iroha" / "character.json").read_text(encoding="utf-8"))
+    assert meta["workspace"] == "iroha_repo"
+    assert kernel.rooms.get("dm:nanakiba_iroha").workspace == "iroha_repo"
+    assert kernel.workspace_for(kernel.rooms.get("dm:nanakiba_iroha")) == repo
+    assert kernel.rooms.get("dm:claude").workspace == "default"
+    kernel.reload()
+    assert kernel.rooms.get("dm:nanakiba_iroha").workspace == "iroha_repo"
+    assert next(c for c in kernel.character_list() if c["character_id"] == "nanakiba_iroha")["workspace"] == "iroha_repo"
+    # 新しいグループは、既定の場所を持つ最初のメンバーのもの。明示したらそっち
+    assert kernel.create_group("g1", "g1", ["claude", "nanakiba_iroha"]).workspace == "iroha_repo"
+    assert kernel.create_group("g2", "g2", ["claude"]).workspace == "default"
+    assert kernel.create_group("g3", "g3", ["nanakiba_iroha"], workspace="other").workspace == "other"
+    with pytest.raises(ValueError):
+        kernel.create_group("g4", "g4", ["claude"], workspace="nowhere")
+    # 後からキャラの場所を変えてもグループはそのまま
+    kernel.set_char_workspace("nanakiba_iroha", "other")
+    assert kernel.rooms.get("g1").workspace == "iroha_repo"
+    assert kernel.rooms.get("dm:nanakiba_iroha").workspace == "other"
+    # 外すと default
+    kernel.set_char_workspace("nanakiba_iroha", "default")
+    assert "workspace" not in json.loads(
+        (kernel.paths.characters / "nanakiba_iroha" / "character.json").read_text(encoding="utf-8"))
+    assert kernel.rooms.get("dm:nanakiba_iroha").workspace == "default"
+    for bad in (("nanakiba_iroha", "nowhere"), ("../x", "default"), ("nobody", "default")):
+        with pytest.raises(ValueError):
+            kernel.set_char_workspace(*bad)
+
+
+def test_char_workspace_command(kernel, tmp_path):
+    with TestClient(create_app(kernel)) as client:
+        with client.websocket_connect("/ws") as ws:
+            assert _ws_call(ws, 1, "workspace.add", name="cw", path=str(tmp_path / "cw"))["ok"]
+            res = _ws_call(ws, 2, "character.workspace", character_id="claude", workspace="cw")
+            assert res["result"] == {"workspace": "cw"}
+            room = _ws_call(ws, 3, "room.create", room_id="r", members=["claude"])["result"]
+            assert room["workspace"] == "cw"
+            assert not _ws_call(ws, 4, "character.workspace", character_id="claude", workspace="nope")["ok"]
+
+
 # ---------------------------------------------------------------- 添付（画像・ファイル）
 
 

@@ -196,6 +196,7 @@ class Kernel:
                                 "model_chat": c.model_for("chat"), "model_work": c.model_for("work"),
                                 "aliases": c.aliases, "user_name": memory.target_person(c), "talk_screen": c.meta.get("talk_screen"),
                                 "icon": c.meta.get("icon"), "memory_git": c.meta.get("memory_git", True),
+                                "workspace": c.meta.get("workspace") or "default",
                                 "heartbeat": self._heartbeat_brief(c),
                                 "affection": affection.enabled(c.meta, self._template_meta(c.character_id)),
                                 "icon_v": bundles.icon_version(bundles.char_icon_file(c.root, c.meta))})
@@ -301,6 +302,57 @@ class Kernel:
         conf[name] = str(p)
         self.settings.set("workspaces", conf)
         return {k: str(v) for k, v in self.workspace_roots().items()}
+
+    def default_workspace(self, members: list[str]) -> str:
+        """新しい部屋の場所の初期値。メンバーの並び順で、既定の場所を持つ最初のキャラのもの（無ければ default）。"""
+        roots = self.workspace_roots()
+        for cid in members:
+            c = self.registry.get(cid)
+            ws = str((c.meta.get("workspace") if c else None) or "")
+            if ws and ws in roots:
+                return ws
+        return "default"
+
+    def create_group(self, room_id: str, display_name: str, members: list[str], purpose: str = "chat",
+                     model: str = "chat", workspace: Optional[str] = None) -> Room:
+        """グループを作る。workspace を渡さなければメンバーの既定の場所から決める。"""
+        ws = workspace or self.default_workspace(members)
+        if ws != "default" and ws not in self.workspace_roots():
+            raise ValueError(f"知らないワークスペース: {ws}")
+        return self.rooms.create_group(room_id, display_name, members, purpose, model, ws)
+
+    def set_char_workspace(self, char_id: str, name: Optional[str]) -> dict[str, Any]:
+        """キャラの既定の場所（character.json の workspace）。そのキャラの個チャと、新しく作る部屋の初期値になる。
+
+        None / "default" で外す。個チャの部屋の設定で変えてあった場所は消して、キャラのに揃える。
+        グループは部屋の設定のまま（作る時の初期値に使うだけ）。
+        """
+        root = self.paths.characters / char_id
+        if not re.match(r"^[A-Za-z0-9_-]+$", char_id) or not (root / "character.json").is_file():
+            raise ValueError(f"not_found:{char_id}")
+        name = str(name or "default")
+        if name != "default" and name not in self.workspace_roots():
+            raise ValueError(f"知らないワークスペース: {name}")
+        f = root / "character.json"
+        meta = json.loads(f.read_text(encoding="utf-8"))
+        if name == "default":
+            meta.pop("workspace", None)
+        else:
+            meta["workspace"] = name
+        f.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+        self.rooms.clear_private(char_id, "workspace")  # 個チャで変えてあった分を外す
+        live = self.registry.get(char_id)
+        if live is not None:
+            if name == "default":
+                live.meta.pop("workspace", None)
+            else:
+                live.meta["workspace"] = name
+            self.rooms.load(list(self.registry))
+            dm = self.rooms.get(f"dm:{char_id}")
+            if dm is not None:
+                self.emit("room.updated", dm.to_json())
+        self.emit("character.updated", {"character_id": char_id, "workspace": name})
+        return {"workspace": name}
 
     def remove_workspace(self, name: str) -> dict[str, str]:
         """登録を外すだけ。フォルダの中身は消さない。使っていたルームは default に戻る。"""

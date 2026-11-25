@@ -77,7 +77,8 @@ flowchart LR
 | `room.post` | `room_id`, `text`, `mentions[]`, `attachments[]` | ユーザー発言を送る。`attachments` には選択範囲メンション等が入る |
 | `room.history` | `room_id`, `before?`, `limit?` | 表示用の履歴 |
 | `room.cancel` | `room_id` | 生成中の発言を止める `[B7]` |
-| `room.create` | `room_id`, `display_name?`, `members[]`, `purpose?`, `model?` | グループルームを作る（`purpose` は chat / work、`model` は chat / work / auto） |
+| `room.create` | `room_id`, `display_name?`, `members[]`, `purpose?`, `model?`, `workspace?` | グループルームを作る（`purpose` は chat / work、`model` は chat / work / auto。`workspace` を省くとメンバーのキャラの既定の場所、03 §1） |
+| `character.workspace` | `character_id`, `workspace`（名前、`default` か `null` で外す） | キャラの既定の場所（character.json の `workspace`）。個チャと新しく作る部屋の初期値 |
 | `room.update` | `room_id` ＋ 変える項目 | 作った後で部屋の設定を変える（03 §1.1）。グループは `display_name` / `members` / `purpose` / `model` / `order` / `a2a` / `talk_screen` / `workspace` / `icon`、個チャは `purpose` / `model` / `order` / `talk_screen` / `workspace`。`null` はキャラの初期値に戻す（個チャ） |
 | `room.delete` | `room_id` | グループを消す（会話履歴のファイルは残す。同じIDで作り直せば戻る）。個チャは消せない |
 | `room.focus` | `room_id` | 画面が表示ルームを切り替えた。表面ログに `room_change` を書く（05 §3） |
@@ -168,6 +169,7 @@ ttl config get <key> | set <key> <value>
 
 * ワークスペースは設定から変更・追加できる。複数ある場合はルームごとに既定を1つ選べる。
     * `settings.json` の `workspaces` に `名前: 絶対パス` で持つ（`default` を書けば既定の場所も変えられる）。ルームの `workspace` に名前を入れると、そのルームの Tools（読み書き・コマンド・検索）と画面のファイル一覧がそこを使う。知らない名前なら `default`（M040）。
+    * キャラにも既定の場所を持たせられる（character.json の `workspace`、キャラ一覧の 📁 か `ttl char workspace <キャラ> <名前>`）。個チャと、そのキャラを入れて新しく作る部屋の初期値になる（03 §1）。
 * 配布物のキャラはテンプレート扱いで、初回起動時にユーザーデータへコピーして、そこで育てる `[D6]`。
 * 対象 OS は Windows 11 優先、macOS/Linux は動けばよい扱い `[A1]`。パスは OS ごとの標準位置へ読み替える。
 
