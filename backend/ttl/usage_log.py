@@ -17,18 +17,55 @@ from pathlib import Path
 from typing import Any, Iterable, Optional
 
 _log: Optional[Path] = None
+# 今日（手元の日付）使ったトークン数。使いすぎの上限（settings の limits）に使う
+_today: dict[str, Any] = {"date": "", "tokens": 0}
 
 
 def configure(path: Optional[Path]) -> None:
     global _log
     _log = path
+    _today.update(date="", tokens=0)
     if path is not None:
         path.parent.mkdir(parents=True, exist_ok=True)
+        _seed_today(path)
+
+
+def _seed_today(path: Path) -> None:
+    """起動した日の分を、ログの終わりのほうから数え直す（再起動で上限が戻らないように）。"""
+    day = time.strftime("%Y-%m-%d")
+    total = 0
+    try:
+        size = path.stat().st_size
+        with path.open("rb") as fh:
+            fh.seek(max(0, size - 8_000_000))  # 1日分には十分。古い分まで全部は読まない
+            for raw in fh:
+                if not raw.startswith(b'{"t": "' + day.encode()):
+                    continue
+                try:
+                    row = json.loads(raw)
+                except ValueError:
+                    continue
+                if row.get("event") == "usage":
+                    total += int(row.get("total") or 0)
+    except OSError:
+        pass
+    _today.update(date=day, tokens=total)
+
+
+def today_tokens() -> int:
+    """今日これまでに使ったトークン数（応答ごとの total の合計。埋め込み・検索・画像は入らない）。"""
+    day = time.strftime("%Y-%m-%d")
+    if _today["date"] != day:
+        _today.update(date=day, tokens=0)
+    return int(_today["tokens"])
 
 
 def record(event: str, **fields: Any) -> dict[str, Any]:
     row = {"t": time.strftime("%Y-%m-%dT%H:%M:%S"), "event": event}
     row.update({k: v for k, v in fields.items() if v is not None})
+    if event == "usage":
+        today_tokens()  # 日付が変わっていたら 0 から
+        _today["tokens"] += int(fields.get("total") or 0)
     if _log is not None:
         try:
             with _log.open("a", encoding="utf-8") as fh:

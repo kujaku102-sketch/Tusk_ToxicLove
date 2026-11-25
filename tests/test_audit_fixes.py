@@ -260,3 +260,26 @@ def test_cli_pokes_running_kernel_after_mutation(monkeypatch):
     cli._poke_running("room")
     cli._poke_running("hints")
     assert calls == ["kernel.reload"]
+
+
+# ---------------------------------------------------------------- 10：使いすぎの上限
+
+async def test_token_limits(kernel, paths):
+    from ttl import usage_log
+
+    usage_log.configure(paths.cache_log)
+    usage_log.record("usage", who="x", model="m", prompt=10, output=5, total=600)
+    assert usage_log.today_tokens() == 600
+    usage_log.configure(paths.cache_log)  # 再起動しても今日の分は戻らない
+    assert usage_log.today_tokens() == 600
+    kernel.settings.set("limits.auto_daily_tokens", 500)
+    assert await kernel.heartbeat_tick() == [] and await kernel.check_idle_distill() == []
+    assert "code=M206" in paths.issue_log.read_text(encoding="utf-8")
+    kernel.settings.set("limits.daily_tokens", 500)
+    with pytest.raises(errors.TTLError) as ei:
+        await kernel.post(DM, "おはよ")
+    assert ei.value.code == "F204"
+    kernel.settings.set("limits.daily_tokens", 0)
+    mock.SCRIPT.append("はーい。")
+    await kernel.post(DM, "おはよ")
+    await kernel.wait(DM)

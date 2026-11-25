@@ -95,6 +95,7 @@ class Kernel:
         self.last_user_input = 0.0  # どこかの部屋でユーザーが最後に打った時刻（Heartbeat の割り込み禁止に使う）
         self._last_ping_at = 0.0    # どのキャラでも、最後に Heartbeat が鳴った時刻
         self._git_missing_noted = False
+        self._limit_noted = ""  # 自動の上限に当たったことを知らせた日
         from .os_notify import Notifier
         from .reminders import ReminderStore
 
@@ -384,6 +385,8 @@ class Kernel:
         room = self.rooms.get(room_id)
         if room is None:
             raise errors.TTLError("F280", "router", "post", f"room_not_found:{room_id}")
+        if kind in ("user", "action"):  # 頼んであったリマインダーは上限でも届ける
+            self.check_daily_limit()
         if room_id in self.runs:
             await self.cancel(room_id)
         if kind == "user" and not attachments:
@@ -1402,7 +1405,7 @@ class Kernel:
         割り込み禁止：どこかの部屋が話し中、またはユーザーが直近 recent_input_guard_sec 以内に打っていたら鳴らさない。
         同時発火防止：1 Tick で鳴るのは1人だけ。誰かが鳴ったら global_cooldown_sec は誰も鳴らさない。
         """
-        if not self.settings.get("heartbeat.enabled", True):
+        if not self.settings.get("heartbeat.enabled", True) or self.auto_over_limit("heartbeat"):
             return []
         hb = importlib.import_module("ttl.heartbeat")  # 呼ばれた時だけ読み込む
         now = now or time.time()
@@ -1518,7 +1521,33 @@ class Kernel:
             self.drop_pipes(char.character_id)  # turn 番号を数え直させる
         return path
 
+    def auto_over_limit(self, what: str) -> bool:
+        """今日のトークンが limits.auto_daily_tokens を超えていたら、自分から動くもの（Heartbeat・放置の蒸留）を止める。"""
+        from . import usage_log
+
+        cap = int(self.settings.get("limits.auto_daily_tokens", 0) or 0)
+        used = usage_log.today_tokens()
+        if not cap or used < cap:
+            return False
+        day = time.strftime("%Y-%m-%d")
+        if self._limit_noted != day:
+            self._limit_noted = day
+            errors.minor("M206", "kernel", what, "-", f"today={used} cap={cap}")
+            self.notice(f"今日のトークンが自動の上限（{cap:,}）を超えたので、Heartbeat と放置の蒸留を明日まで止める")
+        return True
+
+    def check_daily_limit(self) -> None:
+        """limits.daily_tokens（0 で無し）を超えていたら発言を受けない（F204）。"""
+        from . import usage_log
+
+        cap = int(self.settings.get("limits.daily_tokens", 0) or 0)
+        used = usage_log.today_tokens()
+        if cap and used >= cap:
+            raise errors.TTLError("F204", "router", "post", f"today={used} cap={cap}")
+
     async def check_idle_distill(self, now: Optional[float] = None) -> list[str]:
+        if self.auto_over_limit("distill_timer"):
+            return []
         now = now or time.time()
         hours = float(self.settings.get("distill.idle_hours", 24))
         out = []

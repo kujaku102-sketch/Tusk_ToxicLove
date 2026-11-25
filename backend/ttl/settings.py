@@ -63,6 +63,9 @@ DEFAULTS: dict[str, Any] = {
     # danmaku：チャットを見ていない時（右画面を触っている時）、キャラの発言を画面に流す。fx：toxic の画面効果
     "gui": {"theme": None, "danmaku": True, "fx": {"crt": True, "tint": True, "bubbles": True}},
     "server": {"host": "127.0.0.1", "port": 8765, "allowed_origins": []},
+    # 使いすぎの上限（1日のトークン数、0 で無し）。auto_daily_tokens を超えたら Heartbeat と放っておいた時の蒸留を止める。
+    # daily_tokens を超えたら発言も受けない（F204）。数えるのは会話の応答だけ（埋め込み・検索・画像は入らない）
+    "limits": {"auto_daily_tokens": 1_000_000, "daily_tokens": 0},
 }
 
 
