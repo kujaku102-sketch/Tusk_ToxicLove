@@ -46,9 +46,9 @@ async def dispatch(kernel: Kernel, cmd: str, args: dict[str, Any]) -> Any:
     if cmd == "room.cancel":
         return {"cancelled": await kernel.cancel(args["room_id"])}
     if cmd == "room.create":
-        room = kernel.rooms.create_group(args["room_id"], args.get("display_name") or args["room_id"],
-                                         list(args.get("members", [])), args.get("purpose", "chat"),
-                                         args.get("model", "chat"))
+        room = kernel.create_group(args["room_id"], args.get("display_name") or args["room_id"],
+                                   list(args.get("members", [])), args.get("purpose", "chat"),
+                                   args.get("model", "chat"), args.get("workspace"))
         return room.to_json()
     if cmd == "room.update":
         changes = {k: v for k, v in args.items() if k != "room_id"}
@@ -139,6 +139,18 @@ async def dispatch(kernel: Kernel, cmd: str, args: dict[str, Any]) -> Any:
     if cmd == "character.affection":
         # キャラごとの好感度の段階の ON/OFF（character.json の affection.enabled）
         return kernel.set_affection_enabled(args["character_id"], bool(args.get("on")))
+    if cmd == "character.workspace":
+        # キャラの既定の場所。個チャと新しく作る部屋の初期値（"default" か null で外す）
+        return kernel.set_char_workspace(args["character_id"], args.get("workspace"))
+    if cmd == "character.models":
+        # Chat / Work のモデル。chat・work は {"adapter": "gemini" | "anthropic", "model": ID}。work 省略で Chat と同じ
+        return await kernel.set_char_models(args["character_id"], args.get("chat") or {}, args.get("work"))
+    if cmd == "models.list":
+        # API で使えるモデルの一覧（アダプタごと）。refresh で取り直す
+        from . import models
+
+        adapters = [a for a in kernel.settings.get("adapters.enabled", []) if a in models.FETCHERS]
+        return await asyncio.to_thread(models.list_models, adapters, refresh=bool(args.get("refresh")))
     if cmd == "character.memory_git":
         return await _memory_git(kernel, args["character_id"], bool(args.get("on")))
     if cmd == "reminder.list":

@@ -1,6 +1,7 @@
 """ルームの定義と会話履歴（docs/spec/03 §1）。
 
 * 個チャ `dm:<char_id>` はキャラを有効化した時に自動で作る。ファイルは作らず既定値で動く。
+  ワークスペースの既定値はキャラの character.json の `workspace`（無ければ default）。
 * グループは rooms/<room_id>.json。
 * 個チャをあとから変えた分（部屋の種類・トーク画面など）は rooms/private/<char_id>.json に、変えた所だけ持つ。
 * 表示用の会話履歴は rooms/history/<room>.jsonl。セッションとは別に持つので、
@@ -126,6 +127,7 @@ class RoomStore:
                 display_name=char.display_name,
                 members=[char.character_id],
                 talk_screen=char.meta.get("talk_screen"),
+                workspace=str(char.meta.get("workspace") or "default"),
                 icon=char.meta.get("icon"),
             )
             over = self._private_overrides(char.character_id)
@@ -162,7 +164,7 @@ class RoomStore:
             self.rooms[room.room_id] = room
 
     def create_group(self, room_id: str, display_name: str, members: list[str], purpose: str = "chat",
-                     model: str = "chat") -> Room:
+                     model: str = "chat", workspace: str = "default") -> Room:
         if not ROOM_ID_RE.match(room_id):
             raise ValueError(f"ルームIDは英数字・_・- だけ: {room_id}")
         if purpose not in PURPOSES:
@@ -171,7 +173,7 @@ class RoomStore:
         if path.exists():
             raise FileExistsError(str(path))
         room = Room(room_id=room_id, kind="group", display_name=display_name, members=members,
-                    purpose=purpose, model=model, talk_screen="vanilla")
+                    purpose=purpose, model=model, talk_screen="vanilla", workspace=workspace or "default")
         path.write_text(json.dumps(room.to_json(), ensure_ascii=False, indent=2), encoding="utf-8")
         self.rooms[room_id] = room
         return room
@@ -189,6 +191,13 @@ class RoomStore:
         except (OSError, json.JSONDecodeError):
             errors.TTLError("F280", "rooms", "load", f"private/{p.name}").record()
             return {}
+
+    def clear_private(self, char_id: str, key: str) -> None:
+        """個チャで変えてあった項目を1つ外して、キャラの初期値に戻す（読み直しは呼ぶ側で）。"""
+        over = self._private_overrides(char_id)
+        if key in over:
+            over.pop(key)
+            self._private_file(char_id).write_text(json.dumps(over, ensure_ascii=False, indent=2), encoding="utf-8")
 
     def update(self, room_id: str, changes: dict[str, Any], known: Optional[set[str]] = None) -> Room:
         """作った後で部屋の設定を変える（docs/spec/03 §1）。変えていい項目だけ受け付ける。"""

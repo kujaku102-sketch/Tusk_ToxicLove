@@ -58,6 +58,9 @@ class ProviderSession(Protocol):
 
 * `model_chat` / `model_work` の既定値は、対話が「3.5 Flash-lite」、実作業が「4-hydrogen」 `[C1]`。正式なモデルIDは実装時に埋める。キャラごとに上書きできる。
 * Claude で動かすキャラは `"adapter": "anthropic"` にする。キャラ追加エディタで選べるようにする `[C2]`。
+* Chat と Work で別の API にもできる：`"adapter_work": "anthropic"` を足すと Work だけ Claude（`adapter_chat` があれば Chat はそっち、無ければ `adapter`）。`model_work` が無ければ Work も Chat と同じモデル・API。蒸留は Work の側を使う。
+* キャラの設定画面（キャラ一覧で名前を押す）か `ttl char model <キャラ> chat|work <モデル>` で変える。選べる一覧は `models.list`（`ttl models`）が各 API から取る（Gemini は generateContent が使えるもの、Claude は models.list。取れなければ M350 で、今のモデルだけ出す）。変えると今のセッションは閉じて次の発言から新しいモデル。
+* `"workspace": "<ワークスペース名>"` はキャラの既定の場所（01 §4、03 §1）。
 
 ### 3.2 有効化と新規作成 `[F3]`
 

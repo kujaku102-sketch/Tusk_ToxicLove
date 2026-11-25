@@ -321,6 +321,33 @@
       <button type="submit" class="primary">取り込む</button>
     </div>
   </form>
+  <form id="form-char-edit" class="char-edit" method="dialog" hidden>
+    <div class="ce-head">
+      <div id="ce-avatar" class="avatar"></div>
+      <div class="ce-title"><b id="ce-name"></b><span id="ce-id" class="mono"></span></div>
+    </div>
+    <section class="ce-card">
+      <div class="ce-card-head"><span class="ce-lbl">モデル</span><button type="button" id="ce-refresh" class="icon xs" title="一覧を取り直す"><svg class="ic"><use href="#i-refresh"/></svg></button></div>
+      <label class="ce-row" title="Chat"><svg class="ic"><use href="#i-chat"/></svg><span class="ce-key">Chat</span><span id="ce-chat-brand" class="ce-brand"></span><select name="chat"></select></label>
+      <label class="ce-row" title="Work"><svg class="ic"><use href="#i-work"/></svg><span class="ce-key">Work</span><span id="ce-work-brand" class="ce-brand"></span><select name="work"></select></label>
+      <div id="ce-model-note" class="ce-note"></div>
+    </section>
+    <section class="ce-card">
+      <div class="ce-card-head"><span class="ce-lbl">場所</span></div>
+      <label class="ce-row"><svg class="ic"><use href="#i-folder"/></svg><select name="workspace"></select></label>
+      <div id="ce-path" class="ce-note mono"></div>
+    </section>
+    <div class="ce-pills">
+      <button type="button" class="ce-pill" data-k="memory_git" title="記憶の履歴（裏の git）"><svg class="ic"><use href="#i-branch"/></svg>履歴</button>
+      <button type="button" class="ce-pill" data-k="heartbeat" title="放っておかれたら話しかける"><svg class="ic"><use href="#i-pulse"/></svg>話しかけ</button>
+      <button type="button" class="ce-pill" data-k="affection" title="好感度の段階"><svg class="ic"><use href="#i-heart"/></svg>好感度</button>
+    </div>
+    <div class="err" id="ce-err"></div>
+    <div class="dlg-btns">
+      <button type="button" id="ce-cancel" class="plain">戻る</button>
+      <button type="submit" class="primary">保存</button>
+    </div>
+  </form>
   <div class="dlg-btns" id="chars-btns">
     <button type="button" id="btn-char-import" class="icon" title="フォルダから取り込む"><svg class="ic"><use href="#i-import"/></svg></button>
     <button type="button" id="btn-char-new" class="icon" title="新しいキャラ"><svg class="ic"><use href="#i-plus"/></svg></button>

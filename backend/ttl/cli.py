@@ -9,12 +9,15 @@
   ttl char list | enable <id> | disable <id>
   ttl char new <id> [--name 表示名] [--adapter gemini] [--alias 呼び名]...   聞きながら雛形を作って有効化
   ttl char add <フォルダ> [--id 新ID]   育成キットなどで作ったキャラフォルダを取り込んで有効化
+  ttl char workspace <id> [<名前>|default]   キャラの既定の場所（個チャと新しく作る部屋の初期値）
+  ttl char model <id> [chat|work <モデル> [--adapter gemini|anthropic]]   Chat / Work のモデル（work same で Chat と同じ）
+  ttl models [--refresh]             API で使えるモデルの一覧（Gemini / Claude）
   ttl memory status | init (--remote URL | --create 名前) | sync | off   記憶の GitHub 同期
   ttl memory git <キャラ> on|off                                     キャラごとの裏の git
   ttl reminder list | cancel <id> | test
   ttl heartbeat [status] | <キャラ> on|off | <キャラ> preset clingy|normal|shy|quiet   自分から話しかけるか・性格
   ttl heartbeat <キャラ> set max_pings=5 min_gap_min=20   上限・最短の間隔をキャラごとに（=だけで戻す。全キャラ共通は heartbeat.limits）
-  ttl room list | new <id> --members a,b [--name 表示名] [--purpose chat|work|custom] [--model auto]
+  ttl room list | new <id> --members a,b [--name 表示名] [--purpose chat|work|custom] [--model auto] [--workspace 名前]
   ttl room set <id> key=value...     部屋の設定を変える（purpose=work talk_screen=iroha members=いろは,claude a2a.max_hops=2 など）
   ttl room rm <id>                   グループを消す（会話履歴は残す）
   ttl workspace list | add <名前> <絶対パス> | rm <名前>   ワークスペースの登録
@@ -427,6 +430,20 @@ async def _distill(args: argparse.Namespace) -> int:
     return 0
 
 
+def _models(args: argparse.Namespace) -> int:
+    from . import keys, models
+    from .settings import Settings
+
+    paths = Paths.resolve()
+    keys.load_into_env(paths.user_data)
+    enabled = [a for a in Settings(paths.settings_file).get("adapters.enabled", []) if a in models.FETCHERS]
+    for a, res in models.list_models(enabled, refresh=args.refresh).items():
+        _out(f"[{a}]" + (f"  取れなかった: {res['error']}" if res["error"] else ""))
+        for m in res["models"]:
+            _out(f"  {m}")
+    return 0
+
+
 def _char(args: argparse.Namespace) -> int:
     from .characters import scaffold
     from .kernel import Kernel
@@ -463,6 +480,51 @@ def _char(args: argparse.Namespace) -> int:
         _out(f"作った: {root}")
         _out("  ペルソナは 00_AGENT/00_PERSONA_*.md に書く。地雷は focus_cache/landmine.md。")
         return _enable_after_create(kernel, args.id, args.no_enable)
+    if args.action == "workspace":  # ttl char workspace <キャラ> [<名前>|default]
+        char = kernel.registry.get(args.id) or kernel.registry.resolve(args.id)
+        cid = char.character_id if char else args.id
+        if not args.value:
+            meta = char.meta if char else {}
+            _out(f"{cid}: {meta.get('workspace') or 'default'}")
+            return 0
+        try:
+            res = kernel.set_char_workspace(cid, args.value)
+        except ValueError as exc:
+            _out(errors.minor_line("M040", "cli", "char_workspace", args.id, str(exc)))
+            return 1
+        _out(f"{cid}: 場所 {res['workspace']}")
+        return 0
+    if args.action == "model":  # ttl char model <キャラ> [chat|work <モデル>]
+        char = kernel.registry.get(args.id) or kernel.registry.resolve(args.id)
+        if char is None:
+            _out(errors.minor_line("M040", "cli", "char_model", args.id, "not_loaded"))
+            return 1
+        cur = {k: {"adapter": char.adapter_for(k), "model": char.model_for(k)} for k in ("chat", "work")}
+        if not args.value:
+            for k, v in cur.items():
+                _out(f"{k:<5} {v['adapter']:<10} {v['model']}")
+            return 0
+        if args.value not in ("chat", "work") or not args.value2:
+            _out("ttl char model <キャラ> chat|work <モデル> [--adapter gemini|anthropic]")
+            return 2
+        work = cur["work"] if char.provider.get("model_work") else None
+        if args.value == "work" and args.value2 == "same":
+            work = None
+        else:
+            slot = {"model": args.value2,
+                    "adapter": args.adapter or ("anthropic" if args.value2.startswith("claude") else "gemini")}
+            if args.value == "chat":
+                cur["chat"] = slot
+            else:
+                work = slot
+        try:
+            res = asyncio.run(kernel.set_char_models(char.character_id, cur["chat"], work))
+        except ValueError as exc:
+            _out(errors.minor_line("M040", "cli", "char_model", args.id, str(exc)))
+            return 1
+        _out(f"chat  {res['adapter_chat']:<10} {res['model_chat']}")
+        _out(f"work  {res['adapter_work']:<10} {res['model_work']}")
+        return 0
     if args.action == "affection":  # 裏コード（ヘルプには出さない）
         from . import affection, memory
 
@@ -786,8 +848,13 @@ def _room(args: argparse.Namespace) -> int:
                 return 1
             if c:
                 members.append(c.character_id)
-        room = kernel.rooms.create_group(args.id, args.name or args.id, members, args.purpose, args.model)
-        _out(f"作った: {room.room_id}（{room.display_name}）")
+        try:
+            room = kernel.create_group(args.id, args.name or args.id, members, args.purpose, args.model,
+                                       args.workspace)
+        except ValueError as exc:
+            _out(errors.minor_line("M040", "cli", "room_new", args.id or "-", str(exc)))
+            return 1
+        _out(f"作った: {room.room_id}（{room.display_name}）  場所: {room.workspace}")
         return 0
     if args.action == "set":
         room = kernel.find_room(args.id or "")
@@ -1100,10 +1167,11 @@ def build_parser() -> argparse.ArgumentParser:
     d.add_argument("--char", required=True)
     d.add_argument("--room")
     ch = sub.add_parser("char", help="キャラの一覧・有効化・新規作成")
-    ch.add_argument("action", choices=["list", "enable", "disable", "new", "add", "refresh", "affection"],
-                    metavar="{list,enable,disable,new,add,refresh}")
+    ch.add_argument("action", choices=["list", "enable", "disable", "new", "add", "refresh", "workspace", "model", "affection"],
+                    metavar="{list,enable,disable,new,add,refresh,workspace,model}")
     ch.add_argument("id", nargs="?", help="キャラID（add の時は取り込むフォルダ）")
     ch.add_argument("value", nargs="?", help=argparse.SUPPRESS)  # 裏コード：ttl char affection <キャラ> [値|on|off]
+    ch.add_argument("value2", nargs="?", help=argparse.SUPPRESS)  # ttl char model <キャラ> chat|work <モデル>
     ch.add_argument("--name", help="表示名")
     ch.add_argument("--adapter", help="gemini / anthropic")
     ch.add_argument("--alias", action="append", help="@で呼ぶ別名（何回でも）")
@@ -1144,6 +1212,7 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--members")
     r.add_argument("--purpose", default="chat", choices=["chat", "work", "custom"])
     r.add_argument("--model", default="chat", choices=["chat", "work", "auto"])
+    r.add_argument("--workspace", help="場所（ワークスペース名）。省略するとメンバーのキャラの既定の場所")
     w = sub.add_parser("workspace", help="ワークスペースの一覧・登録")
     w.add_argument("action", choices=["list", "add", "rm"])
     w.add_argument("name", nargs="?")
@@ -1160,6 +1229,8 @@ def build_parser() -> argparse.ArgumentParser:
     ic.add_argument("file", nargs="?")
     st = sub.add_parser("setup", help="API キーを入れる")
     st.add_argument("--cli", action="store_true", help="窓を出さずターミナルで聞く")
+    mo = sub.add_parser("models", help="API で使えるモデルの一覧")
+    mo.add_argument("--refresh", action="store_true", help="覚えている一覧を捨てて取り直す")
     ca = sub.add_parser("cache", help="文脈キャッシュが効いてるか見る")
     ca.add_argument("-n", type=int, default=20, help="最後の何行を出すか")
     ca.add_argument("-f", "--follow", action="store_true", help="出たそばから流す（Ctrl+C で終わる）")
@@ -1256,6 +1327,8 @@ def _main(argv: Optional[list[str]] = None) -> int:
             return _setup(args)
         if args.command == "cache":
             return _cache(args)
+        if args.command == "models":
+            return _models(args)
         if args.command == "changes":
             return _changes(args)
         if args.command == "trash":

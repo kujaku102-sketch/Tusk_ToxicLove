@@ -78,3 +78,4 @@ Tusk_core `ERROR_POLICY.md` / `ERROR_CODES.md` に従う `[A5]`。共通コー�
 | `F340` | change_revert_failed | 戻そうとした発言の控えが無い・控えの中身が消えている |
 | `M340` | change_not_kept | ファイルが大きすぎて（`changes.max_file_kb` 超え）控えを取らなかった。差分は出せず、戻せない |
 | `M341` | change_revert_conflict | 戻そうとしたファイルが、その発言のあとで変わっていたので戻さなかった（上書きしていいなら force で戻す） |
+| `M350` | model_list_failed | API からモデルの一覧を取れなかった（キーが無い・通信できない）。一覧は今キャラが使っているモデルだけになる。手で ID を入れれば選べる |
