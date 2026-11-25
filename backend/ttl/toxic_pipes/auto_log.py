@@ -77,8 +77,12 @@ class AutoLogPipe:
         speaker: str = "user",
         other_messages: list[tuple[str, str]] | None = None,
         timestamp: datetime | None = None,
+        turn_id: str = "",
     ) -> PipeResult:
-        """1ターン分の入力と整形済み表面ログを追記する."""
+        """1ターン分の入力と整形済み表面ログを追記する.
+
+        turn_id を渡すと見出しに ``id=<turn_id>`` を足す（TTL カーネルの履歴の控えと1対1でつなぐ鍵）。
+        """
         try:
             self._ensure_log_file()
             if self._turn_count is None:  # 再起動しても turn 番号が続くよう、既存の見出しを数える
@@ -87,7 +91,8 @@ class AutoLogPipe:
             self._turn_count += 1
             ts = (timestamp or datetime.now().astimezone()).strftime("%Y-%m-%d %H:%M:%S")
 
-            lines = [f"\n### [{ts}] turn={self._turn_count}\n"]
+            header = f"### [{ts}] turn={self._turn_count}" + (f" id={turn_id}" if turn_id else "")
+            lines = [f"\n{header}\n"]
             if other_messages:
                 for agent_name, msg in other_messages:
                     one_line = _normalize_single_block(msg)
@@ -110,6 +115,7 @@ class AutoLogPipe:
                 data={
                     "path": str(self.log_path.relative_to(self.char_dir)).replace("\\", "/"),
                     "turn": self._turn_count,
+                    "header": header,
                     "needs_distill_hint": needs_distill,
                 },
             )

@@ -145,6 +145,24 @@ def estimate_tokens(text: str) -> int:
     return max(1, (ascii_chars + 3) // 4 + non_ascii)
 
 
+def fit_text(text: str, max_tokens: int) -> tuple[str, int]:
+    """推定トークンが max_tokens に収まるよう、頭と尻を残して途中を省く。(収めた文, 省いた字数) を返す。"""
+    if estimate_tokens(text) <= max_tokens:
+        return text, 0
+    keep = max(0, int(max_tokens) - 40)  # 省いた印のぶん
+    lo, hi = 0, len(text)
+    while lo < hi:  # 頭と尻を同じだけ残して、収まる一番長い長さを探す
+        mid = (lo + hi + 1) // 2
+        h = mid // 2
+        if estimate_tokens(text[:h] + text[len(text) - (mid - h):]) <= keep:
+            lo = mid
+        else:
+            hi = mid - 1
+    h = lo // 2
+    cut = len(text) - lo
+    return f"{text[:h]}\n…（長いので途中 {cut} 字を省いた）…\n{text[len(text) - (lo - h):]}", cut
+
+
 def summarize_tool_result(
     name: str,
     args: Optional[dict[str, Any]],
@@ -255,14 +273,13 @@ class SessionStore:
     def clear(self) -> None:
         self.turns.clear()
 
-    def hydrate_from_room(self, recent: Sequence[dict[str, Any]], speaker_id: str, *, group: bool) -> int:
-        """空の時だけ、ルーム履歴の直近をターンに組み直して入れる（再起動・蒸留の直後でも話がつながるように）。
+    @staticmethod
+    def room_turns(recent: Sequence[dict[str, Any]], speaker_id: str, *, group: bool) -> list[SessionTurn]:
+        """ルーム履歴をターンに組み直す。自分の発言を assistant、その前に来た他の発言をまとめて user にする。
 
-        自分の発言を assistant、その前に来た他の発言（ユーザー・ほかのキャラ）をまとめて user にする。
-        Heartbeat の ping は入れない。入れたターン数を返す。
+        Heartbeat の ping は入れない。最後に自分がまだ返していない分は返事なしのターンにする。
         """
-        if self.turns:
-            return 0
+        out: list[SessionTurn] = []
         pending: list[str] = []
         for m in recent:
             if m.get("kind") == "heartbeat":
@@ -273,17 +290,57 @@ class SessionStore:
             if m.get("interrupted"):
                 text += "（途中で止まった）"
             if m.get("speaker") == speaker_id:
-                self.turns.append(SessionTurn(user_text="\n".join(pending), assistant_text=text,
-                                              meta={"hydrated": True}))
+                out.append(SessionTurn(user_text="\n".join(pending), assistant_text=text, meta={"hydrated": "room"}))
                 pending = []
             else:
                 pending.append(f"{m.get('name') or m.get('speaker')}: {text}" if group else text)
         if pending:
-            # 自分がまだ返していない分（返事なしのターン）
-            self.turns.append(SessionTurn(user_text="\n".join(pending), assistant_text="", meta={"hydrated": True}))
-        if len(self.turns) > self.max_keep:
-            self.turns = self.turns[-self.max_keep :]
+            out.append(SessionTurn(user_text="\n".join(pending), assistant_text="", meta={"hydrated": "room"}))
+        return out
+
+    def hydrate_from_room(self, recent: Sequence[dict[str, Any]], speaker_id: str, *, group: bool) -> int:
+        """空の時だけ、ルーム履歴の直近をターンに組み直して入れる（再起動・蒸留の直後でも話がつながるように）。
+
+        入れたターン数を返す。
+        """
+        if self.turns:
+            return 0
+        self.turns = self.room_turns(recent, speaker_id, group=group)[-self.max_keep :]
         return len(self.turns)
+
+    # ---- 正本（手元メモ③バッファ）との同期（docs/spec/11 §6）
+
+    def log_keys(self) -> list[str]:
+        """手元メモの見出しにつながっているターンの見出し（古い順）。"""
+        return [str(t.meta["log_turn"]) for t in self.turns if t.meta.get("log_turn")]
+
+    def sync_with_log(self, log_turns: Sequence[SessionTurn]) -> str:
+        """正本（手元メモ③）と突き合わせる。ずれていたら正本から組み直す。
+
+        - 控えの見出しが正本の末尾とぴったり合う → そのまま（"ok"）。ルーム履歴から補った前置きも残す。
+        - ずれている（再起動・蒸留や退避で③が空いた・別端末の合流で書き換わった）→ 正本のターンで作り直す
+          （"rebuilt"）。同じ見出しの控えが残っていれば、そちらを使う（改行・ツール結果を保ったまま）。
+        - 正本も控えも空 → "empty"（呼び出し側がルーム履歴の直近で補う）。
+        """
+        log_keys = [str(t.meta.get("log_turn") or "") for t in log_turns]
+        mine = self.log_keys()
+        if not log_keys and not mine:
+            return "empty" if not self.turns else "ok"
+        if mine and len(log_keys) >= len(mine) and log_keys[-len(mine):] == mine:
+            return "ok"
+        cached = {str(t.meta["log_turn"]): t for t in self.turns if t.meta.get("log_turn")}
+        self.turns = [cached.get(k, t) for k, t in zip(log_keys, log_turns)][-self.max_keep :]
+        return "rebuilt"
+
+    def backfill_from_room(self, older: Sequence[dict[str, Any]], speaker_id: str, *, group: bool,
+                           limit: int) -> int:
+        """正本より前の会話を、ルーム履歴から最大 limit ターン前に足す（蒸留済み・まだ正本に無い分の文脈）。"""
+        room = max(0, int(limit) - len(self.turns))
+        if room <= 0 or not older:
+            return 0
+        add = self.room_turns(older, speaker_id, group=group)[-room:]
+        self.turns = (add + self.turns)[-self.max_keep :]
+        return len(add)
 
     def compact_history(self, *, max_turns: int = 20, compress_age: int = 2) -> list[NeutralMessage]:
         """Layer C 用の自動掃除済み履歴を返す。
@@ -337,6 +394,24 @@ class SessionStore:
             if turn.assistant_text:
                 out.append(NeutralMessage(role="assistant", text=turn.assistant_text, meta={"age": age}))
         return out
+
+
+def turns_from_log(blocks: Sequence[tuple[str, list[tuple[str, str]]]], char_name: str, *,
+                   group: bool) -> list[SessionTurn]:
+    """手元メモ③の1ターンずつ（memory.scratchpad_turn_blocks）を SessionTurn にする。
+
+    自分（char_name）の行を assistant、それ以外を user にまとめる。ツールの往復は正本に無いので入らない
+    （2ターン以上前は1行サマリに畳まれる分なので、要る時は read_memory で読める）。
+    """
+    out: list[SessionTurn] = []
+    for header, lines in blocks:
+        others = [(n, t) for n, t in lines if n != char_name]
+        reply = " / ".join(t for n, t in lines if n == char_name)
+        user = "\n".join(f"{n}: {t}" if group else t for n, t in others)
+        if not user and not reply:
+            continue
+        out.append(SessionTurn(user_text=user, assistant_text=reply, meta={"log_turn": header, "hydrated": "log"}))
+    return out
 
 
 @dataclass

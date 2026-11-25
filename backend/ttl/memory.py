@@ -78,6 +78,34 @@ def scratchpad_buffer(char: Character, room_id: str) -> str:
     return "\n".join(lines).strip()
 
 
+_TURN_HEAD_RE = re.compile(r"^### \[[^\]]*\] turn=\d+")
+_TURN_LINE_RE = re.compile(r"^- \*\*(.+?)\*\*: (.*)$")
+
+
+def scratchpad_turn_blocks(char: Character, room_id: str) -> list[tuple[str, list[tuple[str, str]]]]:
+    """③バッファを1ターンずつ（見出し, [(名前, 発言), ...]）に分けて返す。古い順。
+
+    見出しは AutoLogPipe が書く「### [日時] turn=N id=<turn_id>」。履歴の控え（SessionStore）はこの見出しで
+    1対1につなぐ（docs/spec/11 §6）。見出しの無い前の形の行は数えない。
+    """
+    path = scratchpad_path(char, room_id)
+    if not path.exists():
+        return []
+    text = path.read_text(encoding="utf-8", errors="replace")
+    if BUFFER_MARK in text:
+        text = text.split(BUFFER_MARK, 1)[1]
+    blocks: list[tuple[str, list[tuple[str, str]]]] = []
+    for line in text.splitlines():
+        line = line.rstrip()
+        if _TURN_HEAD_RE.match(line):
+            blocks.append((line, []))
+            continue
+        m = _TURN_LINE_RE.match(line)
+        if m and blocks:
+            blocks[-1][1].append((m.group(1), m.group(2)))
+    return blocks
+
+
 def reset_scratchpad(char: Character, room_id: str) -> None:
     """バッファだけ空に戻す。ホット索引と本音ログはそのまま残す（scratchpad v2.0）。"""
     path = scratchpad_path(char, room_id)

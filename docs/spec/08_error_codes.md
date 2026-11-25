@@ -36,6 +36,9 @@ Tusk_core `ERROR_POLICY.md` / `ERROR_CODES.md` に従う `[A5]`。共通コー�
 | `M200` | rate_limited | レート制限。リトライする |
 | `M201` | context_rotated | 文脈が上限の7割を超えたので蒸留してセッションを作り直した |
 | `M202` | context_cache_unavailable | Gemini の文脈キャッシュを作れない・期限が切れた。キャッシュなし（今までどおり）で送る |
+| `M203` | context_precheck_distilled | 送る前に組んだ文脈の推定トークンが上限の7割を超えそうなので、送る前に蒸留して組み直した |
+| `M204` | context_precheck_trimmed | 蒸留しても7割に収まらないので、古い履歴（Layer C）を外した・今回の発言の途中を省いて送った |
+| `M205` | session_store_rebuilt | 履歴の控え（SessionStore）が正本の手元メモ③とずれていたので、手元メモから組み直した |
 | `M220` | distill_scheduled | 24時間経過で蒸留を予約した |
 | `M221` | pipe_log_write_failed | ToxicPipes: `sessions/<room_key>.md` / `clipboard.md` への追記失敗（会話は継続） |
 | `M222` | pipe_clip_limit_exceeded | ToxicPipes: クリップボードの1セッション上限超過 |

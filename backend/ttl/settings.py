@@ -22,6 +22,8 @@ DEFAULTS: dict[str, Any] = {
     "context": {
         "recent_messages": 20,
         "rotate_ratio": 0.7,
+        # 7割判定を送る前（組んだ文脈の推定トークン）でも見る。後（モデルが返した実測）は常に見る
+        "precheck": True,
         "tool_compress_age": 2,
         "debug_dump": False,
     },
