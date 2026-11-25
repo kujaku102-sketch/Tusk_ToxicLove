@@ -5,7 +5,7 @@
   "milestones_enabled": true,
   "gamerseye_peek_enabled": true,
   "gamerseye_capture_image": true,
-  "gamerseye_min_affection": 0.30,
+  "gamerseye_min_affection": 0.3,
   "gamerseye_cooldown_sec": 21600,
   "gamerseye_organic_chance": 0.35,
   "jealous_comfort_turns": 2,
@@ -40,5 +40,12 @@
     "windows input experience",
     "settings",
     "タスク マネージャー"
-  ]
+  ],
+  "mask_window_keywords": [
+    "tusk_toxiclove"
+  ],
+  "peek_logs_enabled": true,
+  "peek_logs_max_rooms": 3,
+  "peek_logs_per_room": 6,
+  "peek_logs_hours": 24
 }

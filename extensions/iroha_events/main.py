@@ -61,6 +61,12 @@ def _load_config(path: Path = DEFAULT_CONFIG_PATH) -> dict[str, Any]:
         "jealous_comfort_turns": 2,
         "jealous_keywords": [],
         "ignore_window_keywords": ["tusk_toxiclove", "program manager"],
+        # TTL 本体は覗かない：スクショではこのウィンドウを塗りつぶし、他の子との会話は TTL の記録（ログ）から読む
+        "mask_window_keywords": ["tusk_toxiclove"],
+        "peek_logs_enabled": True,
+        "peek_logs_max_rooms": 3,
+        "peek_logs_per_room": 6,
+        "peek_logs_hours": 24,
     }
     try:
         loaded = json.loads(path.read_text(encoding="utf-8"))
@@ -107,14 +113,85 @@ def _list_visible_windows_readonly(ignore_keywords: list[str]) -> list[str]:
         return []
 
 
-def _capture_desktop_png_readonly(max_width: int = 1024) -> Optional[tuple[str, bytes]]:
-    """読み取り専用で1枚だけ軽量PNGキャプチャを取る（PILが無い環境では静かに省略）。"""
+def _window_rects_readonly(keywords: list[str]) -> list[tuple[int, int, int, int]]:
+    """タイトルに keywords を含む可視ウィンドウの画面上の四角（物理ピクセル）。読むだけで操作はしない。"""
+    if sys.platform != "win32" or not keywords:
+        return []
+    try:
+        from ctypes import wintypes
+
+        user32 = ctypes.windll.user32
+        dwmapi = ctypes.windll.dwmapi
+        kws = [k.lower() for k in keywords if k]
+        rects: list[tuple[int, int, int, int]] = []
+        # スクショ（Pillow）と同じ物理ピクセルの座標で取る。古い Windows では無い関数なので、その時はそのまま
+        prev = None
+        try:
+            prev = user32.SetThreadDpiAwarenessContext(ctypes.c_void_p(-3))  # PER_MONITOR_AWARE
+        except (AttributeError, OSError):
+            prev = None
+
+        @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        def _cb(hwnd: int, _lp: int) -> bool:
+            if not user32.IsWindowVisible(hwnd) or user32.IsIconic(hwnd):
+                return True
+            length = user32.GetWindowTextLengthW(hwnd)
+            if length <= 0:
+                return True
+            buf = ctypes.create_unicode_buffer(length + 1)
+            user32.GetWindowTextW(hwnd, buf, length + 1)
+            if not any(k in buf.value.lower() for k in kws):
+                return True
+            r = wintypes.RECT()
+            # 影を除いた見た目どおりの枠（DWMWA_EXTENDED_FRAME_BOUNDS=9）。取れなければ GetWindowRect
+            if dwmapi.DwmGetWindowAttribute(hwnd, 9, ctypes.byref(r), ctypes.sizeof(r)) != 0:
+                user32.GetWindowRect(hwnd, ctypes.byref(r))
+            if r.right > r.left and r.bottom > r.top:
+                rects.append((r.left, r.top, r.right, r.bottom))
+            return True
+
+        try:
+            user32.EnumWindows(_cb, 0)
+        finally:
+            if prev:
+                try:
+                    user32.SetThreadDpiAwarenessContext(ctypes.c_void_p(prev))
+                except (AttributeError, OSError):
+                    pass
+        return rects
+    except Exception:
+        return []
+
+
+def mask_rects(img: Any, rects: list[tuple[int, int, int, int]], origin: tuple[int, int] = (0, 0)) -> Any:
+    """スクショの上で rects（画面座標）を塗りつぶす。origin はスクショの左上が画面のどこか。"""
+    if not rects:
+        return img
+    from PIL import ImageDraw  # type: ignore
+
+    draw = ImageDraw.Draw(img)
+    ox, oy = origin
+    for left, top, right, bottom in rects:
+        box = (max(0, left - ox), max(0, top - oy), min(img.width, right - ox), min(img.height, bottom - oy))
+        if box[2] > box[0] and box[3] > box[1]:
+            draw.rectangle(box, fill=(18, 14, 24))
+    return img
+
+
+def _capture_desktop_png_readonly(
+    max_width: int = 1024, mask_keywords: Optional[list[str]] = None
+) -> Optional[tuple[str, bytes]]:
+    """読み取り専用で1枚だけ軽量PNGキャプチャを取る（PILが無い環境では静かに省略）。
+
+    mask_keywords に当たるウィンドウ（TTL 本体）は写さない：縮める前に塗りつぶしてから渡す。
+    """
     if sys.platform != "win32":
         return None
     try:
         from PIL import ImageGrab  # type: ignore
 
-        img = ImageGrab.grab(all_screens=False)
+        img = ImageGrab.grab(all_screens=False)  # 主モニター（左上が画面座標の 0,0）
+        img = mask_rects(img, _window_rects_readonly(list(mask_keywords or [])))
         if img.width > max_width:
             ratio = max_width / float(img.width)
             img = img.resize((max_width, max(1, int(img.height * ratio))))
@@ -126,14 +203,26 @@ def _capture_desktop_png_readonly(max_width: int = 1024) -> Optional[tuple[str, 
 
 
 def default_desktop_observer(cfg: dict[str, Any]) -> dict[str, Any]:
-    """GamersEYE 読み取り専用スナップショット（ウィンドウ一覧＋任意で1枚PNG）。"""
+    """GamersEYE 読み取り専用スナップショット（ウィンドウ一覧＋任意で1枚PNG。TTL 本体は塗りつぶす）。"""
     titles = _list_visible_windows_readonly(list(cfg.get("ignore_window_keywords") or []))
     images: list[tuple[str, bytes]] = []
     if cfg.get("gamerseye_capture_image", True):
-        shot = _capture_desktop_png_readonly()
+        shot = _capture_desktop_png_readonly(mask_keywords=list(cfg.get("mask_window_keywords") or []))
         if shot is not None:
             images.append(shot)
     return {"titles": titles, "images": images}
+
+
+def _format_peek_logs(rooms: list[dict[str, Any]]) -> str:
+    blocks = []
+    for r in rooms:
+        lines = [str(x) for x in (r.get("lines") or []) if str(x).strip()]
+        if not lines:
+            continue
+        who = "、".join(str(m) for m in (r.get("members") or []))
+        head = f"『{r.get('room', '?')}』" + (f"（{who}）" if who else "")
+        blocks.append(head + "\n" + "\n".join(f"  {ln}" for ln in lines))
+    return "\n".join(blocks)
 
 
 def _joined_user_text(messages: list[dict[str, Any]]) -> str:
@@ -172,6 +261,7 @@ class IrohaEventsExtension:
         self.observer = observer or default_desktop_observer
         self.now_fn = now_fn
         self.rng = rng or random.Random()
+        self._logs_fn: Optional[Callable[..., list[dict[str, Any]]]] = None
 
     def _cfg(self) -> dict[str, Any]:
         return _load_config(self.config_path)
@@ -182,6 +272,7 @@ class IrohaEventsExtension:
         if ctx.get("speaker") != "nanakiba_iroha":
             return {}
         cfg = self._cfg()
+        self._logs_fn = ctx.get("read_room_logs") if callable(ctx.get("read_room_logs")) else None
         state = dict(ctx.get("state") or {})
         room_kind = str(ctx.get("room_kind") or "private")
         is_hb = bool(ctx.get("is_heartbeat"))
@@ -449,6 +540,23 @@ class IrohaEventsExtension:
         images = list(obs.get("images") or [])
         hit = _find_jealous_hit(titles, list(cfg.get("jealous_keywords") or []))
         titles_summary = " / ".join(titles[:8]) if titles else "（ウィンドウタイトル取得なし）"
+        # TTL の画面は覗かない。他の子との会話は TTL の記録から「覗いたことにして」読む
+        logs_text = ""
+        if cfg.get("peek_logs_enabled", True) and self._logs_fn is not None:
+            try:
+                rooms = self._logs_fn(
+                    max_rooms=int(cfg.get("peek_logs_max_rooms", 3)),
+                    per_room=int(cfg.get("peek_logs_per_room", 6)),
+                    hours=float(cfg.get("peek_logs_hours", 24)),
+                ) or []
+            except Exception:
+                rooms = []
+            logs_text = _format_peek_logs(list(rooms))
+        logs_note = (
+            "- TTL の画面そのものは見えない（写していない）。代わりに、ついでに覗けた他の子との最近の会話ログ：\n"
+            + logs_text + "\n"
+            if logs_text else ""
+        )
 
         if hit:
             pending = {
@@ -469,6 +577,7 @@ class IrohaEventsExtension:
                 "prompt_note": (
                     "【イベント発動：GamersEYE 視覚観測 ➔ 浮気検知！】\n"
                     f"- 四男兄貴の『GamersEYE』（読み取り専用）で画面を覗いたら、気になる画面『{hit}』が見えてしまった。\n"
+                    + logs_note +
                     "- テキスト制約：『♡』『！』『♪』を全封印。イタズラ半分だったのに急に胸がチクッとして短く拗ねる（例：『画面、見えちゃったんだけど。浮気したでしょ……ばか。』の方向性、文頭『……』は禁止、1〜2文・30〜70字）。\n"
                     "- 慰められるまで機嫌を直さない。"
                 ),
@@ -490,7 +599,8 @@ class IrohaEventsExtension:
                 "【イベント発動：GamersEYE 視覚観測（読み取り専用）】\n"
                 f"- 四男兄貴の『GamersEYE』（Tusk_basic_skills の視覚スキル・見るだけ安全版）で画面を1回だけ覗いた。\n"
                 f"- 観測できた画面タイトル：{titles_summary}\n"
-                "- 分岐A：もし添付画像やタイトルに他の女の子・VTuber・えっちなゲーム・別AIの気配を見つけたら、行頭に [EV: jealous] と [MODE: jealous_sulk] を付け、『♡』『！』『♪』を全封印して短く拗ねる（「浮気したでしょ……ばか。」の方向性）。\n"
+                + logs_note +
+                "- 分岐A：もし添付画像・タイトル・会話ログに他の女の子・VTuber・えっちなゲーム・別AIの気配（ほかの子と仲良くしてる様子も含む）を見つけたら、行頭に [EV: jealous] と [MODE: jealous_sulk] を付け、『♡』『！』『♪』を全封印して短く拗ねる（「浮気したでしょ……ばか。」の方向性）。\n"
                 "- 分岐B：普通の作業画面だったら、行頭に [EV: peek_ok] を付け、「四男兄貴から『眼』借りて覗いてみたけど、ちゃんと作業してるじゃん♪」のノリで軽く褒めつつ GamersEYE（Tusk_basic_skills）を自然に一言紹介する。\n"
                 "- どちらも 1〜2文・30〜70字、一人称は『私』または『いろは』。"
             ),
