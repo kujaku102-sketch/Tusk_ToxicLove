@@ -65,6 +65,9 @@ class Kernel:
     def __init__(self, paths: Optional[Paths] = None, settings: Optional[Settings] = None):
         self.paths = paths or Paths.resolve()
         self.paths.ensure()
+        from . import secret_guard
+
+        secret_guard.protect(self.paths.user_data)  # 設定・記憶・拡張の置き場は AI のツールから触らせない
         errors.configure(self.paths.issue_log)
         from . import usage_log
 
@@ -282,9 +285,16 @@ class Kernel:
     def add_workspace(self, name: str, path: str) -> dict[str, str]:
         if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_-]{0,31}", name or ""):
             raise ValueError(f"ワークスペースの名前は英数字・_・- だけ: {name}")
+        from . import secret_guard
+
         p = Path(path).expanduser()
         if not p.is_absolute():
             raise ValueError(f"絶対パスで: {path}")
+        r = p.resolve()
+        if r == Path(r.anchor) or r == Path.home().resolve():
+            raise ValueError(f"ドライブやホームのまるごとはワークスペースにしない: {path}")
+        if secret_guard.overlaps_protected(r):
+            raise ValueError(f"TTL の設定と記憶の置き場と重なる場所はワークスペースにしない: {path}")
         p.mkdir(parents=True, exist_ok=True)
         conf = dict(self.settings.get("workspaces") or {})
         conf[name] = str(p)

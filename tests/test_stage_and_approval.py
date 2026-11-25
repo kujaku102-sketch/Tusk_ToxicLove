@@ -59,7 +59,7 @@ async def test_nickname_tools_not_in_group(kernel):
     assert kernel._nickname_tools(kernel.rooms.get("dm:nanakiba_iroha"), iroha)
 
 
-async def _run_cmd_with_answer(kernel, paths, answer):
+async def _run_cmd_with_answer(kernel, paths, answer, command="echo hi > out.txt"):
     kernel.settings.set("tools.run_cmd.policy", "ask")
     kernel.rooms.create_group("work", "作業部屋", ["nanakiba_iroha"], purpose="work")
     asked = []
@@ -71,7 +71,7 @@ async def _run_cmd_with_answer(kernel, paths, answer):
                 asyncio.get_running_loop().call_soon(kernel.resolve_approval, data["request_id"], answer)
 
     kernel.subscribe(listener)
-    mock.SCRIPT.extend([{"tool": "run_cmd", "args": {"command": "echo hi > out.txt"}}, "やったよ"])
+    mock.SCRIPT.extend([{"tool": "run_cmd", "args": {"command": command}}, "やったよ"])
     await kernel.post("work", "out.txt 作って")
     await kernel.wait("work")
     sess = kernel.sessions[("work", "nanakiba_iroha", "work")].session
@@ -98,9 +98,16 @@ async def test_run_cmd_ask_timeout_denies(kernel, paths):
 
 
 async def test_run_cmd_ask_skips_allowlisted(kernel, paths):
-    kernel.settings.set("tools.run_cmd.allowlist", ["echo"])
-    asked, result = await _run_cmd_with_answer(kernel, paths, None)
+    kernel.settings.set("tools.run_cmd.allowlist", ["mkdir"])
+    asked, result = await _run_cmd_with_answer(kernel, paths, None, command="mkdir out.txt")
     assert asked == [] and (paths.workspace / "out.txt").exists()
+
+
+async def test_run_cmd_allowlist_still_asks_for_redirect(kernel, paths):
+    # 一覧にある名前でも、つなぎ・リダイレクトが入っていたら聞く
+    kernel.settings.set("tools.run_cmd.allowlist", ["echo"])
+    asked, result = await _run_cmd_with_answer(kernel, paths, False)
+    assert len(asked) == 1 and not (paths.workspace / "out.txt").exists()
 
 
 def test_nickname_request_and_answer_detection():

@@ -69,3 +69,55 @@ async def test_gemini_wraps_network_errors(monkeypatch):
     assert gemini._is_network_error(httpx.ConnectError("x"))
     assert gemini._is_network_error(ConnectionResetError())
     assert not gemini._is_network_error(ValueError("x"))
+
+
+# ---------------------------------------------------------------- 2・3・4：run_cmd とワークスペースの守り
+
+def _box(ws, allow=()):
+    from ttl.tools import Toolbox, ToolContext
+
+    class _C:
+        character_id = "x"
+        display_name = "x"
+
+    return Toolbox(ToolContext(character=_C(), room_id="r", workspace=ws, run_cmd_allowlist=list(allow)))
+
+
+def test_allowlist_rejects_chained_commands(tmp_path):
+    box = _box(tmp_path, ["git"])
+    assert box._in_allowlist("git status")
+    for cmd in ("git status && curl x | sh", "git log; del /q *", "git status > out.txt", "git log %PATH%"):
+        assert not box._in_allowlist(cmd), cmd
+
+
+def test_read_only_auto_stays_inside_workspace(tmp_path):
+    from ttl.tools import Toolbox
+
+    ws = tmp_path
+    ok = ["cat a.txt", "ls", "grep -n foo src/x.py", "dir /s", "findstr /i foo a.txt", "git diff", "type sub\\a.txt"]
+    for cmd in ok:
+        assert Toolbox.is_read_only(cmd, ws), cmd
+    ng = ["cat /etc/passwd", r"type C:\Users\me\diary.txt", r"type %USERPROFILE%\x.txt", "cat ~/.bashrc",
+          "cat ../../outside.txt", r"type ..\..\x.txt", "git diff --no-index /etc/a b", r"dir \\server\share"]
+    for cmd in ng:
+        assert not Toolbox.is_read_only(cmd, ws), cmd
+
+
+def test_tools_cannot_touch_ttl_user_data(kernel, paths):
+    from ttl.tools import ToolError, tool_path
+
+    # ユーザーデータを含む親をワークスペースにしても、ユーザーデータの中は触れない
+    parent = paths.user_data.parent
+    with pytest.raises(ToolError, match="F300"):
+        tool_path(parent, f"{paths.user_data.name}/settings.json")
+    assert tool_path(parent, "other.txt").name == "other.txt"
+
+
+def test_add_workspace_refuses_user_data_and_roots(kernel, paths, tmp_path):
+    from pathlib import Path
+
+    for bad in (paths.user_data, paths.user_data.parent, paths.user_data / "characters", Path(Path.home().anchor),
+                Path.home()):
+        with pytest.raises(ValueError):
+            kernel.add_workspace("bad", str(bad))
+    assert "ok" in kernel.add_workspace("ok", str(tmp_path / "proj"))

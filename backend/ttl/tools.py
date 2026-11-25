@@ -294,10 +294,38 @@ def safe_path(workspace: Path, rel: str) -> Path:
     return target
 
 
+_WIN_ABS = re.compile(r"^(?:[A-Za-z]:|\\\\|//)")
+_WIN_FLAG = re.compile(r"^/[A-Za-z?](?::.*)?$")
+
+
+def _arg_inside(workspace: Path, arg: str) -> bool:
+    """コマンドの引数（--opt=値 の値も）がワークスペースの外を指していないか。パスでない語はそのまま通す。"""
+    if _WIN_FLAG.match(arg):  # dir /s、findstr /i /c:"…" などの Windows の切り替え
+        return True
+    val = arg.split("=", 1)[1] if arg.startswith("-") and "=" in arg else arg
+    if arg.startswith("-") and "=" not in arg:
+        return True
+    if not val:
+        return True
+    if val.startswith("~") or _WIN_ABS.match(val) or val.startswith("/") or val.startswith("\\"):
+        return False
+    norm = val.replace("\\", "/")
+    if ".." in norm.split("/"):
+        try:
+            tool_path(workspace, norm)
+        except ToolError:
+            return False
+    return True
+
+
 def tool_path(workspace: Path, rel: str) -> Path:
     """AI のツールが触るパス。ワークスペースの外は F042、中でも秘密の場所は F300。"""
     target = safe_path(workspace, rel)
     root = workspace.resolve()
+    guarded = secret_guard.protected_hit(target)
+    if guarded:
+        errors.minor("M303", "tools", "path", rel, "ttl_user_data")
+        raise ToolError(f"F300 secret_path_denied: TTL の設定と記憶の置き場は触らない（{rel}）")
     hit = secret_guard.denied_reason(target.relative_to(root)) if target != root else None
     if hit:
         errors.minor("M303", "tools", "path", rel, f"secret:{hit}")
@@ -673,6 +701,9 @@ class Toolbox:
     # ---- コマンド
 
     def _in_allowlist(self, command: str) -> bool:
+        """一覧の名前で始まるコマンド。つなぎ（; && |）・リダイレクト・展開が入っていたら一覧扱いにしない（聞く）。"""
+        if any(ch in SHELL_META or ch == "%" for ch in command):
+            return False
         try:
             head = shlex.split(command)[0]
         except (ValueError, IndexError):
@@ -680,9 +711,12 @@ class Toolbox:
         return any(fnmatch.fnmatch(head, pat) or fnmatch.fnmatch(command, pat) for pat in self.ctx.run_cmd_allowlist)
 
     @staticmethod
-    def is_read_only(command: str) -> bool:
-        """読むだけのコマンドか。つなぎ（; && |）・リダイレクト・展開が1文字でもあれば違う扱い。"""
-        if not command.strip() or any(ch in SHELL_META for ch in command):
+    def is_read_only(command: str, workspace: Optional[Path] = None) -> bool:
+        """読むだけのコマンドか。つなぎ（; && |）・リダイレクト・展開が1文字でもあれば違う扱い。
+
+        workspace を渡すと、引数のパスがワークスペースの外（絶対パス・..・~・%VAR%）を指すものも違う扱い（聞く）。
+        """
+        if not command.strip() or any(ch in SHELL_META or ch == "%" for ch in command):
             return False
         if secret_guard.command_mentions_secret(command):
             return False
@@ -690,6 +724,13 @@ class Toolbox:
             parts = shlex.split(command)
         except ValueError:
             return False
+        if workspace is not None:
+            try:  # 円記号を消さないように、パスの確かめは posix=False で割る
+                raw = [t.strip("\"'") for t in shlex.split(command, posix=False)[1:]]
+            except ValueError:
+                return False
+            if not all(_arg_inside(workspace, t) for t in raw):
+                return False
         head = parts[0].lower()
         if head.endswith(".exe"):
             head = head[:-4]
@@ -711,7 +752,7 @@ class Toolbox:
             return True
         elif self._in_allowlist(command):
             return True
-        elif policy == "ask" and self.ctx.run_cmd_read_only_auto and self.is_read_only(command):
+        elif policy == "ask" and self.ctx.run_cmd_read_only_auto and self.is_read_only(command, self.ctx.workspace):
             return True
         if (policy == "ask" or secret) and self.ctx.request_approval is not None:
             payload = {
