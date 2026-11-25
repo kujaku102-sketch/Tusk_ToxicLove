@@ -116,8 +116,8 @@ async def test_kernel_persists_delta_emotion_and_state_across_turns(kernel):
     st1 = memory.load_state(iroha)
     assert st1["voice_emotion"]["joy"] == 0.75 and st1["voice_emotion"]["sorrow"] == 0.05
     assert abs(st1["combat_focus"] - 0.60) < 1e-4
-    # 0.50 + 0.01 (on_user_input) + 0.08 (delta) = 0.59
-    assert abs(st1["affection"] - 0.59) < 1e-4
+    # 0.50 + 0.01 (on_user_input) + 0.05 (タグは1発言 ±0.05 まで。+0.08 は 0.05 に切る) = 0.56
+    assert abs(st1["affection"] - 0.56) < 1e-4
     # 0.80 - 0.30 (reset_on_input) - 0.40 (delta) = 0.10
     assert abs(st1["anxiety"] - 0.10) < 1e-4
 
@@ -125,5 +125,33 @@ async def test_kernel_persists_delta_emotion_and_state_across_turns(kernel):
     await kernel.wait("dm:nanakiba_iroha")
     st2 = memory.load_state(iroha)
     assert st2["voice_emotion"]["joy"] == 1.0  # 0.75 + 0.50 -> 1.0 clamp01
-    # 0.59 + 0.01 - 0.12 = 0.48（会話次第で下がることもできる）
-    assert abs(st2["affection"] - 0.48) < 1e-4
+    # 0.56 + 0.01 - 0.05（-0.12 は 0.05 に切る）= 0.52（会話次第で下がることもできる）
+    assert abs(st2["affection"] - 0.52) < 1e-4
+
+
+def test_affection_tag_is_limited_and_never_set_directly():
+    from ttl.surface import Shaper
+
+    got: list = []
+
+    def mk(**kw):
+        return Shaper(room_id="dm:x", turn_id="t", speaker="x", speaker_name="X", mode="default", modes={},
+                      on_state_delta=lambda d: got.append(dict(d)), **kw)
+
+    # = の直接指定は捨てる（ほかの状態値はそのまま）
+    s = mk()
+    s.feed("[STATE: affection=1.0, anxiety=0.2]好きにしたよ。\n")
+    s.finish()
+    assert got == [{"anxiety": ("=", 0.2)}]
+    # 1発言の合計で ±0.05 まで（2回目の +0.03 は残り 0.02 だけ）
+    got.clear()
+    s = mk()
+    s.feed("[STATE: affection+0.03]うれしい。\n[STATE: affection+0.03]もっと。\n[STATE: affection+0.5]ずっと。\n")
+    s.finish()
+    assert [d.get("affection") for d in got] == [("+", 0.03), ("+", 0.02)]
+    # 好感度の段階が OFF のキャラはタグで動かさない
+    got.clear()
+    s = mk(affection_tags=False)
+    s.feed("[STATE: affection+0.03, boredom-0.1]ふーん。\n")
+    s.finish()
+    assert got == [{"boredom": ("-", 0.1)}]
