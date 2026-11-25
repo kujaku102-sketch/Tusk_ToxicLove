@@ -854,6 +854,10 @@ def create_app(kernel: Kernel) -> Starlette:
                 queue.put_nowait({"id": mid, "ok": False, "error": exc.code, "marker": exc.marker})
             except (KeyError, ValueError, OSError, TypeError) as exc:
                 queue.put_nowait({"id": mid, "ok": False, "error": "M040", "detail": str(exc)})
+            except Exception as exc:  # 想定外でも接続は切らない（切ると画面の操作が全部止まる）
+                errors.minor("M040", "server", "dispatch", str(msg.get("cmd") or "-")[:60], repr(exc)[:200])
+                queue.put_nowait({"id": mid, "ok": False, "error": "M040",
+                                  "detail": f"{type(exc).__name__}: {exc}"[:300]})
 
         pumper = asyncio.create_task(pump())
         background: set[asyncio.Task] = set()

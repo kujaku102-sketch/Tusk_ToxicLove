@@ -121,3 +121,18 @@ def test_add_workspace_refuses_user_data_and_roots(kernel, paths, tmp_path):
         with pytest.raises(ValueError):
             kernel.add_workspace("bad", str(bad))
     assert "ok" in kernel.add_workspace("ok", str(tmp_path / "proj"))
+
+
+# ---------------------------------------------------------------- 6：画面の接続
+
+def test_ws_survives_unexpected_error(kernel):
+    from starlette.testclient import TestClient
+
+    from ttl.server import create_app
+
+    with TestClient(create_app(kernel)) as client, client.websocket_connect("/ws") as ws:
+        ws.send_json({"id": 1, "cmd": "distill.run", "args": {"character_id": None}})
+        r = ws.receive_json()
+        assert r["id"] == 1 and r["ok"] is False and r["error"] == "M040"
+        ws.send_json({"id": 2, "cmd": "room.list", "args": {}})
+        assert ws.receive_json()["ok"] is True
