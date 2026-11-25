@@ -106,6 +106,10 @@ class Kernel:
         self.changes = ChangeStore(self.paths.runtime / "changes",
                                    keep_turns=int(self.settings.get("changes.keep_turns", 300)),
                                    max_file_bytes=int(self.settings.get("changes.max_file_kb", 2048)) * 1024)
+        from .origins import OriginStore
+
+        # ファイルを作った会話窓（右画面の一覧で、横にルームのアイコンを出す）
+        self.origins = OriginStore(self.paths.runtime / "origins.json")
         self.ext = ExtensionHost(self.paths.extensions, [])
         self.session_stores: dict[tuple[str, str], context.SessionStore] = {}
         self.last_assembled: dict[tuple[str, str], context.AssembledContext] = {}
@@ -1007,8 +1011,16 @@ class Kernel:
                     memory.apply_state_deltas(char, ops)
                 if after_res.get("mode"):
                     memory.set_mode(char, after_res["mode"])
+            if toolbox.changes is not None:
+                ws_root = self.workspace_for(room)
+                for rel in toolbox.changes.created:  # run_cmd で増えた分も（ツールの分は Toolbox が先に付けている）
+                    self.origins.mark(ws_root, rel, room.room_id, char.character_id)
+                for rel in toolbox.changes.removed:
+                    if not (ws_root / rel).exists():
+                        self.origins.drop(ws_root, rel)
             if touched:
                 self.emit("changes.turn", {"room_id": room.room_id, "turn_id": turn_id})
+            if touched or toolbox.used_write_tool:  # 控えを切っていても、書いたら一覧を読み直させる
                 self.emit("workspace.changed", {"room_id": room.room_id, "turn_id": turn_id})
             self.surface.write({"type": "turn_end", "room_id": room.room_id, "turn_id": turn_id, "reason": reason})
             if run:
@@ -1073,7 +1085,8 @@ class Kernel:
             image_enabled=bool(self.settings.get("tools.image.enabled", True)),
             image_model=str(self.settings.get("tools.image.model") or "gemini-3.1-flash-image"),
             reminders=self.reminders if self.settings.get("reminders.enabled", True) else None,
-            on_console_output=lambda payload: self.emit("console.output", payload),
+            on_console=self.emit,
+            origins=self.origins,
         )
         return Toolbox(ctx)
 
@@ -1431,6 +1444,18 @@ def _force_tool(tools: list[Any], new_msgs: list[dict[str, Any]], state: dict[st
     return None
 
 
+def _one_line(v: Any) -> str:
+    return " ".join(str(v if v is not None else "").split()).replace("]", ")")[:160]
+
+
+def _fence(body: str) -> str:
+    """囲みの ``` を、中身に出てくる一番長い ` の並びより長くする（出力に ``` が入っていても閉じない）。"""
+    import re as _re
+
+    longest = max((len(m) for m in _re.findall(r"`+", body)), default=0)
+    return "`" * max(3, longest + 1)
+
+
 def _format_attachment(a: dict[str, Any]) -> str:
     """添付をプロンプト用の文字にする。選択範囲メンション（docs/spec/07）・ファイル・画像。"""
     kind = a.get("kind")
@@ -1443,6 +1468,18 @@ def _format_attachment(a: dict[str, Any]) -> str:
     if kind == "audio":
         sec = int(float(a.get("seconds") or 0))
         return f"\n\n[🎤 {sec // 60}:{sec % 60:02d}]"
+    if kind == "console":
+        body = str(a.get("text") or "")[-6000:]
+        fence = _fence(body)
+        return (f"\n\n[💻 $ {_one_line(a.get('command'))} · {_one_line(a.get('exit_code'))}]"
+                f"（cwd={_one_line(a.get('cwd') or '.')}）\n{fence}text\n{body}\n{fence}")
+    if kind == "grep":
+        hits = [h for h in (a.get("hits") or []) if isinstance(h, dict)][:60]
+        body = "\n".join(f"{h.get('path', '?')}:{h.get('line', '?')}: {str(h.get('text') or '')[:200]}" for h in hits)
+        fence = _fence(body)
+        more = "+" if a.get("truncated") else ""
+        return (f"\n\n[🔍 {_one_line(a.get('query'))} · {len(hits)}{more}]（中身は read_artifact で読める）"
+                f"\n{fence}text\n{body}\n{fence}")
     if kind != "selection":
         return ""
     path = a.get("path", "?")

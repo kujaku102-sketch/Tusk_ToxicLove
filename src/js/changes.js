@@ -52,6 +52,7 @@ function changeChip(it) {
 // ------------------------------------------------------------ 画面
 
 async function openChanges(turnId) {
+  chg.git = false;
   chg.conflicts = [];
   $("ch-err").textContent = "";
   if (!(await reloadTurn(turnId))) return;
@@ -72,8 +73,33 @@ async function reloadTurn(turnId) {
   return true;
 }
 
+// git：最後のコミット（HEAD）と今。ファイルの木の git の印・枝のバッジから開く。戻すボタンは出さない
+async function openGitChanges(path) {
+  chg.git = true;
+  chg.conflicts = [];
+  $("ch-err").textContent = "";
+  let res;
+  try { res = await Core.call("workspace.git_status", { workspace: state.wsName }); }
+  catch (e) { setFileState("error", e.message); return; }
+  const files = (res.entries || []).map((e) => ({
+    path: e.path, state: "git", status: e.status,
+    created: /\?|A/.test(e.status), deleted: /D/.test(e.status),
+  }));
+  if (!files.length) return;
+  chg.cur = { git: true, branch: (res.branch || "").split("...")[0], files };
+  renderChangeHead();
+  renderChangeList();
+  $("dlg-changes").showModal();
+  await showChange((files.find((f) => f.path === path) || files[0]).path);
+}
+
 function renderChangeHead() {
   const it = chg.cur;
+  $("ch-revert").hidden = !!it.git;
+  if (it.git) {
+    $("ch-who").replaceChildren(icon("branch"), el("span", null, it.branch || "HEAD"));
+    return;
+  }
   $("ch-who").replaceChildren(avatar(it.speaker, charName(it.speaker), "xs"), el("span", null, fmtTime(it.ts)));
   const btn = $("ch-revert");
   const force = chg.conflicts.length > 0;
@@ -92,6 +118,7 @@ function renderChangeList() {
     li.title = f.path;
     const mark = el("i", "ch-kind" + (f.created ? " add" : f.deleted ? " del" : ""));
     li.append(mark, el("span", "mg-name", baseName(f.path)));
+    if (f.status) li.append(el("span", "git-st" + (f.status.includes("?") ? " untracked" : ""), f.status));
     const st = STATE_ICON[f.state];
     if (st) { const s = icon(st[0], "st"); li.title = `${f.path}\n${st[1]}`; li.append(s); }
     // 1つだけ戻す（戻せる時だけ、上に乗せた時に出る）
@@ -112,7 +139,11 @@ async function showChange(path) {
   renderChangeList();
   $("ch-path").textContent = path;
   let d;
-  try { d = await Core.call("changes.show", { turn_id: chg.cur.turn_id, path }); }
+  try {
+    d = chg.cur.git
+      ? await Core.call("workspace.git_diff", { workspace: state.wsName, path })
+      : await Core.call("changes.show", { turn_id: chg.cur.turn_id, path });
+  }
   catch (e) { $("ch-err").textContent = e.message; return; }
   if (chg.path !== path) return;
   const box = $("ch-diff");
@@ -183,7 +214,7 @@ function afterRevert() {
 function setupChanges() {
   $("ch-close").onclick = () => $("dlg-changes").close();
   $("ch-revert").onclick = () => revertChanges(null);
-  $("dlg-changes").addEventListener("close", () => { chg.conflicts = []; });
+  $("dlg-changes").addEventListener("close", () => { chg.conflicts = []; chg.git = false; $("ch-revert").hidden = false; });
 }
 
 setupChanges();

@@ -20,6 +20,7 @@ import os
 import re
 import shlex
 import subprocess
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Awaitable, Callable, Optional
@@ -273,7 +274,9 @@ class ToolContext:
     web_fetch_max_chars: int = 20_000
     reminders: Any = None  # reminders.ReminderStore（無ければ set_reminder は出さない）
     pipes: Any = None  # toxic_pipes.ToxicPipes（remember / read_memory）
-    on_console_output: Optional[Callable[[dict[str, Any]], None]] = None
+    # 右画面のコンソールへ（"console.start" / "console.chunk" / "console.output", 中身）
+    on_console: Optional[Callable[[str, dict[str, Any]], None]] = None
+    origins: Any = None  # origins.OriginStore（作ったファイルに、作った会話窓を控える）
 
 
 class ToolError(Exception):
@@ -407,9 +410,11 @@ class Toolbox:
             self.used_write_tool = True
             fn = self._tracked(call.name, fn)
         try:
+            pre = self._origin_before(call)
             result = fn(**call.args)
             if asyncio.iscoroutine(result):
                 result = await result
+            self._origin_after(call, pre)
             if isinstance(result, tuple):  # (文, 画像) を返すツール
                 text, images = result
                 return ToolResult(call.call_id, call.name, self._redact(call.name, str(text)), images=list(images))
@@ -420,6 +425,39 @@ class Toolbox:
             return ToolResult(call.call_id, call.name, f"引数が違う: {exc}", True)
         except OSError as exc:
             return ToolResult(call.call_id, call.name, f"ファイル操作に失敗: {exc}", True)
+
+    # ---- 作った会話窓の控え（origins.py）。失敗したツールの分は付けない
+
+    def _origin_rel(self, rel: Any) -> Optional[str]:
+        try:
+            return _rel(self.ctx.workspace, safe_path(self.ctx.workspace, str(rel)))
+        except (ToolError, ValueError):
+            return None
+
+    def _origin_before(self, call: ToolCall) -> Optional[dict[str, Any]]:
+        if self.ctx.origins is None or call.name not in ("write_artifact", "move_artifact", "delete_artifact",
+                                                         "generate_image"):
+            return None
+        rel = self._origin_rel(call.args.get("path")) if call.args.get("path") else None
+        if not rel:
+            return None
+        return {"rel": rel, "existed": (self.ctx.workspace / rel).exists(),
+                "new": self._origin_rel(call.args.get("new_path")) if call.args.get("new_path") else None}
+
+    def _origin_after(self, call: ToolCall, pre: Optional[dict[str, Any]]) -> None:
+        if not pre:
+            return
+        store, ws, me = self.ctx.origins, self.ctx.workspace, self.ctx.character.character_id
+        try:
+            if call.name == "delete_artifact":
+                store.drop(ws, pre["rel"])
+            elif call.name == "move_artifact" and pre["new"]:
+                store.move(ws, pre["rel"], pre["new"])
+                store.mark(ws, pre["new"], self.ctx.room_id, me)
+            elif not pre["existed"] and (ws / pre["rel"]).exists():
+                store.mark(ws, pre["rel"], self.ctx.room_id, me)
+        except OSError:
+            pass
 
     @staticmethod
     def _redact(tool: str, text: str) -> str:
@@ -693,42 +731,37 @@ class Toolbox:
                 raise ToolError(f"ユーザーが実行を断った（または返事がなかった）: {command}")
             raise ToolError(f"run_cmd は今の設定（{self.ctx.run_cmd_policy}）では実行できない: {command}")
         timeout = int(timeout_sec or self.ctx.run_cmd_timeout)
+        from . import console
 
-        popen_kw: dict[str, Any] = {}
-        if os.name == "nt":
-            popen_kw["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
-        else:
-            popen_kw["start_new_session"] = True  # ■ で子・孫プロセスごと止められるように
-        proc = subprocess.Popen(
-            command, shell=True, cwd=str(wd), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            stdin=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace", env=secret_guard.child_env(self.ctx.run_cmd_pass_env), **popen_kw,
-        )
+        exec_id = console.new_id()
+        emit = self.ctx.on_console
+        rel_cwd = _rel(self.ctx.workspace, wd) or "."
+        head = {"id": exec_id, "room_id": self.ctx.room_id, "source": "agent",
+                "speaker": self.ctx.character.character_id, "speaker_name": self.ctx.character.display_name,
+                "command": command, "cwd": rel_cwd}
+        proc = console.popen(command, str(wd), secret_guard.child_env(self.ctx.run_cmd_pass_env))
+        if emit:
+            emit("console.start", {**head, "ts": time.time()})
+        on_chunk = (lambda stream, text: emit("console.chunk", {"id": exec_id, "stream": stream, "text": text})) \
+            if emit else None
         try:
-            stdout, stderr = await asyncio.to_thread(proc.communicate, timeout=timeout)
-        except subprocess.TimeoutExpired:
-            _kill_tree(proc)
-            await asyncio.to_thread(proc.communicate)
-            raise ToolError(f"{timeout} 秒で止めた: {command}")
+            stdout, stderr, timed_out, stopped = await console.run(proc, exec_id=exec_id, timeout=timeout,
+                                                                   on_chunk=on_chunk)
         except asyncio.CancelledError:
-            _kill_tree(proc)  # ■（cancel）：待つのをやめるだけでなく、コマンド自体も止める
+            if emit:
+                emit("console.output", {**head, "exit_code": -1, "stopped": True, "ts": time.time()})
             raise
-        if self.ctx.on_console_output:
-            import time as _time
-
-            clean_out, _ = secret_guard.redact(stdout or "")
-            clean_err, _ = secret_guard.redact(stderr or "")
-            self.ctx.on_console_output({
-                "room_id": self.ctx.room_id,
-                "source": "agent",
-                "speaker": self.ctx.character.character_id,
-                "speaker_name": self.ctx.character.display_name,
-                "command": command,
-                "cwd": _rel(self.ctx.workspace, wd) or ".",
-                "exit_code": int(proc.returncode or 0),
-                "stdout": clean_out[:20_000],
-                "stderr": clean_err[:20_000],
-                "ts": _time.time(),
-            })
+        if emit:
+            clean_out, _ = secret_guard.redact(stdout)
+            clean_err, _ = secret_guard.redact(stderr)
+            emit("console.output", {**head, "exit_code": -1 if timed_out or stopped else int(proc.returncode or 0),
+                                    "timed_out": timed_out, "stopped": stopped,
+                                    "stdout": console.tail(clean_out), "stderr": console.tail(clean_err),
+                                    "ts": time.time()})
+        if timed_out:
+            raise ToolError(f"{timeout} 秒で止めた: {command}")
+        if stopped:
+            raise ToolError(f"ユーザーが ■ で止めた: {command}")
         out = f"exit={proc.returncode}\n--- stdout ---\n{stdout}\n--- stderr ---\n{stderr}"
         return _truncate(out, MAX_OUTPUT_CHARS)
 
@@ -812,18 +845,7 @@ class Toolbox:
 
 
 def _kill_tree(proc: subprocess.Popen) -> None:
-    """run_cmd のプロセスを、子・孫ごと止める。もう終わっていたら何もしない。"""
-    if proc.poll() is not None:
-        return
-    try:
-        if os.name == "nt":
-            subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True)
-        else:
-            import signal
+    """run_cmd のプロセスを、子・孫ごと止める（console.kill_tree と同じ）。"""
+    from .console import kill_tree
 
-            os.killpg(proc.pid, signal.SIGKILL)
-    except (OSError, ProcessLookupError):
-        try:
-            proc.kill()
-        except OSError:
-            pass
+    kill_tree(proc)

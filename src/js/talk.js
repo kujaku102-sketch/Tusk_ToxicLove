@@ -114,13 +114,14 @@ function mentionName(cid) {
 // ------------------------------------------------------------ 吹き出し
 
 // 履歴の本文には選択範囲メンションが「[📌 path:Ls-Le] + コード」の形で入っているので、見出しだけ取り出す
+// コンソールの出力は「[💻 $ cmd · 0] + 囲み」、検索のヒットは「[🔍 語 · 12] + 囲み」（囲みは ``` 以上の長さ）
 // ファイルの添付は「[📎 path]（…）」、画像は「[🖼 名前]」、声は「[🎤 0:12]」の1行
-const ATT_RE = /\n*\[📌 ([^\]\n]+)\][^\n]*\n```[^\n]*\n[\s\S]*?\n```|\n*\[(📎|🖼|🎤) ([^\]\n]+)\][^\n]*/g;
-const ATT_KIND = { "📎": "file", "🖼": "image", "🎤": "audio" };
+const ATT_RE = /\n*\[(📌|💻|🔍) ([^\]\n]+)\][^\n]*\n(`{3,})[^\n]*\n[\s\S]*?\n\3|\n*\[(📎|🖼|🎤) ([^\]\n]+)\][^\n]*/g;
+const ATT_KIND = { "📌": "selection", "💻": "console", "🔍": "grep", "📎": "file", "🖼": "image", "🎤": "audio" };
 function splitAttachments(text) {
   const atts = [];
-  const body = (text || "").replace(ATT_RE, (_, head, mark, name) => {
-    atts.push(head ? { kind: "selection", head } : { kind: ATT_KIND[mark], head: name });
+  const body = (text || "").replace(ATT_RE, (_, m1, h1, _f, m2, h2) => {
+    atts.push(m1 ? { kind: ATT_KIND[m1], head: h1 } : { kind: ATT_KIND[m2], head: h2 });
     return "";
   }).trim();
   return { body, atts };
@@ -129,8 +130,14 @@ function splitAttachments(text) {
 function attLink(att) {
   const a = el("button", "att");
   const head = att.head;
-  a.append(icon({ file: "clip", image: "image", audio: "mic" }[att.kind] || "pin"), el("span", null, head));
+  a.append(icon({ file: "clip", image: "image", audio: "mic", console: "terminal", grep: "search" }[att.kind] || "pin"),
+    el("span", null, head));
   if (att.kind === "audio") return playable(a, att.url);
+  if (att.kind === "console") { a.onclick = () => showSide("console"); return a; }
+  if (att.kind === "grep") {
+    a.onclick = () => { showSide("artifact"); setGrep(true, head.replace(/ · \d+\+?$/, "")); };
+    return a;
+  }
   if (att.kind === "image" && !att.path) { a.disabled = true; return a; }  // 貼り付けた画像はファイルが無い
   const m = /^(.*?)(?::L(\d+)-L(\d+))?$/.exec(att.path || head);
   a.onclick = () => openFile(m[1], m[2] ? { start_line: +m[2], end_line: +m[3] } : null);
@@ -304,6 +311,8 @@ function autoGrow() {
 
 function chipLabel(a) {
   if (a.kind === "selection") return `${a.path}:L${a.start_line}-L${a.end_line}`;
+  if (a.kind === "console") return `$ ${a.command} · ${a.exit_code}`;
+  if (a.kind === "grep") return `${a.query} · ${a.hits.length}${a.truncated ? "+" : ""}`;
   return a.path || a.name || "";
 }
 
@@ -322,9 +331,12 @@ function renderChips() {
   box.replaceChildren();
   state.attachments.forEach((a, i) => {
     const c = el("span", "mchip" + (a.kind === "image" ? " img" : ""));
-    if (a.kind === "selection") {
-      c.title = a.text.length > 300 ? a.text.slice(0, 300) + "…" : a.text;
-      c.append(icon("pin"), el("span", null, chipLabel(a)));
+    if (a.kind === "selection" || a.kind === "console") {
+      c.title = a.text.length > 300 ? a.text.slice(-300) : a.text;
+      c.append(icon(a.kind === "console" ? "terminal" : "pin"), el("span", null, chipLabel(a)));
+    } else if (a.kind === "grep") {
+      c.title = a.hits.slice(0, 12).map((h) => `${h.path}:${h.line}`).join("\n");
+      c.append(icon("search"), el("span", null, chipLabel(a)));
     } else if (a.kind === "image") {
       c.title = chipLabel(a);
       const img = document.createElement("img");
@@ -350,6 +362,28 @@ function mention() {
   state.attachments.push({
     kind: "selection", path: editor.path, start_line: sel.start_line, end_line: sel.end_line,
     language: languageOf(editor.path), text: sel.text,
+  });
+  renderChips();
+  $("text").focus();
+}
+
+// コンソールの出力・検索のヒットを、入力欄のチップにする（キャラにそのまま見せる）
+const ATTACH_TEXT_MAX = 6000;
+function attachConsole(e) {
+  const both = [e.out, e.err ? (e.out ? "\n" : "") + e.err : ""].join("");
+  state.attachments.push({
+    kind: "console", command: e.command || "", cwd: e.cwd || ".",
+    exit_code: e.running ? "…" : e.stopped ? "■" : e.exit_code,
+    text: both.length > ATTACH_TEXT_MAX ? "…" + both.slice(-ATTACH_TEXT_MAX) : both,
+  });
+  renderChips();
+  $("text").focus();
+}
+
+function attachGrep(query, hits, truncated) {
+  state.attachments.push({
+    kind: "grep", query, truncated: !!truncated || hits.length > 60,
+    hits: hits.slice(0, 60).map((h) => ({ path: h.path, line: h.line, text: h.text })),
   });
   renderChips();
   $("text").focus();

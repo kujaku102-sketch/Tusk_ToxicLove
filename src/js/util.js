@@ -14,6 +14,8 @@ const state = {
   attachments: [],           // 入力欄に付いている選択範囲メンション（docs/spec/07）
   marks: new Map(),          // room_id -> [{ts, node}] 画面だけの印（履歴から描き直しても消えないよう時刻で差し込む）
   files: [],
+  dirs: [],
+  origins: {},
   wsRoot: "",
   talkScreen: null,
   wsName: null,              // 右画面のファイル一覧が見ているワークスペース（ルームの workspace）
