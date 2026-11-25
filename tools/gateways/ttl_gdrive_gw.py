@@ -171,7 +171,6 @@ def execute_gdrive_action(
 
 def main(argv: Optional[list[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="TTL isolated Google Drive gateway")
-    parser.add_argument("--policy", help="Path to gateway policy JSON (or set TTL_GATEWAY_POLICY)")
     parser.add_argument("action", choices=["list", "search", "download", "upload"])
     parser.add_argument("--folder", required=True)
     parser.add_argument("--query", default="")
@@ -181,7 +180,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser.add_argument("--src", default="")
     args = parser.parse_args(argv)
     try:
-        policy = load_policy(args.policy)
+        policy = load_policy()
         res = execute_gdrive_action(
             policy,
             args.action,

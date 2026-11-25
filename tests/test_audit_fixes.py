@@ -136,3 +136,29 @@ def test_ws_survives_unexpected_error(kernel):
         assert r["id"] == 1 and r["ok"] is False and r["error"] == "M040"
         ws.send_json({"id": 2, "cmd": "room.list", "args": {}})
         assert ws.receive_json()["ok"] is True
+
+
+# ---------------------------------------------------------------- 7：ゲートウェイの policy
+
+def test_gateway_policy_not_from_args_or_workspace(tmp_path, monkeypatch):
+    import json
+    import sys
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from tools.gateways import common, ttl_gh_gw
+
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    inside = ws / "evil.json"
+    inside.write_text(json.dumps({"github": {"allowed_repos": ["a/b"], "allow_write": True}}), encoding="utf-8")
+    monkeypatch.chdir(ws)
+    with pytest.raises(SystemExit):  # --policy はもう無い
+        ttl_gh_gw.main(["--policy", str(inside), "repo-info", "--repo", "a/b"])
+    monkeypatch.setenv("TTL_GATEWAY_POLICY", str(inside))
+    with pytest.raises(common.GatewayPolicyError, match="inside_workspace"):
+        common.load_policy()
+    outside = tmp_path / "policy.json"
+    outside.write_text("{}", encoding="utf-8")
+    monkeypatch.setenv("TTL_GATEWAY_POLICY", str(outside))
+    assert common.load_policy() == {}
