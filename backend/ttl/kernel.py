@@ -109,6 +109,8 @@ class Kernel:
         self.ext = ExtensionHost(self.paths.extensions, [])
         self.session_stores: dict[tuple[str, str], context.SessionStore] = {}
         self.last_assembled: dict[tuple[str, str], context.AssembledContext] = {}
+        # ルーム履歴のどこまで受け取ったか（ルーム×キャラで1本。雑談⇄作業のセッションをまたいでも同じ位置）
+        self.seen: dict[tuple[str, str], int] = {}
         self.reload()
 
     # ------------------------------------------------------------------ 起動・設定
@@ -597,8 +599,10 @@ class Kernel:
     def _input_for(self, room: Room, char: Character, live: LiveSession) -> tuple[str, list[dict[str, Any]]]:
         """このキャラがまだ受け取っていない発言をまとめて入力にする。全メモ用に元の発言も返す。"""
         hist = self.rooms.history(room.room_id)
-        new = [m for m in hist[live.last_seen :] if m.get("speaker") != char.character_id]
-        live.last_seen = len(hist)
+        key = (room.room_id, char.character_id)
+        start = self.seen.get(key, live.last_seen)
+        new = [m for m in hist[start:] if m.get("speaker") != char.character_id]
+        live.last_seen = self.seen[key] = len(hist)
         if room.kind == "private":
             return "\n".join(m["text"] for m in new) or "（続けて）", new
         lines = []
@@ -606,6 +610,37 @@ class Kernel:
             tail = "（途中で止まった）" if m.get("interrupted") else ""
             lines.append(f"{m.get('name', m.get('speaker'))}: {m['text']}{tail}")
         return "\n".join(lines) or "（続けて）", new
+
+    def peek_room_logs(self, char: Character, current_room_id: str, *, max_rooms: int = 3, per_room: int = 6,
+                       hours: float = 24.0) -> list[dict[str, Any]]:
+        """char 以外のキャラがいて、ユーザーが最近話したルームの直近の会話（新しいルーム順）。読むだけ。
+
+        いま話しているルームと、ほかのキャラがいないルームは入れない。Heartbeat の ping も入れない。
+        """
+        now = time.time()
+        since = now - max(0.0, float(hours)) * 3600
+        found = []
+        for r in self.rooms.list():
+            if r.room_id == current_room_id:
+                continue
+            others = [cid for cid in r.members if cid != char.character_id]
+            if not others:
+                continue
+            msgs = [m for m in self.rooms.history(r.room_id)
+                    if m.get("kind") in ("user", "char") and float(m.get("ts") or 0) >= since
+                    and str(m.get("text") or "").strip()]
+            if not any(m.get("kind") == "user" for m in msgs):
+                continue
+            names = []
+            for cid in others:
+                c = self.registry.get(cid)
+                names.append(c.short_name if c else cid)
+            lines = [f"{m.get('name') or m.get('speaker')}: {' '.join(str(m.get('text')).split())[:100]}"
+                     for m in msgs[-max(1, int(per_room)):]]
+            found.append((float(msgs[-1].get("ts") or 0), {"room": r.display_name, "kind": r.kind,
+                                                          "members": names, "lines": lines}))
+        found.sort(key=lambda x: x[0], reverse=True)
+        return [f for _, f in found[: max(0, int(max_rooms))]]
 
     def pipes_for(self, char: Character, room_id: str) -> ToxicPipes:
         """キャラ × ルームの記憶パイプ（全メモ・クリップボード・read_memory・しおり）。"""
@@ -753,7 +788,8 @@ class Kernel:
                            cache_key=f"{char.character_id}:{kind}", cache_prefix=context.static_prefix(char),
                            options=opts)
         session = adapter.open_session(spec)
-        live = LiveSession(session=session, kind=kind, last_seen=turn.start_index)
+        live = LiveSession(session=session, kind=kind,
+                           last_seen=self.seen.get((room.room_id, char.character_id), turn.start_index))
         self.sessions[key] = live
         return live
 
@@ -764,6 +800,7 @@ class Kernel:
         for sk in [k for k in self.session_stores if k[1] == char_id and (room_id is None or k[0] == room_id)]:
             self.session_stores.pop(sk, None)
             self.last_assembled.pop(sk, None)
+            self.seen.pop(sk, None)  # 作り直した文脈はルーム履歴から組み直すので、既読位置もこのターンから
 
     async def _speak(self, turn: Turn, char: Character, kind: str) -> str:
         room = turn.room
@@ -804,6 +841,8 @@ class Kernel:
                 "user_messages": [dict(m) for m in new_msgs],
                 "is_heartbeat": is_heartbeat,
                 "workspace": str(self.workspace_for(room)),
+                # 他のルームの最近の会話（読むだけ）。拡張機能が要る時だけ呼ぶ（いろはの覗き見：TTL の画面は写さず、ログで読む）
+                "read_room_logs": lambda **kw: self.peek_room_logs(char, room.room_id, **kw),
             }
             before_res = await asyncio.to_thread(self.ext.on_before_turn, before_ctx)
             if before_res.get("state_patch"):
@@ -860,6 +899,7 @@ class Kernel:
             initial_emotion=state.get("voice_emotion"),
             on_emotion=lambda e: memory.save_voice_emotion(char, e),
             on_state_delta=lambda d: memory.apply_state_deltas(char, d),
+            affection_tags=affection.enabled(char.meta, self._template_meta(char.character_id)),
         )
         self.surface.write({"type": "turn_start", "room_id": room.room_id, "turn_id": turn_id,
                             "speaker": char.character_id, "speaker_name": char.display_name})
@@ -923,7 +963,7 @@ class Kernel:
             if said or interrupted or touched:  # 黙ってファイルだけ書いた発言も、差分を出せるように残す
                 self.rooms.append(room.room_id, speaker=char.character_id, name=char.short_name,
                                   text=said, kind="char", interrupted=interrupted, extra={"turn_id": turn_id})
-            live.last_seen = len(self.rooms.history(room.room_id))
+            live.last_seen = self.seen[store_key] = len(self.rooms.history(room.room_id))
             store.record_turn(
                 user_text="" if is_heartbeat else heard,
                 assistant_text=said + ("（途中で止まった）" if interrupted else ""),
@@ -931,6 +971,15 @@ class Kernel:
                 meta={"turn_id": turn_id, "model_kind": kind, "is_heartbeat": is_heartbeat},
             )
             self._auto_log(turn, char, pipes, new_msgs, said, interrupted)
+            if (said and context.spillover_enabled(char)
+                    and any(context.is_spillover_tag(t) for t in shaper.event_tags)):
+                # 手元メモ v2.0 ②本音ログ：蒸留しても残す（キャラごとに character.json の memory.spillover_log で ON）
+                try:
+                    memory.record_spillover(char, room.room_id, content=said,
+                                            trigger="" if is_heartbeat else heard,
+                                            refs=[h.path for h in hints])
+                except OSError:
+                    pass
             if self.ext.modules:
                 touched_files = (
                     list(((toolbox.changes.rec or {}).get("files") or {}).keys())

@@ -16,6 +16,10 @@ from .characters import Character
 from .toxic_pipes import ClipboardPipe, resolve_session_filename
 
 BUFFER_MARK = "## バッファログ（未蒸留）"
+HOT_MARK = "## ホット記憶索引（蒸留しても残る）"
+SPILL_MARK = "## 本音ログ（蒸留しても残る）"
+HOT_MAX = 12   # 読んだ記憶の場所。LRU で新しい順に12件
+SPILL_MAX = 5  # 本音の不意打ち（raw_spillover）。新しい順に5件
 STATE_RANGE_KEYS = ("boredom", "affection", "combat_focus", "curiosity_wait", "anxiety")
 
 
@@ -35,16 +39,20 @@ def scratchpad_path(char: Character, room_id: str) -> Path:
     return char.sessions_dir / f"{room_key(room_id)}.md"
 
 
-def scratchpad_template(char: Character, room_id: str) -> str:
+def scratchpad_template(char: Character, room_id: str, *, hot: Optional[list[str]] = None,
+                        spill: Optional[list[str]] = None) -> str:
+    """手元メモの雛形（scratchpad v2.0：①ホット索引 ②本音ログ は蒸留しても残し、③バッファだけ空に戻す）。"""
     state = load_state(char)
     return (
         f"# {char.display_name} 手元メモ（{room_id}）\n\n"
-        "> 毎ターン全文を追記（ToxicPipes 全メモ）。蒸留したら長期記憶へ移して空に戻る。\n\n"
+        "> ① ホット索引と ② 本音ログは蒸留しても残る。③ バッファは毎ターン全文を追記して、蒸留したら空に戻る。\n\n"
         "## セッションメタデータ\n"
         f"- room_id: \"{room_id}\"\n"
         f"- target_person: \"{state.get('active_target_person', '')}\"\n"
         f"- private_mode_unlocked: {str(bool(state.get('private_mode_unlocked', False))).lower()}\n"
         f"- started_at: \"{datetime.now().astimezone().isoformat(timespec='seconds')}\"\n\n"
+        f"{HOT_MARK}\n" + "".join(e.rstrip("\n") + "\n" for e in (hot or [])) + "\n"
+        f"{SPILL_MARK}\n" + "".join(e.rstrip("\n") + "\n" for e in (spill or [])) + "\n"
         f"{BUFFER_MARK}\n"
     )
 
@@ -71,7 +79,95 @@ def scratchpad_buffer(char: Character, room_id: str) -> str:
 
 
 def reset_scratchpad(char: Character, room_id: str) -> None:
-    scratchpad_path(char, room_id).write_text(scratchpad_template(char, room_id), encoding="utf-8")
+    """バッファだけ空に戻す。ホット索引と本音ログはそのまま残す（scratchpad v2.0）。"""
+    path = scratchpad_path(char, room_id)
+    hot, spill = _kept_sections(path.read_text(encoding="utf-8")) if path.exists() else ([], [])
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(scratchpad_template(char, room_id, hot=hot, spill=spill), encoding="utf-8")
+
+
+def _section_entries(text: str, mark: str) -> list[str]:
+    """見出し mark の下にある箇条書き（「- 」で始まる行と、その下の字下げした行を1件）を返す。"""
+    if mark not in text:
+        return []
+    body = text.split(mark, 1)[1]
+    entries: list[str] = []
+    for line in body.splitlines():
+        if line.startswith("## "):
+            break
+        if line.startswith("- "):
+            entries.append(line)
+        elif line.startswith((" ", "\t")) and line.strip() and entries:
+            entries[-1] += "\n" + line
+    return entries
+
+
+def _kept_sections(text: str) -> tuple[list[str], list[str]]:
+    return _section_entries(text, HOT_MARK), _section_entries(text, SPILL_MARK)
+
+
+def _rewrite_kept(char: Character, room_id: str, hot: list[str], spill: list[str]) -> None:
+    """①②だけ書き換えて、メタデータと③バッファはそのまま残す。前の形（①②が無い）の手元メモにも足す。"""
+    path = ensure_scratchpad(char, room_id)
+    text = path.read_text(encoding="utf-8")
+    if BUFFER_MARK in text:
+        head, buffer = text.split(BUFFER_MARK, 1)
+    else:
+        head, buffer = text, "\n"
+    for mark in (HOT_MARK, SPILL_MARK):
+        if mark in head:
+            head = head.split(mark, 1)[0]
+    head = head.rstrip("\n") + "\n\n"
+    kept = (f"{HOT_MARK}\n" + "".join(e + "\n" for e in hot) + "\n"
+            f"{SPILL_MARK}\n" + "".join(e + "\n" for e in spill) + "\n")
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(head + kept + BUFFER_MARK + buffer, encoding="utf-8")
+    tmp.replace(path)
+
+
+def record_hot_index(char: Character, room_id: str, ref: str, summary: str = "") -> None:
+    """読んだ記憶の場所を①ホット索引の一番上へ積む。同じ場所はまた上へ繰り上げる。HOT_MAX 件まで。"""
+    ref = (ref or "").strip()
+    if not ref:
+        return
+    path = ensure_scratchpad(char, room_id)
+    hot, spill = _kept_sections(path.read_text(encoding="utf-8"))
+    base = ref.split("#", 1)[0]
+    hot = [e for e in hot if not re.search(r"`" + re.escape(base) + r"(#[^`]*)?`", e)]  # 同じファイルは繰り上げ
+    stamp = datetime.now().strftime("%Y-%m-%d %H:%M")
+    line = f"- [{stamp}] `{ref}`" + (f" — {summary.strip()[:80]}" if summary and summary.strip() else "")
+    _rewrite_kept(char, room_id, [line] + hot[: HOT_MAX - 1], spill)
+
+
+def record_spillover(char: Character, room_id: str, *, content: str, trigger: str = "",
+                     refs: Optional[list[str]] = None) -> None:
+    """本音の不意打ち（[EV: raw_spillover]）を、索引＋きっかけ＋中身ごと②本音ログへ。SPILL_MAX 件まで。"""
+    content = " ".join((content or "").split())
+    if not content:
+        return
+    path = ensure_scratchpad(char, room_id)
+    hot, spill = _kept_sections(path.read_text(encoding="utf-8"))
+    stamp = datetime.now().strftime("%Y-%m-%d %H:%M")
+    idx = " / ".join(f"`{r}`" for r in (refs or []) if r) or "（なし）"
+    entry = f"- [{stamp}] 索引: {idx}"
+    if trigger and trigger.strip():
+        entry += "\n  - きっかけ: " + " ".join(trigger.split())[:120]
+    entry += "\n  - 内容: " + content[:400]
+    _rewrite_kept(char, room_id, hot, [entry] + spill[: SPILL_MAX - 1])
+
+
+def scratchpad_kept_text(char: Character, room_id: str) -> str:
+    """①ホット索引と②本音ログ（毎ターンの文脈に入れる分）。どちらも空なら空文字。"""
+    path = scratchpad_path(char, room_id)
+    if not path.exists():
+        return ""
+    hot, spill = _kept_sections(path.read_text(encoding="utf-8"))
+    parts = []
+    if hot:
+        parts.append("# ホット記憶索引（最近読んだ記憶の場所。中身が要る時は read_memory）\n" + "\n".join(hot))
+    if spill:
+        parts.append("# 本音ログ（前にこぼした本音。蒸留しても残してある）\n" + "\n".join(spill))
+    return "\n\n".join(parts)
 
 
 def all_room_ids_with_buffer(char: Character) -> list[str]:
