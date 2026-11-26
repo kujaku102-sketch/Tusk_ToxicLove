@@ -748,3 +748,22 @@ dialog.merge-dlg[open] { display: flex; flex-direction: column; }
 #ch-revert.redo { background: var(--ui-focus); }
 .char-info:focus { outline: none; }
 .char-info:focus-visible { outline: 2px solid var(--ui-focus); outline-offset: 2px; border-radius: 6px; }
+
+/* 左バーの同期（つないでない時は GitHub の印、つないだら回る矢印＋送っていない数） */
+.rail-btn.sync { position: relative; }
+.rail-btn.sync:not(.on) { opacity: .7; }
+.rail-btn.sync.on { color: var(--ui-ok); }
+.rail-btn.sync.err { color: var(--ui-danger); }
+.rail-btn.sync b { position: absolute; top: 3px; right: 3px; min-width: 15px; height: 15px; border-radius: 8px; background: var(--ui-focus); color: #fff; font-size: 10px; line-height: 15px; padding: 0 3px; font-style: normal; }
+.rail-btn.sync b:empty { display: none; }
+
+/* トークの上のモデル札（押すとキャラの設定） */
+.model-chip { display: inline-flex; align-items: center; gap: 5px; height: 26px; max-width: 180px; padding: 0 10px; border: 1px solid rgba(255, 255, 255, .45); border-radius: 13px; background: rgba(0, 0, 0, .12); color: var(--talk-head-text); font-size: 11px; cursor: pointer; flex: none; }
+.model-chip:hover { background: rgba(255, 255, 255, .22); }
+.model-chip .mono { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.model-chip .brand-g, .model-chip .brand-c { color: var(--talk-head-text); }
+
+/* キャラの設定：モデル ID を打つ欄・キーへの近道 */
+.ce-typed { flex: 1; min-width: 0; height: 30px; padding: 0 8px; border: 1px solid var(--ui-focus); border-radius: 6px; background: var(--ui-panel); color: var(--ui-text); font-size: 12px; margin: 0 !important; }
+.ce-keylink { display: inline-flex; align-items: center; gap: 4px; border: 0; background: none; color: var(--ui-danger); font-size: 11px; padding: 0; cursor: pointer; }
+.ce-keylink .ic { width: 13px; height: 13px; }
