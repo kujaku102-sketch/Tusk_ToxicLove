@@ -203,6 +203,7 @@ async function renderChars() {
         await Core.call(box.checked ? "character.enable" : "character.disable", { character_id: c.character_id });
         await renderChars();
         await refreshRooms();
+        renderModelChip();
         if (!roomOf(state.current) && state.rooms[0]) selectRoom(state.rooms[0].room_id);
         else renderRooms();
       } catch (e) { box.checked = !box.checked; sw.title = e.message; }
@@ -237,11 +238,13 @@ async function openCharEdit(cid) {
 
 function ceChar() { return state.chars.find((c) => c.character_id === ce.id); }
 
-// value は "adapter|model"。一覧に無い今のモデルも残す
+// value は "adapter|model"。一覧に無い今のモデルも残す。一覧が取れなくても「✎」で ID を打てる
+const OTHER = "~other";
 function fillModelSelect(sel, models, adapter, model, withSame) {
   sel.replaceChildren();
   if (withSame) sel.append(new Option("= Chat", ""));
   const groups = Object.entries(models || {});
+  for (const a of Object.keys(ADAPTER_NAMES)) if (!groups.some(([x]) => x === a)) groups.push([a, { models: [], error: "none" }]);
   if (!groups.some(([a, r]) => a === adapter && r.models.includes(model)) && model) {
     groups.push([adapter, { models: [model], error: null }]);
   }
@@ -254,9 +257,42 @@ function fillModelSelect(sel, models, adapter, model, withSame) {
       seen.add(m);
       og.append(new Option(m, `${a}|${m}`));
     }
-    if (og.children.length) sel.append(og);
+    og.append(new Option("✎", `${a}|${OTHER}`));
+    sel.append(og);
   }
   sel.value = model ? `${adapter}|${model}` : "";
+  sel.dataset.prev = sel.value;
+}
+
+// 「✎」を選んだら、その場で ID を打つ欄に変える（Enter で確定、Esc で戻る）
+function modelTyping(sel) {
+  const [a, m] = [sel.value.slice(0, sel.value.indexOf("|")), sel.value.slice(sel.value.indexOf("|") + 1)];
+  if (m !== OTHER) { sel.dataset.prev = sel.value; syncBrands(); return; }
+  const inp = el("input", "ce-typed mono");
+  inp.placeholder = a === "anthropic" ? "claude-…" : "gemini-…";
+  inp.autocomplete = "off";
+  let fin = false;
+  const done = (ok) => {
+    if (fin) return;
+    fin = true;
+    const v = inp.value.trim();
+    if (ok && v) {
+      const og = [...sel.querySelectorAll("optgroup")].find((g) => g.label === (ADAPTER_NAMES[a] || a));
+      const o = new Option(v, `${a}|${v}`);
+      og.insertBefore(o, og.lastChild);
+      sel.value = o.value;
+      sel.dataset.prev = o.value;
+    } else sel.value = sel.dataset.prev || "";
+    inp.replaceWith(sel);
+    syncBrands();
+  };
+  inp.onkeydown = (e) => {
+    if (e.key === "Enter") { e.preventDefault(); done(true); }
+    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); done(false); }
+  };
+  inp.onblur = () => done(true);
+  sel.replaceWith(inp);
+  inp.focus();
 }
 
 function syncBrands() {
@@ -283,8 +319,20 @@ async function fillCharEdit(refresh) {
   fillModelSelect(f.chat, models, c.adapter_chat || c.adapter, c.model_chat, false);
   fillModelSelect(f.work, models, c.adapter_work || c.adapter, sameWork ? "" : c.model_work, true);
   syncBrands();
+  f.chat.onchange = () => modelTyping(f.chat);
+  f.work.onchange = () => modelTyping(f.work);
   const bad = Object.entries(models).filter(([, r]) => r.error).map(([a]) => ADAPTER_NAMES[a] || a);
-  $("ce-model-note").textContent = bad.length ? `${bad.join("・")}：一覧なし（キー？）` : "";
+  const note = $("ce-model-note");
+  note.replaceChildren();
+  if (bad.length) {
+    // 一覧が取れない＝たいていキー。押すと設定のキーへ
+    const k = el("button", "ce-keylink");
+    k.type = "button";
+    k.append(icon("key"), el("span", null, bad.join("・")));
+    k.title = "キー";
+    k.onclick = () => { $("dlg-chars").close(); openSettings("keys"); };
+    note.append(k);
+  }
   // 場所
   f.workspace.replaceChildren(...Object.keys(roots).map((n) => new Option(n === "default" ? "既定" : n, n)));
   if (!(c.workspace in roots)) f.workspace.append(new Option(c.workspace, c.workspace));
@@ -345,8 +393,39 @@ async function saveCharEdit(ev) {
       await refreshRooms();
     }
     await renderChars();
+    renderModelChip();
     showCharForm(null);
   } catch (e) { $("ce-err").textContent = e.message; }
+}
+
+// ------------------------------------------------------------ トークの上のモデル札（押すとそのキャラの設定）
+
+function shortModel(m) { return String(m || "").replace(/^(models\/)?(gemini-|claude-)/, ""); }
+
+function renderModelChip() {
+  const b = $("btn-model");
+  const r = roomOf(state.current);
+  if (!b || !r) return;
+  const cids = r.kind === "private" ? [r.members[0]] : r.members;
+  const cs = cids.map((id) => state.chars.find((c) => c.character_id === id)).filter(Boolean);
+  b.hidden = !cs.length;
+  if (!cs.length) return;
+  b.replaceChildren();
+  // 部屋が作業寄りなら Work、それ以外は Chat の方を出す
+  const kind = r.model === "work" || r.purpose === "work" ? "work" : "chat";
+  const pick = (c) => ({ a: c["adapter_" + kind] || c.adapter_chat || c.adapter, m: c["model_" + kind] || c.model_chat || "" });
+  if (cs.length === 1) {
+    const { a, m } = pick(cs[0]);
+    b.append(brand(a), el("span", "mono", shortModel(m)));
+    b.title = `Chat: ${cs[0].model_chat || ""}\nWork: ${cs[0].model_work || cs[0].model_chat || ""}`;
+  } else {
+    for (const c of cs) b.append(brand(pick(c).a));
+    b.title = cs.map((c) => `${c.display_name}: ${pick(c).m}`).join("\n");
+  }
+  b.onclick = async () => {
+    await openChars();
+    if (cs.length === 1) openCharEdit(cs[0].character_id);
+  };
 }
 
 function showCharForm(which) {
@@ -579,19 +658,22 @@ async function loadMemory() {
     sync.append(icon("sync"));
     sync.onclick = async () => {
       sync.classList.add("spin");
-      try { await Core.call("memory.sync"); flash(head, "ok"); } catch (e) { $("mem-err").textContent = e.message; }
+      try { await Core.call("memory.sync"); flash(head, "ok"); } catch (e) { $("mem-err").textContent = memErr(e.message); }
       sync.classList.remove("spin");
       loadMemory();
+      refreshSyncBtn();
     };
     const off = el("button", "icon");
     off.title = "ローカルだけにする";
     off.append(icon("ban"));
-    off.onclick = async () => { await setKey("memory.sync", "local"); loadMemory(); };
+    off.onclick = async () => { await setKey("memory.sync", "local"); loadMemory(); refreshSyncBtn(); };
     head.append(sync, off);
   }
   $("form-mem").hidden = !!on;
   $("mem-err").textContent = "";
   const f = $("form-mem").elements;
+  $("mem-create").hidden = !st.gh;
+  if (!st.gh) f.how.value = "remote";
   const syncPh = () => { f.value.placeholder = f.how.value === "remote" ? "https://github.com/<you>/ttl-memory.git" : "ttl-memory"; };
   for (const r of f.how) r.onchange = syncPh;
   syncPh();
@@ -607,9 +689,58 @@ async function initMemory(ev) {
   try {
     await Core.call("memory.init", f.get("how") === "remote" ? { remote: value } : { create: value });
     await loadMemory();
-  } catch (e) { $("mem-err").textContent = e.message; }
+    refreshSyncBtn();
+  } catch (e) { $("mem-err").textContent = memErr(e.message); }
   btn.disabled = false;
   btn.classList.remove("spin");
+}
+
+// 長い理由を短く（中身は title に残す）
+const MEM_ERR = [
+  ["gh_not_installed", "gh が無い。リポの URL でつないで"],
+  ["git_not_installed", "git が無い"],
+  ["remote_is_public", "公開リポはだめ"],
+  ["distribution_repo", "TTL 本体のリポはだめ"],
+  ["no_remote", "URL を入れて"],
+  [/Authentication failed|could not read Username|Permission denied|403/i, "GitHub にログインできてない"],
+  [/Could not resolve host|unable to access/i, "つながらない"],
+  [/Repository not found|not found/i, "リポが見つからない"],
+];
+function memErr(msg) {
+  const hit = MEM_ERR.find(([k]) => (k instanceof RegExp ? k.test(msg) : msg.includes(k)));
+  return hit ? hit[1] : msg;
+}
+
+// --- 左バーの同期ボタン。つないでなければ GitHub の設定へ、つないでいれば押すと今すぐ同期
+
+let memRail = null;
+async function refreshSyncBtn() {
+  const b = $("btn-sync");
+  try { memRail = await Core.call("memory.status"); } catch (_) { return; }
+  const on = memRail.sync === "github" && !!memRail.remote;
+  b.classList.toggle("on", on);
+  b.querySelector("use").setAttribute("href", on ? "#i-sync" : "#i-github");
+  $("sync-count").textContent = on && memRail.dirty ? String(memRail.dirty) : "";
+  if (!on) b.classList.remove("err");
+  if (!b.classList.contains("err")) b.title = on ? `同期 · ${memRail.remote}` : "GitHub";
+}
+
+async function railSync() {
+  const b = $("btn-sync");
+  if (!memRail || !(memRail.sync === "github" && memRail.remote)) { openSettings("memory"); return; }
+  if (b.classList.contains("spin")) return;
+  b.classList.add("spin");
+  try {
+    await Core.call("memory.sync");
+    b.classList.remove("err");
+    flash(b, "ok");
+  } catch (e) {
+    b.classList.add("err");
+    flash(b, "bad");
+    b.title = memErr(e.message);
+  }
+  b.classList.remove("spin");
+  refreshSyncBtn();
 }
 
 // --- 拡張機能
@@ -858,6 +989,10 @@ function setupPanels() {
   $("form-char").elements.character_id.addEventListener("input", syncNewAvatar);
 
   $("btn-settings").onclick = () => openSettings();
+  $("btn-sync").onclick = railSync;
+  $("btn-sync").oncontextmenu = (e) => { e.preventDefault(); openSettings("memory"); };
+  $("dlg-settings").addEventListener("close", () => refreshSyncBtn());
+  setInterval(() => { if (Core.ws) refreshSyncBtn(); }, 120000);
   $("set-close").onclick = () => $("dlg-settings").close();
   $("dlg-settings").addEventListener("close", endPreview);
   for (const b of document.querySelectorAll(".set-tabs [data-set]")) b.onclick = () => setTab(b.dataset.set);

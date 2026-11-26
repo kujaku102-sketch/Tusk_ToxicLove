@@ -78,6 +78,7 @@ async function selectRoom(roomId) {
   $("btn-distill").hidden = r.kind !== "private";
   renderReminderBell();
   renderMembers(r);
+  renderModelChip();
   renderRooms();
   renderBusy();
   store("room", roomId);

@@ -43,6 +43,7 @@ Core.onOpen = async () => {
     }
     refreshReminders();
     refreshMerge();
+    refreshSyncBtn();
   } catch (e) {
     console.warn("[TTL] 起動に失敗:", e);
   }
@@ -122,6 +123,7 @@ Core.onEvent = (ev, d) => {
     const s = el("span", null, charName(d.character_id));
     s.append(icon(d.ok ? "check" : "alert"));
     addSys(rid, "moon", s, d.ok ? "" : "error");
+    refreshSyncBtn();  // 蒸留で記憶が変わる（送っていない数が増える）
   } else if (ev === "notice") {
     addSys(null, null, d.line);
   } else if (ev === "artifact.open") {

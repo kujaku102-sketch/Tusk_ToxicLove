@@ -183,6 +183,16 @@ def test_legacy_root_remote_is_inherited(tmp_path):
     assert memsync.sync(root, "x")["iroha"]["result"] == "pushed"
 
 
+
+def test_status_says_whether_gh_is_there(tmp_path, monkeypatch):
+    # 画面は gh が無い時「リポを作る」を出さない
+    root = tmp_path / "chars"
+    make_char(root)
+    monkeypatch.setattr(memsync.shutil, "which", lambda name: None if name == "gh" else "/usr/bin/" + name)
+    assert memsync.status(root)["gh"] is False
+    monkeypatch.setattr(memsync.shutil, "which", lambda name: "/usr/bin/" + name)
+    assert memsync.status(root)["gh"] is True
+
 # ---------------------------------------------------------------- カーネル・CLI・API
 
 def test_cli_memory_init_and_git_toggle(paths, tmp_path, monkeypatch):

@@ -117,6 +117,7 @@ def status(root: Path, remote: Optional[str] = None, git: GitRunner = _git) -> d
         chars.append(c)
     legacy = (root / ".git").exists()
     return {"path": str(root), "remote": remote or legacy_remote(root, git), "git": memgit.available(),
+            "gh": bool(shutil.which("gh")),
             "chars": chars, "dirty": sum(c["dirty"] for c in chars if c["on"]),
             "is_repo": any(c["is_repo"] for c in chars), "legacy": legacy}
 
