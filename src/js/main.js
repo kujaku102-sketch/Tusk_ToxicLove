@@ -142,6 +142,8 @@ Core.onEvent = (ev, d) => {
     afterRevert();
   } else if (ev === "memory.conflicts") {
     refreshMerge();
+  } else if (ev === "memory.targets") {
+    refreshSyncBtn();
   } else if (ev === "ui_icons.changed") {
     applyUiIcons();
   } else if (ev === "room.updated" || ev === "room.deleted") {

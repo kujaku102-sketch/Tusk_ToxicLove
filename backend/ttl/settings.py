@@ -49,7 +49,8 @@ DEFAULTS: dict[str, Any] = {
                   "recent_input_guard_sec": 180, "global_cooldown_sec": 300,
                   # 全キャラ共通の上限・間隔。null は性格（preset）のまま。max_pings 0 は上限なし
                   "limits": {"max_pings": None, "min_gap_min": None, "min_idle_min": None}},
-    "memory": {"sync": "local", "remote": None, "git_interval_sec": 600,
+    # 同期先はキャラ・グループごと（ユーザーデータの memory_sync.json、memtargets.py）。ここには持たない
+    "memory": {"git_interval_sec": 600,
                # しおりの意味検索（埋め込み）。backend: auto（GEMINI_API_KEY があれば gemini、無くて fastembed が
                # 入っていれば local）/ gemini / local / off。min_score は null ならモデルごとの既定。
                # min_chars より短い発言（「うん」など）では埋め込みを呼ばない

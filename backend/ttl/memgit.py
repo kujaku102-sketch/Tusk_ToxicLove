@@ -34,6 +34,7 @@ GITIGNORE = """\
 # TTL 記憶の履歴。手元メモ（短期記憶）は端末ごとなので入れない
 focus_cache/sessions/
 focus_cache/session_scratchpad.md
+.sync_backups/
 *.tmp
 .DS_Store
 Thumbs.db

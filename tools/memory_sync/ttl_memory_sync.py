@@ -89,6 +89,10 @@ def run_sync(
             res = sync_github_character(char_id=cid, char_root=char_root, cfg=c_cfg, mode=mode, dry_run=dry_run)
         elif provider == "gdrive":
             res = sync_gdrive_character(char_id=cid, char_root=char_root, cfg=c_cfg, mode=mode, dry_run=dry_run)
+        elif provider == "drive":
+            # フォルダ（Drive のパソコン版など）は TTL 本体が送る（backend/ttl/memtargets.py）
+            results.append({"character_id": cid, "skipped": "ttl_core"})
+            continue
         else:
             raise ValueError(f"未対応の provider: {provider}（github / gdrive）")
         results.append(res)

@@ -570,10 +570,6 @@ dialog .set-body input:not([type=radio]):not([type=checkbox]):not([type=color]) 
 .mem-head.on { color: var(--ui-ok); }
 .mem-head .mono { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ui-text); font-size: 12px; }
 .mem-head .badge { background: var(--ui-warn); color: #fff; border-radius: 9px; font-size: 11px; padding: 0 6px; }
-.mem-init { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
-.mem-init .seg { margin: 0 !important; flex: none; width: 96px; }
-.mem-init input { flex: 1; margin: 0 !important; }
-.mem-init .primary { display: grid; place-items: center; padding: 7px 14px; }
 .ts-vars { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 6px 14px; margin-top: 14px; }
 .ts-var { display: flex; align-items: center; gap: 6px; font-size: 12px; }
 .ts-var > span { width: 118px; flex: none; color: var(--ui-dim); overflow: hidden; text-overflow: ellipsis; }
@@ -769,9 +765,27 @@ dialog.merge-dlg[open] { display: flex; flex-direction: column; }
 .ce-keylink .ic { width: 13px; height: 13px; }
 
 /* GitHub（記憶の保管庫）：つないだ後も URL を直せる・キャラごとに送る/送らない */
-.mem-head .mem-url { flex: 1; min-width: 0; margin: 0 !important; height: 30px; padding: 0 8px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--ui-text); font-size: 12px; }
-.mem-head .mem-url:hover, .mem-head .mem-url:focus { border-color: var(--ui-line); background: var(--ui-panel); outline: none; }
 .mem-chars { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
 .mem-char { display: flex; align-items: center; gap: 10px; padding: 6px 12px; border-radius: 8px; color: var(--ui-dim); font-size: 13px; }
 .mem-char.on { color: var(--ui-text); }
 .mem-char .badge { background: var(--ui-warn); color: #fff; border-radius: 9px; font-size: 11px; padding: 0 6px; }
+
+/* 記憶の同期先（キャラ・グループごと） */
+.sync-pick { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.sync-chip { display: inline-flex; align-items: center; gap: 6px; max-width: 220px; height: 26px; padding: 0 10px; border: 1px solid var(--ui-line); border-radius: 13px; background: transparent; color: var(--ui-dim); font-size: 12px; cursor: pointer; }
+.sync-chip .ic { width: 14px; height: 14px; flex: none; }
+.sync-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sync-chip:hover { border-color: var(--ui-dim); }
+.sync-chip.on { color: var(--ui-text); border-color: color-mix(in srgb, var(--ui-ok) 55%, transparent); }
+.sync-chip.on .ic { color: var(--ui-ok); }
+.sync-chip.err { border-color: var(--ui-danger); }
+.sync-chip.err .ic { color: var(--ui-danger); }
+.sync-edit { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; }
+.sync-edit .seg { margin: 0 !important; flex: none; width: 108px; }
+.sync-edit .seg span { padding: 4px 0; }
+.sync-edit .seg .ic { width: 14px; height: 14px; }
+.sync-edit input.mono { flex: 1; min-width: 240px; margin: 0 !important; height: 28px; font-size: 12px; }
+.mem-char .sync-pick { flex: 0 1 auto; }
+.mem-char:has(.sync-edit) .sync-pick, .mem-char:has(.sync-edit) .sync-edit { flex: 1; }
+#ce-sync, #rs-sync { display: flex; min-width: 0; }
+#ce-sync .sync-pick, #rs-sync .sync-pick { flex: 1; }

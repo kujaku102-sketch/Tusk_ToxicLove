@@ -6,14 +6,13 @@ distillation_rule.md の5ステップ ＋ 表面ログを切る ＋ 裏の git �
 
 from __future__ import annotations
 
-import asyncio
 import json
 import re
 import time
 from pathlib import Path
 from typing import Any, Optional
 
-from . import errors, memory, memsync
+from . import errors, memory
 from .adapters import SessionSpec, one_shot
 from .characters import Character
 
@@ -153,16 +152,25 @@ async def distill(kernel: Any, char: Character, room_id: str, *, reason: str = "
     # セッションは蒸留したら作り直す [C4]。記憶パイプも（しおりの索引・クリップの数を数え直す）
     await kernel.drop_sessions(char.character_id, room_id)
     kernel.drop_pipes(char.character_id)
-    # Step 7：裏の git に残して、github 設定なら送る [D5]
+    # Step 7：裏の git に残して、そのキャラ（とグループ）に同期先があれば送る [D5]
+    msg = f"memory(distill): {room_id} ({reason})"
     try:
-        await kernel.memory_commit(char, f"memory(distill): {room_id} ({reason})")
-        if kernel.settings.get("memory.sync") == "github" and kernel.memory_git_on(char):
-            await asyncio.to_thread(memsync.sync_char, char.root, f"memory(distill): {room_id} ({reason})",
-                                    remote=kernel.settings.get("memory.remote"))
-            kernel.emit_memory_conflicts()
+        await kernel.memory_commit(char, msg)
     except errors.TTLError as exc:
         exc.record()
         kernel.notice(exc.marker)
+    jobs = [("character", char.character_id)]
+    room = kernel.rooms.get(room_id)
+    if room is not None and room.kind == "group":
+        jobs.append(("group", room_id))
+    for scope, key in jobs:
+        try:
+            if kernel.memory_target(scope, key):
+                await kernel.memory_target_sync(scope, key, msg)
+        except errors.TTLError as exc:
+            kernel.notice(exc.marker)
+        except ValueError:
+            pass
     if failure is not None:
         raise failure
     return diary

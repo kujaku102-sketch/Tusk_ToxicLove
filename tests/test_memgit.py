@@ -195,23 +195,21 @@ def test_status_says_whether_gh_is_there(tmp_path, monkeypatch):
 
 # ---------------------------------------------------------------- カーネル・CLI・API
 
-def test_cli_memory_init_and_git_toggle(paths, tmp_path, monkeypatch):
+def test_cli_memory_target_and_git_toggle(paths, tmp_path):
     from ttl import characters as chars_mod
-    from ttl import cli
-    from ttl.settings import Settings
+    from ttl import cli, memtargets
 
     chars_mod.install_templates(paths.templates, paths.characters)
-    remote = bare(tmp_path)
-    monkeypatch.setattr(memsync, "github_visibility", lambda u: None)
+    drive = tmp_path / "drive"
+    drive.mkdir()
     assert cli.main(["memory", "git", "claude", "off"]) == 0
-    assert cli.main(["memory", "init", "--remote", str(remote)]) == 0
-    s = Settings(paths.settings_file)
-    assert s.get("memory.sync") == "github" and s.get("memory.remote") == str(remote)
-    assert "nanakiba_iroha" in git(remote, "branch") and "claude" not in git(remote, "branch")
+    assert cli.main(["memory", "target", "nanakiba_iroha", "drive", str(drive)]) == 0
+    assert memtargets.get_target(paths.user_data, "character", "nanakiba_iroha")["path"] == str(drive)
+    assert (drive / "nanakiba_iroha" / "focus_cache" / "state.json").is_file()
     assert cli.main(["memory", "status"]) == 0
     assert cli.main(["memory", "sync"]) == 0
-    assert cli.main(["memory", "off"]) == 0
-    assert Settings(paths.settings_file).get("memory.sync") == "local"
+    assert cli.main(["memory", "target", "nanakiba_iroha", "none"]) == 0
+    assert memtargets.get_target(paths.user_data, "character", "nanakiba_iroha") is None
 
 
 async def test_kernel_tick_commits_and_toggle(kernel):
