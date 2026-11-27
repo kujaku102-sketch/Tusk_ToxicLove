@@ -197,6 +197,19 @@ class Shaper:
             out["affection"] = ("+", step) if step > 0 else ("-", -step)
         return out
 
+    def apply_turn_voice(self, mode: Optional[str], emotion: Optional[dict[str, float]]) -> None:
+        """`<turn_meta>` の mode / voice を、このターンの次の言葉から乗せる（turn_meta.py）。
+
+        meta がこのターンの好感度の正本になるので、タグ（[STATE: affection+…]）では好感度を動かさない。
+        """
+        if mode:
+            self.mode = mode
+        norm = normalize_emotion(emotion)
+        if norm is not None:
+            self.emotion = norm
+            self.tag = None
+        self.affection_tags = False
+
     def feed(self, text: str) -> list[dict[str, Any]]:
         self.raw += text
         out: list[dict[str, Any]] = []

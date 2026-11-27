@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Optional
 
 from . import characters as chars_mod
-from . import actions, context, errors, memory
+from . import actions, context, errors, memory, turn_meta
 from .extensions import ExtensionHost
 from .adapters import AdapterRegistry, ProviderSession, SessionSpec
 from .characters import Character, CharacterRegistry
@@ -68,6 +68,8 @@ class Turn:
     audio: list[tuple[str, bytes]] = field(default_factory=list)  # ユーザーの声（🎤）。聞けるモデルにはそのまま渡す
     heard_text: Optional[str] = None  # 声を聞けないアダプタ用に文字にしたもの（1ターンに1回だけ起こす）
     user_msg_id: str = ""
+    # ユーザーの入力で退屈・待ちを戻す前の実効ステート（経過時間を反映。turn_meta の時計レイヤー）
+    pre_states: dict[str, dict[str, Any]] = field(default_factory=dict)
 
 
 class Kernel(RoomOps, CharOps, AttachOps, SpeakOps, MemorySyncOps, AutoOps):
@@ -308,12 +310,14 @@ class Kernel(RoomOps, CharOps, AttachOps, SpeakOps, MemorySyncOps, AutoOps):
         if body.lstrip().startswith("/work"):
             body = body.lstrip()[5:].lstrip()
         shown = (body + "".join(_format_attachment(a) for a in attachments)).strip()
+        pre_states: dict[str, dict[str, Any]] = {}
         if kind in ("user", "action"):
             # ユーザーからの入力：その部屋のキャラ全員の退屈・連投を戻す（ping とリマインダーは入力に数えない）
             self.last_user_input = time.time()
             for cid in room.members:
                 c = self.registry.get(cid)
                 if c is not None:
+                    pre_states[cid] = turn_meta.compute_elapsed_pre_state(memory.load_state(c))
                     memory.on_user_input(c, self._template_meta(cid))
         start = self.rooms.count(room_id)  # 通し番号（履歴の窓がずれても変わらない）
         user_msg = self.rooms.append(room_id, speaker="user", name=name or self._user_name(room), text=shown, kind=kind,
@@ -321,7 +325,8 @@ class Kernel(RoomOps, CharOps, AttachOps, SpeakOps, MemorySyncOps, AutoOps):
                                             **({"audio": len(audio)} if audio else {})} or None)
         kind_model = self._model_kind(room, text, attachments)
         responders = [target] if target else self.responders(room, body, mentions)
-        turn = Turn(room=room, start_index=start, images=images, audio=audio, user_msg_id=user_msg["id"])
+        turn = Turn(room=room, start_index=start, images=images, audio=audio, user_msg_id=user_msg["id"],
+                    pre_states=pre_states)
         task = asyncio.create_task(self._run(turn, responders, kind_model, body))
         self.runs[room_id] = RoomRun(task=task)
         task.add_done_callback(lambda t, rid=room_id: self._finish_run(rid, t))

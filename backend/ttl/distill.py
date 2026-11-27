@@ -98,6 +98,10 @@ async def distill(kernel: Any, char: Character, room_id: str, *, reason: str = "
     最後に今の手元メモを蒸留する。1本ずつなので、途中で失敗しても済んだ分は済んだまま残る。
     """
     keep_raw = bool(kernel.settings.get("distill.keep_raw", True))
+    try:
+        keep_recent = max(0, int(kernel.settings.get("distill.keep_recent_turns", memory.RECENT_MAX)))
+    except (TypeError, ValueError):
+        keep_recent = memory.RECENT_MAX
     clips = memory.clipboard_entries(char)
     diary: Optional[Path] = None
     failure: Optional[errors.TTLError] = None
@@ -122,10 +126,11 @@ async def distill(kernel: Any, char: Character, room_id: str, *, reason: str = "
                 diary = _write(char, room_id, data)
                 # Step 5：手元メモを初期テンプレートへ（生ログは distilled として退避に残す）。
                 # 昇格したクリップボードも空に戻す（ToxicPipes Phase 2）
+                # v2.1：最後の3往復（distill.keep_recent_turns）は日時つきで残して、再開の一言目につなぐ
                 if keep_raw:
-                    memory.archive_scratchpad(char, room_id, status=memory.ARCHIVE_DISTILLED)
+                    memory.archive_scratchpad(char, room_id, status=memory.ARCHIVE_DISTILLED, keep_recent=keep_recent)
                 else:
-                    memory.reset_scratchpad(char, room_id)
+                    memory.reset_scratchpad(char, room_id, keep_recent=keep_recent)
                 clips = _promote_clips(char, clips)
             except OSError as exc:
                 raise errors.TTLError("F221", "distill", "write", str(exc)) from exc

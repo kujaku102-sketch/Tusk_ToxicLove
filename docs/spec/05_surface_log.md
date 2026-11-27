@@ -74,6 +74,18 @@ flowchart LR
 | `attachment` | コード・表・URL を抜いた時 | `turn_id`, `kind`（`code` / `table` / `link`）, `path?`, `preview` |
 | `room_change` | ユーザーが表示ルームを切り替えた時（画面が `room.focus` を送る） | `room_id`, `members[]`。立ち絵の出し入れ用 |
 | `cut` | 蒸留でログを切る直前 | `reason: "distilled"` |
+| `turn_state` | `<turn_meta>` を読めた瞬間（そのターンの最初の `speech` より前） | `turn_id`, `speaker`, `mode`, `voice_emotion`。立ち絵・読み上げ拡張はここで声色を替えてよい。本心（`inner`）・判定（`gate`）・メモ（`tone_note`）は入れない |
+
+### `<turn_meta>` の抜き取り（v4.1、`backend/ttl/turn_meta.py`）
+
+モデルは話す前に `<turn_meta>{inner, gate, mode, delta, voice, t13, tone_note}</turn_meta>` を出す（ON のキャラだけ規約を入れる）。
+カーネルは ① の前で **ON/OFF に関わらず必ず** これを抜き取り、残りの言葉だけを ①〜④ に流す。拡張の `on_raw_text` にも抜いた後の言葉しか渡さない。
+
+* チャンク境界で割れていても、``` で囲まれていても、前に一言ある（「はい！<turn_meta>…」）・ツールの後にもう一度出る、のどれでも中身は出ない。
+* 言葉は待たずに流す。`<` や ``` で終わる時だけ、タグの書きかけかもしれない分（最大で「```lang\n<turn_meta」）を次まで待つ。
+* 閉じタグ抜けは JSON の終わりで閉じたことにする。JSON が読めない時は meta らしい行を全部捨てて言葉だけ拾う（`M243`）。meta が無ければ言葉はそのまま、状態もいまのまま（`M242`）。
+* 読めた meta の `mode` / `voice` は、そのターンの最初の `speech` から付く（PUBLIC_SAFE の安全弁を通した値）。
+* `turn_meta.debug_log`（既定 false）を ON にした時だけ、meta をまるごと `runtime/turn_meta_debug.jsonl` に残す。
 
 ## 4. ログの寿命 `[E3]`
 

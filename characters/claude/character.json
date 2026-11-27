@@ -30,5 +30,8 @@
       "sorrow": 0.0,
       "fun": 0.3
     }
+  },
+  "turn_meta": {
+    "enabled": false
   }
 }

@@ -56,6 +56,7 @@
 3. `current_focus.md` を更新。クリップボードの項目は取りこぼさずに移す。
 4. `state.json` の `last_chat_time` を更新、`boredom` / `curiosity_wait` を 0 に。
 5. 手元メモを初期テンプレートへ戻す（生ログは `sessions/archive/<room_key>/` に `status: distilled` で残す。`distill.keep_raw` が false なら捨てる）。移したクリップボードも空にする。
+   **v2.1**：戻す前に、③の最後の3往復（`distill.keep_recent_turns`、既定 3）を日時つき（`[YYYY-MM-DD HH:MM]`）で `## 直前の生会話（蒸留しても残る）` へ移す。日記にはもう入っているので次の蒸留には入れない。会話履歴がまだ無い再開（再起動・別の端末・蒸留の直後）の時だけ、①②と一緒に文脈へ入れて、一言目から直前の声色と経過時間をつなぐ。
 
 退避したまま蒸留していない分（`status: pending`）があれば、Step 1 の前に古い順に1本ずつ同じ手順で蒸留する。
 6. **（追加）** そのルームの表面ログを切る `[E3]`（`05_surface_log.md`）。
@@ -117,6 +118,16 @@ TTL 全体で1つの送り先は持たない。**キャラごと・グループ�
 
 * `state.json` の数値（`boredom`、`affection`、`anxiety` など）と `VoiceEmotion4`（`joy` / `anger` / `sorrow` / `fun`）は **すべて 0〜1**。加減した結果も 0〜1 に収める。
 * 旧仕様の「`sorrow` は上限 0.10」は Antigravity の制限回避のための名残なので廃止する。キャラ側の各ルールファイルからも順次外す。
+
+### 5.1 `<turn_meta>` のハイブリッド状態エンジン（v4.1）
+
+`<turn_meta>` が ON のキャラ（character.json の `turn_meta.enabled`。書かなければ `focus_cache/state_simulation_rule.md` があるキャラ）は、時計と重力・安全弁をカーネル、感情の向きをモデルが持つ。
+
+* **会話の前**：ユーザーの入力で退屈・待ちを戻す前の state から、前回の会話からの経過時間で `boredom` / `curiosity_wait` / `anxiety`（放置不安）を上げた実効ステートを作り、経過時間・`tone_anchor` と一緒に発言の直前へ添える。
+* **会話の後**：`affection += delta（±0.05、好感度の段階が ON のキャラだけ）`、`combat_focus = ×0.85 + 0.075 + delta（±0.50）`、`anxiety = ×0.80 + delta（±0.50）`、`boredom = ×0.25 + delta（−0.50〜+0.30）`、`voice_emotion = voice`、`tone_anchor.tone = tone_note`。数でない・NaN・無限大の値は捨てる。
+* **スコープ**：個チャで呼び方が決まった（`private_mode_unlocked`）時だけ `PRIVATE_CORE`。それ以外は `PUBLIC_SAFE`：`anger >= 0.70` なら `fun >= 0.50`（`turn_meta.public_rage_fun_min`）、private 専用モード（既定 `toxic_jealous` / `rebel_care` / `deep_resonance` / `raw_spillover`）は `turn_meta.public_fallback_mode` へ。`sorrow` の上限は PUBLIC_SAFE でも付けない（§5、2026-11-27 文豪の決定）。
+* **好感度の段階**：段階の基本モードは段階が決める（Lv.1 で沼のモードは選べない）。
+* **T13**：`PRIVATE_CORE` で `t13: true` か `mode: raw_spillover` のターンは、言葉（本心ではない）を②本音ログへ刻む。
 
 ## 6. Stage A → B の切替 `[F5]`
 
