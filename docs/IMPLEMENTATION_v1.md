@@ -17,6 +17,13 @@
 ```text
 backend/ttl/
 ├── kernel.py        常駐カーネル（ルーター・セッション管理・表面ログ書き出し・モジュール呼び出し）
+├── kernel_mods/     カーネルの役割ごとのモジュール（Kernel に混ぜて使う）
+│   ├── rooms.py     ルームの設定・ワークスペース
+│   ├── chars.py     キャラの一覧と設定（モデル・既定の場所・好感度）
+│   ├── attach.py    発言の添付（画像・声・ファイル・選択範囲・コンソール・検索結果）
+│   ├── speak.py     キャラ1人の1回の発言（文脈 → 送信 → ツール → 書き残し）
+│   ├── mem_sync.py  記憶の裏の git と同期先
+│   └── auto.py      自分から動くもの（Heartbeat・リマインダー・蒸留・トークンの上限）
 ├── server.py        127.0.0.1 の WebSocket(/ws) + REST
 ├── guard.py         /ws と REST の門番（Host・Origin を見て別のサイトを断る、M261）
 ├── cli.py           ttl コマンド（Headless CUI）
@@ -93,7 +100,7 @@ main に入った ToxicPipes（`backend/ttl/toxic_pipes/`）をカーネルに�
 * 連想ルーティング（ファイル丸ごと最大2本）→ **しおり＋`read_memory`**。発言の前に場所だけ最大3件添え、中身はキャラが `read_memory` で読む。
 * グループと解禁前の個チャでは `PRIVATE_CORE` をしおりにも `read_memory` にも出さない（前のルーティングと同じ線）。
 * しおりは辞書（`associative_routes.json` のキーワード・別名）で当たらなかった分を、記憶 Markdown の全文検索（標準 `sqlite3` の FTS5、日本語は 2 文字切り）で埋める。辞書に載っていない記憶も行番号つきで出る。まだ枠が残っていれば、埋め込みの意味検索で「言い方は違うけど同じ話」（「甘いもの好き？」→ 好きな食べ物の節）を拾う（`settings.memory.semantic`、既定は GEMINI_API_KEY があれば gemini-embedding-001）。試すのは `ttl hints <キャラ> "<発言>"`。詳細は TOXICPIPES_SPEC §4 Pipe 4。
-* しおりが出ていて「〜覚えてる？」「〜だっけ」と聞かれた時は `read_memory` を必ず呼ばせる（`kernel._force_tool`）。Flash-lite がしおりを見ずに作り話で答えるのを防ぐ。
+* しおりが出ていて「〜覚えてる？」「〜だっけ」と聞かれた時は `read_memory` を必ず呼ばせる（`kernel_mods/speak.py` の `_force_tool`）。Flash-lite がしおりを見ずに作り話で答えるのを防ぐ。
 * 設定 `context.route_file_max_chars` は使わなくなったので消した。
 
 ## 仮 GUI（`gui/mock/`）
