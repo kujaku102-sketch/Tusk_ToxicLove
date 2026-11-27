@@ -47,5 +47,21 @@
   "peek_logs_enabled": true,
   "peek_logs_max_rooms": 3,
   "peek_logs_per_room": 6,
-  "peek_logs_hours": 24
+  "peek_logs_hours": 24,
+  "cameos_enabled": true,
+  "cameo_min_gap_sec": 3600,
+  "cameo_act4_tuskfolio_enabled": true,
+  "cameo_act4_tuskfolio_cooldown_sec": 43200,
+  "cameo_siege_zeke_enabled": true,
+  "cameo_siege_zeke_cooldown_sec": 43200,
+  "cameo_siege_zeke_heartbeat_chance": 0.3,
+  "cameo_siege_zeke_chat_chance": 0.05,
+  "siege_zeke_cards": [],
+  "siege_zeke_promo": "",
+  "cameo_kageokuri_enabled": true,
+  "cameo_kageokuri_cooldown_sec": 21600,
+  "cameo_kageokuri_selfie": true,
+  "sister_tasko_enabled": true,
+  "sister_tasko_min_affection": 0.55,
+  "sister_tasko_hint": ""
 }

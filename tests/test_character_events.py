@@ -378,3 +378,134 @@ def on_after_turn(ctx):
     hist = kernel.rooms.history("dm:nanakiba_iroha")
     assert "[EV:" not in hist[-1]["text"]
     assert "テスト返答だよ" in hist[-1]["text"]
+
+
+# ---------------------------------------------------------------- Phase 2（Tusk Family 小ネタ）
+
+
+class _FixedRng:
+    """random() はいつも同じ値、choice() は先頭を返す。"""
+
+    def __init__(self, value: float):
+        self.value = value
+
+    def random(self) -> float:
+        return self.value
+
+    def choice(self, seq):
+        return seq[0]
+
+
+def _phase2_ext(mod, tmp_path: Path, now: float = 1_000_000.0, rng_value: float = 0.99, **cfg):
+    conf = json.loads((IROHA_EXT_SRC / "config.json").read_text(encoding="utf-8"))
+    conf["gamerseye_peek_enabled"] = False  # 覗き見のランダムを止めて Phase 2 だけ見る
+    conf.update(cfg)
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps(conf, ensure_ascii=False), encoding="utf-8")
+    return mod.IrohaEventsExtension(config_path=path, observer=lambda _c: {"titles": [], "images": []},
+                                    now_fn=lambda: now, rng=_FixedRng(rng_value))
+
+
+def _before(ext, state: dict[str, Any], text: str = "", *, hb: bool = False, kind: str = "private"):
+    msgs = [{"kind": "heartbeat", "text": "ping"}] if hb else [{"kind": "user", "text": text}]
+    return ext.on_before_turn({"room_kind": kind, "speaker": "nanakiba_iroha", "state": state,
+                               "user_messages": msgs, "is_heartbeat": hb})
+
+
+_LV2_STATE = {"affection": 0.35, "private_mode_unlocked": True,
+              "events_cleared": ["milestone_lv2", "name_unlock", "intro_tuskbatch"]}
+
+
+def test_iroha_cameo_act4_on_layout_and_tuskfolio_on_memory(tmp_path: Path):
+    mod = _load_iroha_module()
+    ext = _phase2_ext(mod, tmp_path)
+    r = _before(ext, dict(_LV2_STATE), "この段組のマージンどう思う？")
+    assert "Act4.1" in r["prompt_note"] and "1ミリ" in r["prompt_note"]
+    cds = r["state_patch"]["event_cooldowns"]
+    assert cds["cameo_act4_tuskfolio_last_ts"] == 1_000_000.0 and cds["cameo_last_ts"] == 1_000_000.0
+
+    r = _before(ext, dict(_LV2_STATE), "このアプリメモリ食いすぎ")
+    assert "Tuskfolio" in r["prompt_note"] and "脂肪" in r["prompt_note"]
+
+    # クールダウン中は出ない（共通の間隔だけ過ぎても、ネタ自身の12時間が残っている）
+    st = dict(_LV2_STATE, event_cooldowns={"cameo_last_ts": 1_000_000.0 - 7200,
+                                           "cameo_act4_tuskfolio_last_ts": 1_000_000.0 - 7200})
+    assert _before(ext, st, "レイアウト見て") == {}
+    # 急ぎの作業中も出ない
+    assert _before(ext, dict(_LV2_STATE), "レイアウトのバグ修正して") == {}
+
+
+def test_iroha_cameo_act4_from_touched_layout_file(tmp_path: Path):
+    mod = _load_iroha_module()
+    ext = _phase2_ext(mod, tmp_path)
+    after = ext.on_after_turn({"speaker": "nanakiba_iroha", "state": dict(_LV2_STATE),
+                               "touched_files": ["book/main.folio"], "tool_names": ["write_file"],
+                               "event_tags": [], "interrupted": False})
+    assert after["state_patch"]["event_flags"]["cameo_act4_ready"] is True
+    st = dict(_LV2_STATE, event_flags={"cameo_act4_ready": True})
+    r = _before(ext, st, "できた")
+    assert "Act4.1" in r["prompt_note"]
+    assert r["state_patch"]["event_flags"] == {"cameo_act4_ready": None}
+
+
+def test_iroha_cameo_kageokuri_after_image(tmp_path: Path):
+    mod = _load_iroha_module()
+    ext = _phase2_ext(mod, tmp_path)
+    after = ext.on_after_turn({"speaker": "nanakiba_iroha", "state": dict(_LV2_STATE),
+                               "touched_files": ["images/a.png"], "tool_names": ["generate_image"],
+                               "event_tags": [], "interrupted": False})
+    assert after["state_patch"]["event_flags"]["cameo_kageokuri_ready"] is True
+
+    st = dict(_LV2_STATE, event_flags={"cameo_kageokuri_ready": True})
+    assert _before(ext, st, hb=True) == {}  # Heartbeat では出さない（ジーグの乱数は外れ）
+    r = _before(ext, st, "かわいいじゃん")
+    assert "KAGEOKURI" in r["prompt_note"] and "generate_image" in r["prompt_note"]
+    assert r["state_patch"]["event_flags"] == {"cameo_kageokuri_ready": None}
+    assert r["state_patch"]["event_cooldowns"]["cameo_kageokuri_last_ts"] == 1_000_000.0
+
+    # 自撮りを描いたターン自体ではクールダウン中なので次を予約しない
+    st2 = dict(_LV2_STATE, event_cooldowns=r["state_patch"]["event_cooldowns"])
+    after2 = ext.on_after_turn({"speaker": "nanakiba_iroha", "state": st2, "touched_files": [],
+                                "tool_names": ["generate_image"], "event_tags": [], "interrupted": False})
+    assert "cameo_kageokuri_ready" not in (after2.get("state_patch") or {}).get("event_flags", {})
+
+    ext_off = _phase2_ext(mod, tmp_path, cameo_kageokuri_selfie=False)
+    r = _before(ext_off, st, "かわいいじゃん")
+    assert "generate_image" not in r["prompt_note"]
+
+
+def test_iroha_cameo_siege_zeke_random_and_bored(tmp_path: Path):
+    mod = _load_iroha_module()
+    miss = _phase2_ext(mod, tmp_path, rng_value=0.99)
+    assert _before(miss, dict(_LV2_STATE), hb=True) == {}
+    assert _before(miss, dict(_LV2_STATE), "おはよ") == {}
+    r = _before(miss, dict(_LV2_STATE), "ひまー")  # 退屈は必ず
+    assert "7色TCG" in r["prompt_note"]
+    assert r["state_patch"]["event_cooldowns"]["cameo_siege_zeke_last_ts"] == 1_000_000.0
+
+    hit = _phase2_ext(mod, tmp_path, rng_value=0.1, siege_zeke_cards=["赤の突撃兵"], siege_zeke_promo="体験会あるよ")
+    r = _before(hit, dict(_LV2_STATE), hb=True)
+    assert "ジーグ" in r["prompt_note"] and "赤の突撃兵" in r["prompt_note"] and "体験会あるよ" in r["prompt_note"]
+
+    # 小ネタ全部を OFF
+    off = _phase2_ext(mod, tmp_path, rng_value=0.1, cameos_enabled=False)
+    assert _before(off, dict(_LV2_STATE), "ひまー") == {}
+    assert _before(off, dict(_LV2_STATE), "レイアウト見て") == {}
+
+
+def test_iroha_sister_tasko_once_at_055(tmp_path: Path):
+    mod = _load_iroha_module()
+    ext = _phase2_ext(mod, tmp_path, sister_tasko_hint="YouTubeで名前を検索")
+    assert _before(ext, dict(_LV2_STATE, affection=0.54), "おはよ") == {}
+    st = dict(_LV2_STATE, affection=0.56)
+    r = _before(ext, st, "おはよ")
+    assert "たすこ" in r["prompt_note"] and "浮気" in r["prompt_note"] and "YouTubeで名前を検索" in r["prompt_note"]
+    assert r["state_patch"]["events_cleared"] == ["cameo_sister_tasko"]
+    # グループ・Heartbeat では出さない、済んだら二度と出ない
+    assert _before(ext, st, "おはよ", kind="group") == {}
+    assert _before(ext, st, hb=True) == {}
+    done = dict(st, events_cleared=st["events_cleared"] + ["cameo_sister_tasko"])
+    assert _before(ext, done, "おはよ") == {}
+    # 名前呼び解禁が先
+    first = _before(ext, dict(st, private_mode_unlocked=False, events_cleared=["milestone_lv2"]), "おはよ")
+    assert first["mode"] == "name_unlock_serious"

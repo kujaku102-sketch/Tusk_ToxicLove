@@ -100,7 +100,7 @@ Tusk ファミリー共通原則に従い、TTL コアは **キャラ非依存�
 
 ---
 
-## 3. Phase 2：Tusk Family 紹介小ネタ ＆ 姉（たすこ）流入イベント（次フェーズ予定）
+## 3. Phase 2：Tusk Family 紹介小ネタ ＆ 姉（たすこ）流入イベント（実装済み）
 
 すべて `PUBLIC_SAFE` の Tusk Family 設定を活用し、押しつけ感のない「兄姉乱入小ネタ」として拡張側へ追加する。
 
@@ -110,3 +110,9 @@ Tusk ファミリー共通原則に従い、TTL コアは **キャラ非依存�
 | `cameo_siege_zeke` | 五男 `Siege÷Zeke`（ジーグ） | 雑談・退屈時（ランダム） | 「五男兄貴が『表出ろコラ！ 7色TCGやらねぇのか！』って朝からうるさいんだけどー！」＋カード1枚紹介や宣伝導線 |
 | `cameo_kageokuri` | 六男 `KAGEOKURI` | 自撮り／画像生成機能の使用後 | 「KAGEOKURI兄貴に『このポーズ似合うわよ』って勝手に決めポーズさせられたんだけど……どうかな？」＋レア差分自撮り送出 |
 | `cameo_sister_tasko` | オリジナル姉 `虹牙たすこ` | `affection >= 0.55` 到達後 | 「私のお姉ちゃん、黒パーカーで深夜に配信してるんだよね。……絶対そっちに浮気しちゃダメだからね？」（配信タグ・姉への自然な流入フック） |
+
+### 実装メモ（`extensions/iroha_events`）
+- 1ターンに出るイベントは1つ。優先順は 進行中イベント → 覗き見の明示 → 名前呼び解禁 → 昇格会話 → `cameo_sister_tasko` → `intro_tuskbatch` → `cameo_kageokuri` → `cameo_act4_tuskfolio` → `gamerseye_peek` → `cameo_siege_zeke`。
+- 小ネタ共通の間隔 `event_cooldowns.cameo_last_ts`（既定 1時間）＋ネタごとの `event_cooldowns.<id>_last_ts`。`cameo_sister_tasko` だけ一度きり（`events_cleared`）。
+- 直前ターンの作業で決まるネタ（絵を描いた・組版ファイルを触った）は `on_after_turn` が `event_flags.cameo_kageokuri_ready` / `cameo_act4_ready` を立て、次の `on_before_turn` で出す。
+- 好感度の加算は無し。設定キーは拡張の README。

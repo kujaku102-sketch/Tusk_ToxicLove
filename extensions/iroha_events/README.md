@@ -1,4 +1,4 @@
-# iroha_events（虹牙いろは イベント機構 Phase 1）
+# iroha_events（虹牙いろは イベント機構 Phase 1＋2）
 
 `Tusk_ToxicLove (TTL)` のモジュール型拡張機能（`docs/spec/10_character_events.md` 準拠）。
 いろは専用の自然な会話イベント（プロット指針のみを LLM に渡し、セリフは毎回動的生成）を提供する。
@@ -9,6 +9,14 @@
 3. **`name_unlock_serious`**：`private_mode_unlocked == false` かつ好感度 `0.45` 到達で真剣な名前呼び解禁イベントへ。
 4. **昇格会話（`milestone_lv2` / `milestone_lv3`）**：Lv.1→2（0.30）・Lv.2→3（0.65）の一度きり節目反応。
 
+## 収録イベント（Phase 2：Tusk Family 小ネタ）
+小ネタは全部まとめて `cameo_min_gap_sec`（既定1時間）に1回まで、ネタごとにもクールダウンあり。作業の急ぎ（エラー・実装して 等）の時は出ない。
+5. **`cameo_act4_tuskfolio`**：組版・レイアウト・PDF の話（または `.folio` `.pdf` `.idml` 等を触った次のターン）で次男兄貴 `Act4.1`、メモリ・重さの話で三男兄貴 `Tuskfolio` を引き合いに一言からかう（12時間に1回）。
+6. **`cameo_siege_zeke`**：Heartbeat（30%）・「暇」「退屈」等（必ず）・普通の雑談（5%）で五男兄貴ジーグが「7色TCGやらねぇのか！」と乱入（12時間に1回）。`siege_zeke_cards` にカードを書いておけば1枚紹介、`siege_zeke_promo` に宣伝の一言。
+7. **`cameo_kageokuri`**：いろはが `generate_image` で絵を描いた次のターンに、六男兄貴 `KAGEOKURI` に決めポーズさせられた体で照れる。`cameo_kageokuri_selfie` が ON ならレア差分自撮りを1枚描く（6時間に1回）。
+8. **`cameo_sister_tasko`**：個チャで好感度 `0.55` 以上になったら一度だけ、姉のたすこ（黒パーカーで深夜配信）の話をして「浮気しちゃダメ」と釘を刺す。`sister_tasko_hint` に配信の探し方を書いておけば聞かれた時に答える。
+
 ## 導入＆設定
 - TTL に取り込む：`ttl import extensions/iroha_events`（またはフォルダごと画面にドロップ）→ 設定 › 拡張 で `iroha_events` を有効化。
 - `config.json` で `gamerseye_peek_enabled`（読み取り専用画面観測の ON/OFF）、`gamerseye_capture_image`、`mask_window_keywords`（写さないウィンドウ）、`peek_logs_enabled`（他の子との会話ログを読むか）、`gamerseye_cooldown_sec`、`jealous_comfort_turns` などをいつでも変更できる。
+- Phase 2 は `cameos_enabled` で全部まとめて、`cameo_*_enabled` / `sister_tasko_enabled` で個別に OFF できる。
