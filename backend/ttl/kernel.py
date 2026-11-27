@@ -61,6 +61,13 @@ class Turn:
     user_msg_id: str = ""
 
 
+def res_is_target(kernel: "Kernel", scope: str, key: str) -> bool:
+    try:
+        return kernel.memory_target(scope, key) is not None
+    except errors.TTLError:
+        return False
+
+
 class Kernel:
     def __init__(self, paths: Optional[Paths] = None, settings: Optional[Settings] = None):
         self.paths = paths or Paths.resolve()
@@ -95,6 +102,7 @@ class Kernel:
         self.last_user_input = 0.0  # どこかの部屋でユーザーが最後に打った時刻（Heartbeat の割り込み禁止に使う）
         self._last_ping_at = 0.0    # どのキャラでも、最後に Heartbeat が鳴った時刻
         self._git_missing_noted = False
+        self._memsync_lock: Optional[asyncio.Lock] = None
         self._limit_noted = ""  # 自動の上限に当たったことを知らせた日
         from .os_notify import Notifier
         from .reminders import ReminderStore
@@ -1432,6 +1440,95 @@ class Kernel:
 
     def emit_memory_conflicts(self) -> None:
         self.emit("memory.conflicts", {"count": len(self.memory_conflicts())})
+
+    # ------------------------------------------------------------------ 記憶の同期先（memtargets.py、キャラ・グループごと）
+
+    def memory_sync_status(self) -> dict[str, Any]:
+        from . import memtargets
+
+        chars = sorted(p.name for p in self.paths.characters.iterdir()
+                       if (p / "character.json").is_file()) if self.paths.characters.is_dir() else []
+        groups = [{"room_id": r.room_id, "display_name": r.display_name, "members": r.members}
+                  for r in self.rooms.list() if r.kind == "group"]
+        st = memtargets.status(self.paths.user_data, self.paths.runtime, chars, groups,
+                               legacy_remote=self.settings.get("memory.remote"))
+        from . import memgit
+
+        for row in st["chars"]:  # 裏の git（手元の履歴）の ON/OFF も並べる
+            try:
+                meta = json.loads((self.paths.characters / row["character_id"] / "character.json")
+                                  .read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                meta = {}
+            row["on"] = memgit.is_on(meta)
+        st["git"] = memgit.available()
+        return st
+
+    def memory_target(self, scope: str, key: str) -> Optional[dict[str, Any]]:
+        from . import memtargets
+
+        return memtargets.get_target(self.paths.user_data, scope, key)
+
+    async def memory_target_sync(self, scope: str, key: str, message: Optional[str] = None) -> dict[str, Any]:
+        """1件（キャラかグループ）を、その送り先と合わせる。送り先が無ければ {"result": "local"}。"""
+        from . import memtargets
+
+        if self._memsync_lock is None:
+            self._memsync_lock = asyncio.Lock()
+        async with self._memsync_lock:
+            try:
+                if scope == "character":
+                    root = self.paths.characters / key
+                    if not re.match(r"^[A-Za-z0-9_-]+$", key) or not (root / "character.json").is_file():
+                        raise ValueError(f"not_found:{key}")
+                    res = await asyncio.to_thread(memtargets.sync_character, self.paths.user_data, root,
+                                                  message=message)
+                    if res.get("pulled"):
+                        self.drop_pipes(key)  # しおりの索引などを数え直す
+                        char = self.registry.get(key)
+                        if char is not None:
+                            await self.memory_commit(char, "memory(sync): 同期先から取り込んだ")
+                else:
+                    room = self.rooms.get(key)
+                    if room is None or room.kind != "group":
+                        raise ValueError(f"room_not_found:{key}")
+                    res = await asyncio.to_thread(memtargets.sync_group, self.paths.user_data, self.paths.rooms,
+                                                  key, message=message)
+                    if res.get("pulled"):
+                        self.rooms._history.pop(key, None)  # 会話を読み直させる
+                        self.rooms._dropped.pop(key, None)
+                        if "room.json" in res["pulled"]:
+                            self.rooms.load(list(self.registry))
+                        room = self.rooms.get(key)
+                        if room is not None:
+                            self.emit("room.updated", room.to_json())
+            except errors.TTLError as exc:
+                exc.record()
+                if res_is_target(self, scope, key):
+                    memtargets.record(self.paths.runtime, scope, key, None, exc.reason)
+                raise
+            if res.get("result") != "local":
+                memtargets.record(self.paths.runtime, scope, key, res)
+            return res
+
+    async def memory_sync_all(self) -> dict[str, Any]:
+        """送り先のあるキャラとグループを全部。1件こけても残りは続けて、最後に F222。"""
+        from . import memtargets
+
+        data = memtargets.load_config(self.paths.user_data)
+        out: dict[str, Any] = {"characters": {}, "groups": {}}
+        failed: list[str] = []
+        jobs = [("character", k) for k in data["characters"]] + \
+               [("group", k) for k in data["groups"] if getattr(self.rooms.get(k), "kind", None) == "group"]
+        for scope, key in jobs:
+            try:
+                out["characters" if scope == "character" else "groups"][key] = \
+                    await self.memory_target_sync(scope, key, "memory(manual): 同期")
+            except (errors.TTLError, ValueError) as exc:
+                failed.append(f"{key}:{getattr(exc, 'reason', exc)}")
+        if failed:
+            raise errors.TTLError("F222", "memtargets", "sync", ";".join(failed)[:300])
+        return out
 
     async def memory_git_tick(self) -> list[str]:
         """見回り：話し中でなければ、変わった記憶を commit する（state.json だけの変化は待つ）。"""

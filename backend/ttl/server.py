@@ -84,25 +84,16 @@ async def dispatch(kernel: Kernel, cmd: str, args: dict[str, Any]) -> Any:
             _enable(kernel, root.name)
         return {"path": str(root), "character_id": root.name}
     if cmd == "memory.status":
-        from . import memsync
-
-        st = await asyncio.to_thread(memsync.status, kernel.paths.characters, kernel.settings.get("memory.remote"))
-        return {"sync": kernel.settings.get("memory.sync", "local"), **st}
-    if cmd == "memory.init":
-        from . import memsync
-
-        st = await asyncio.to_thread(memsync.init, kernel.paths.characters, remote=args.get("remote"),
-                                     create=args.get("create"))
-        kernel.settings.set("memory.remote", st["remote"])
-        kernel.settings.set("memory.sync", "github")
-        return st
+        # 同期先はキャラごと・グループごと（memtargets.py）。ネットにはつながない
+        return await asyncio.to_thread(kernel.memory_sync_status)
+    if cmd == "memory.target":
+        return await _memory_target(kernel, args)
     if cmd == "memory.sync":
-        from . import memsync
-
         try:
-            return {"result": await asyncio.to_thread(memsync.sync, kernel.paths.characters,
-                                                      "memory(manual): memory.sync",
-                                                      remote=kernel.settings.get("memory.remote"))}
+            if args.get("scope"):
+                return {"result": await kernel.memory_target_sync(args["scope"], str(args["id"]),
+                                                                 "memory(manual): 同期")}
+            return {"result": await kernel.memory_sync_all()}
         finally:
             kernel.emit_memory_conflicts()
     if cmd == "memory.conflicts":
@@ -339,6 +330,43 @@ async def _memory_git(kernel: Kernel, cid: str, on: bool) -> dict[str, Any]:
     return {"memory_git": on, "ready": ready or memgit.is_repo(root)}
 
 
+async def _memory_target(kernel: Kernel, args: dict[str, Any]) -> dict[str, Any]:
+    """キャラかグループの同期先を決める（target が null なら外して手元だけ）。決めたらその場で1回合わせる。
+
+    args: scope（character / group）, id, target（{provider: github, repo, branch?} / {provider: drive, path}）
+    """
+    from . import memtargets
+
+    scope, key = str(args.get("scope") or ""), str(args.get("id") or "")
+    if scope == "character":
+        _char_root(kernel, key)
+    elif scope == "group":
+        room = kernel.rooms.get(key)
+        if room is None or room.kind != "group":
+            raise ValueError(f"room_not_found:{key}")
+    else:
+        raise ValueError(f"scope は character / group: {scope}")
+    target = args.get("target")
+    if not target:
+        await asyncio.to_thread(memtargets.set_target, kernel.paths.user_data, scope, key, None)
+        memtargets.forget_state(kernel.paths.runtime, scope, key)
+        kernel.emit("memory.targets", {"scope": scope, "id": key})
+        return {"target": None, "result": "local"}
+    t = memtargets.normalize(dict(target), kernel.paths.user_data)
+    if t["provider"] in memtargets.PROVIDERS:
+        default_dir = "" if (t["provider"] == "github" and scope == "character") else \
+            (key if scope == "character" else f"{memtargets.GROUP_DIR}/{key}")
+        await asyncio.to_thread(memtargets.make_store(t, default_dir, who=key).check)
+    t = await asyncio.to_thread(memtargets.set_target, kernel.paths.user_data, scope, key, t)
+    kernel.emit("memory.targets", {"scope": scope, "id": key})
+    out: dict[str, Any] = {"target": t, "label": memtargets.label(t)}
+    try:
+        out["result"] = await kernel.memory_target_sync(scope, key, "memory(ttl): 同期先を決めた")
+    except errors.TTLError as exc:
+        out["error"] = exc.reason
+    return out
+
+
 def _char_root(kernel: Kernel, cid: str):
     root = kernel.paths.characters / cid
     if not re.match(r"^[A-Za-z0-9_-]+$", cid) or not (root / "character.json").is_file():
@@ -348,7 +376,7 @@ def _char_root(kernel: Kernel, cid: str):
 
 async def _memory_resolve(kernel: Kernel, args: dict[str, Any]) -> dict[str, Any]:
     """記憶のぶつかりを1つ直す（pick：ours / theirs / merged / base、または text）。github 同期なら送る。"""
-    from . import memgit, memsync
+    from . import memgit
 
     cid = args["character_id"]
     root = _char_root(kernel, cid)
@@ -356,13 +384,11 @@ async def _memory_resolve(kernel: Kernel, args: dict[str, Any]) -> dict[str, Any
     out = await asyncio.to_thread(memgit.resolve, root, args["path"], pick=args.get("pick"),
                                   text=text if isinstance(text, str) else None)
     out["synced"] = None
-    if out["committed"] and kernel.settings.get("memory.sync") == "github":
+    if out["committed"] and kernel.memory_target("character", cid):
         try:
-            r = await asyncio.to_thread(memsync.sync_char, root, "memory(fix): ぶつかりを直した",
-                                        remote=kernel.settings.get("memory.remote"))
+            r = await kernel.memory_target_sync("character", cid, "memory(fix): ぶつかりを直した")
             out["synced"] = r["result"]
         except errors.TTLError as exc:
-            exc.record()
             out["synced"] = exc.marker
     if out["committed"]:
         kernel.drop_pipes(cid)  # しおりの索引などを数え直す

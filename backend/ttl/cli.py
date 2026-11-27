@@ -718,25 +718,73 @@ def _heartbeat(args: argparse.Namespace) -> int:
     return 0
 
 
+def _memory_key(name: str) -> tuple[str, str]:
+    """「room:<ID>」はグループ、それ以外はキャラ。"""
+    return ("group", name[5:]) if name.startswith("room:") else ("character", name)
+
+
+SYNC_WORD = {"pushed": "送った", "pulled": "取り込んだ", "merged": "合わせた（取り込み＋送り）",
+             "up_to_date": "もう同じ", "local": "同期先なし（手元だけ）", "external": "外部ツールの担当"}
+
+
 def _memory(args: argparse.Namespace) -> int:
-    from . import memgit, memsync
-    from .settings import Settings
+    from . import memgit
 
     paths = Paths.resolve()
     paths.ensure()
-    s = Settings(paths.settings_file)
     root = paths.characters
     if args.action == "status":
-        st = memsync.status(root, s.get("memory.remote"))
-        _out(f"同期: {s.get('memory.sync', 'local')}  push 先: {st['remote'] or '（無し）'}")
-        _out(f"場所: {st['path']}")
-        if not st["git"]:
-            _out(errors.minor_line("M229", "memgit", "status", "-", "git_not_installed"))
-        for c in st["chars"]:
-            state = ("ON" if c["is_repo"] else "ON（次の見回りで始める）") if c["on"] else "OFF"
-            _out(f"  {c['character_id']}: 裏の git {state}  未コミット {c['dirty']} 件")
-        if st["legacy"]:
-            _out("  前の版の characters/.git はもう使ってない（push 先だけ引き継いだ）。要らなければ消していい。")
+        st = _core("memory.status")
+        _out(f"設定: {st['config']}")
+        rows = [(c["character_id"], c) for c in st["chars"]] + [(f"room:{g['room_id']}", g) for g in st["groups"]]
+        for name, r in rows:
+            last = r.get("last") or {}
+            tail = f"  ×{last['error']}" if last.get("error") else (f"  {SYNC_WORD.get(last.get('result'), '')}"
+                                                                    if last else "")
+            _out(f"  {name}: {r['label'] or '—'}{tail}")
+        if st.get("legacy_remote"):
+            _out(f"  前の版の TTL 全体の送り先（もう使わない）: {st['legacy_remote']}")
+        return 0
+    if args.action == "target":
+        if not args.char or not args.value:
+            _out("ttl memory target <キャラID | room:<グループID>> github <owner/リポ> [--branch main]")
+            _out("ttl memory target <キャラID | room:<グループID>> drive <フォルダ>")
+            _out("ttl memory target <キャラID | room:<グループID>> none")
+            return 2
+        scope, key = _memory_key(args.char)
+        target = None
+        if args.value != "none":
+            if not args.where:
+                _out(errors.minor_line("M040", "cli", "memory_target", args.char, "no_repo_or_path"))
+                return 2
+            target = {"provider": args.value, "repo": args.where, "path": args.where}
+            if args.branch:
+                target["branch"] = args.branch
+        res = _core("memory.target", {"scope": scope, "id": key, "target": target})
+        if not res.get("target"):
+            _out(f"{args.char}: 同期先なし（手元だけ）")
+            return 0
+        _out(f"{args.char}: {res['label']}")
+        if res.get("error"):
+            _out(f"  ×{res['error']}")
+            return 1
+        _out(f"  {SYNC_WORD.get((res.get('result') or {}).get('result'), '')}")
+        return 0
+    if args.action == "sync":
+        cargs: dict[str, Any] = {}
+        if args.char:
+            scope, key = _memory_key(args.char)
+            cargs = {"scope": scope, "id": key}
+        res = _core("memory.sync", cargs)["result"]
+        rows = [(args.char, res)] if args.char else \
+            [(k, v) for k, v in res["characters"].items()] + [(f"room:{k}", v) for k, v in res["groups"].items()]
+        if not rows:
+            _out("同期先のあるキャラ・グループが無い（ttl memory target で決める）")
+        for name, r in rows:
+            line = f"  {name}: {SYNC_WORD.get(r['result'], r['result'])}"
+            if r.get("kept"):
+                line += f"  手元のまま: {', '.join(r['kept'])}"
+            _out(line)
         return 0
     if args.action == "conflicts":
         rows = _core("memory.conflicts")
@@ -764,33 +812,6 @@ def _memory(args: argparse.Namespace) -> int:
         if args.value == "on" and memgit.available():
             memgit.ensure_repo(root_c)
         _out(f"{args.char}: 裏の git {args.value.upper()}")
-        return 0
-    if args.action == "init":
-        if not (args.remote or args.create):
-            _out("push 先を指定して：")
-            _out("  ttl memory init --remote https://github.com/<あなた>/<リポ>.git   （先に GitHub で Private のリポを作っておく）")
-            _out("  ttl memory init --create <リポ名>                                 （gh コマンドがあれば非公開リポを作る）")
-            return 2
-        st = memsync.init(root, remote=args.remote, create=args.create)
-        for n in st.get("notes", []):
-            _out(errors.minor_line("M180", "memsync", "init", "-", n))
-        s.set("memory.remote", st["remote"])
-        s.set("memory.sync", "github")
-        _out(f"記憶の保管庫に送った: {st['remote']}（キャラごとのブランチ）")
-        _out("  これから蒸留のたびに送る（memory.sync = github）")
-        return 0
-    if args.action == "sync":
-        results = memsync.sync(root, "memory(manual): ttl memory sync", remote=s.get("memory.remote"))
-        for cid, r in results.items():
-            word = {"pushed": "送った", "up_to_date": "もう最新", "local": "手元に commit だけ（push 先なし）"}
-            line = f"  {cid}: {word.get(r['result'], r['result'])}"
-            if r["merged"]:
-                line += f"  ぶつかりを合流: {', '.join(r['merged'])}"
-            _out(line)
-        return 0
-    if args.action == "off":
-        s.set("memory.sync", "local")
-        _out("送るのを止めた（memory.sync = local）。裏の git はキャラごとの設定のまま回る。")
         return 0
     return 2
 
@@ -1184,13 +1205,13 @@ def build_parser() -> argparse.ArgumentParser:
     ch.add_argument("-y", "--yes", action="store_true", help="聞かずに既定値で作る")
     ch.add_argument("--reset-affection", action="store_true",
                     help="refresh の時、好感度とモードをテンプレートの初期値に戻す")
-    mem = sub.add_parser("memory", help="記憶の GitHub 同期")
-    mem.add_argument("action", choices=["status", "init", "sync", "off", "git", "conflicts", "resolve"])
-    mem.add_argument("char", nargs="?", help="git の時：キャラID")
-    mem.add_argument("value", nargs="?", help="git の時：on / off、resolve の時：ぶつかったファイルのパス")
+    mem = sub.add_parser("memory", help="記憶の同期先（キャラ・グループごと）と裏の git")
+    mem.add_argument("action", choices=["status", "target", "sync", "git", "conflicts", "resolve"])
+    mem.add_argument("char", nargs="?", help="キャラID、グループは room:<ID>")
+    mem.add_argument("value", nargs="?", help="target：github / drive / none、git：on / off、resolve：ファイルのパス")
+    mem.add_argument("where", nargs="?", help="target：github なら owner/リポ、drive ならフォルダ")
+    mem.add_argument("--branch", help="target github：ブランチ（既定 main）")
     mem.add_argument("--pick", choices=["ours", "theirs", "merged", "base"], help="resolve の時：どれを残すか")
-    mem.add_argument("--remote", help="push 先（非公開リポの URL）")
-    mem.add_argument("--create", help="gh で非公開リポを作る時の名前")
     hn = sub.add_parser("hints", help="しおりの引き当てを試す（辞書・全文検索・意味検索）")
     hn.add_argument("char", help="キャラID")
     hn.add_argument("text", help="発言")

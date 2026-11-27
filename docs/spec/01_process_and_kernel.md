@@ -86,7 +86,7 @@ flowchart LR
 | `room.focus` | `room_id` | 画面が表示ルームを切り替えた。表面ログに `room_change` を書く（05 §3） |
 | `character.list` / `character.enable` / `character.disable` / `character.create` | … | キャラの一覧・有効化・新規作成 `[F3]`（create は `aliases[]`, `model_chat?`, `model_work?`, `first_person?`, `call_user?`, `enable?` も取る） |
 | `character.import` | `path`, `character_id?`, `enable?` | 育成キットなどで作ったキャラフォルダを取り込む |
-| `memory.status` / `memory.init` / `memory.sync` | `remote?` / `create?` | 記憶の GitHub 同期（04 §4） |
+| `memory.status` / `memory.target` / `memory.sync` | `scope`（character / group）, `id`, `target`（`{provider: github, repo}` / `{provider: drive, path}` / null） | 記憶の同期先（キャラ・グループごと、04 §4.2） |
 | `memory.conflicts` / `memory.conflict` / `memory.resolve` | `character_id`, `path`, `pick?`（`ours` / `theirs` / `merged` / `base` / `current`）/ `text?` | 記憶のぶつかりを見て直す（04 §4.4） |
 | `reminder.list` / `reminder.cancel` | `character_id?` / `reminder_id` | `set_reminder` で入ったリマインダー |
 | `distill.run` | `character_id`, `room_id?` | 手動蒸留 |
@@ -191,7 +191,6 @@ ttl config get <key> | set <key> <value>
 | `tools.run_cmd.pass_env` | `[]` | キー・トークンらしい名前でも子プロセスに渡す環境変数。既定では抜いて渡す |
 | `tools.run_cmd.read_only_auto` | `true` | `ask` の時、読むだけのコマンド（ls、cat、git status/diff/log/show、grep など。つなぎ・リダイレクトなし）は聞かずに通す |
 | `agent.max_steps.chat` / `.work` | `24` / `24` | 1回の発言でツールを呼べる往復の上限（雑談も作業も同じ） |
-| `memory.sync` | `"local"` | `local` / `github` `[D5]` |
 | `distill.idle_hours` | `24` | この時間蒸留がなければ強制実行 `[D4]` |
 | `heartbeat.enabled` | `true` | 放っておかれたキャラが個チャで自分から話しかける（全体の ON/OFF） |
 | `heartbeat.characters` | `[]` | character.json で `heartbeat.enabled` を書いていなければ ON にするキャラ。ふだんはキャラごとの character.json（`ttl heartbeat <キャラ> on|off`）で切る |

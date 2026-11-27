@@ -106,6 +106,8 @@ async function openRoomSettings() {
     }
   } catch (_) { /* 古いカーネル */ }
   sel.value = r.workspace || "default";
+  if (group) mountSyncPicker($("rs-sync"), "group", r.room_id);
+  else $("rs-sync").replaceChildren();
   syncDelete();
   $("dlg-rs").showModal();
 }
@@ -344,6 +346,7 @@ async function fillCharEdit(refresh) {
   f.workspace.onchange = syncPath;
   syncPath();
   syncPills();
+  mountSyncPicker($("ce-sync"), "character", c.character_id);
 }
 
 function syncPills() {
@@ -643,148 +646,214 @@ async function addWs(ev) {
   } catch (e) { flash($("form-ws"), "bad"); $("form-ws").title = e.message; }
 }
 
-// --- 記憶の保管庫（GitHub の非公開リポ、docs/spec/04 §4）
+// --- 記憶の同期先（キャラごと・グループごと、docs/spec/04 §4）
 
-async function loadMemory() {
-  const st = await Core.call("memory.status");
-  const box = $("mem-status");
-  box.replaceChildren();
-  const on = st.sync === "github" && st.remote;
-  const head = el("div", "mem-head" + (on ? " on" : ""));
-  head.append(icon(on ? "cloud" : "folder"));
-  if (on) {
-    // つないだ後も URL は書き換えられる（変えたら ✓ で付け替え）
-    const url = el("input", "mono mem-url");
-    url.value = st.remote;
-    url.autocomplete = "off";
-    url.spellcheck = false;
+const SYNC_KINDS = [["", "ban", "—"], ["github", "github", "GitHub"], ["drive", "drive", "Drive"]];
+const SYNC_PH = { github: "owner/リポ", drive: "G:\\マイドライブ\\TTL" };
+
+function syncShort(t) {
+  if (!t) return "";
+  if (t.provider === "github") return String(t.repo || "").split("/").pop() + (t.branch && t.branch !== "main" ? `@${t.branch}` : "");
+  if (t.provider === "drive") return String(t.path || "").split(/[\\/]/).filter(Boolean).pop() || t.path;
+  return t.provider;
+}
+
+// 同期先の札。押すとその場で 種類＋場所 を打てる。onDone は決めた後（画面を読み直す）
+function syncPicker(scope, id, row, known, onDone) {
+  const box = el("div", "sync-pick");
+  const t = row && row.target;
+  const last = (row && row.last) || {};
+  const chip = el("button", "sync-chip" + (t ? " on" : "") + (last.error ? " err" : ""));
+  chip.type = "button";
+  chip.append(icon(t ? (t.provider === "github" ? "github" : t.provider === "drive" ? "drive" : "cloud") : "ban"));
+  chip.append(el("span", "mono", t ? syncShort(t) : "—"));
+  chip.title = last.error ? memErr(last.error) : (row && row.label) || "手元だけ";
+  box.append(chip);
+  chip.onclick = () => {
+    const ed = el("div", "sync-edit");
+    const seg = el("div", "seg");
+    const name = `sk-${scope}-${id}`;
+    for (const [k, ic, title] of SYNC_KINDS) {
+      const l = el("label");
+      l.title = title;
+      const r = el("input");
+      r.type = "radio";
+      r.name = name;
+      r.value = k;
+      r.checked = (t ? t.provider : "") === k;
+      const sp = el("span");
+      sp.append(icon(ic));
+      l.append(r, sp);
+      seg.append(l);
+    }
+    const inp = el("input", "mono");
+    inp.autocomplete = "off";
+    inp.spellcheck = false;
+    const dl = el("datalist");
+    dl.id = `dl-${name}`;
+    inp.setAttribute("list", dl.id);
     const ok = el("button", "icon");
     ok.type = "button";
-    ok.title = "付け替える";
+    ok.title = "決める";
     ok.append(icon("check"));
-    ok.hidden = true;
-    url.oninput = () => { ok.hidden = !url.value.trim() || url.value.trim() === st.remote; };
-    url.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); if (!ok.hidden) ok.click(); } };
-    ok.onclick = async () => {
-      ok.classList.add("spin");
-      try { await Core.call("memory.init", { remote: url.value.trim() }); await loadMemory(); refreshSyncBtn(); }
-      catch (e) { $("mem-err").textContent = memErr(e.message); }
-      ok.classList.remove("spin");
+    const kind = () => (seg.querySelector("input:checked") || {}).value || "";
+    const fill = () => {
+      const k = kind();
+      inp.hidden = !k;
+      inp.placeholder = SYNC_PH[k] || "";
+      inp.value = t && t.provider === k ? (k === "github" ? t.repo : t.path) : "";
+      dl.replaceChildren(...(known || []).filter((x) => x.provider === k).map((x) => new Option(k === "github" ? x.repo : x.path)));
+      if (k) inp.focus();
     };
-    head.append(url, ok);
-  } else head.append(el("span", "mono", st.path));
-  if (on && st.dirty) { const d = el("span", "badge", String(st.dirty)); d.title = "まだ送っていない変更"; head.append(d); }
-  box.append(head);
-  if (on) {
-    const sync = el("button", "icon");
-    sync.title = "今すぐ送る";
+    for (const r of seg.querySelectorAll("input")) r.onchange = fill;
+    const close = () => ed.replaceWith(chip);
+    const go = async () => {
+      const k = kind();
+      const v = inp.value.trim();
+      if (k && !v) { inp.focus(); return; }
+      ok.classList.add("spin");
+      try {
+        const res = await Core.call("memory.target", { scope, id, target: k ? { provider: k, repo: v, path: v } : null });
+        if (res.error) throw new Error(res.error);
+        if (onDone) await onDone();
+        else close();
+      } catch (e) {
+        ok.classList.remove("spin");
+        flash(ed, "bad");
+        ed.title = memErr(e.message);
+        if (onDone) await onDone(memErr(e.message));
+      }
+    };
+    ok.onclick = go;
+    inp.onkeydown = (e) => {
+      if (e.key === "Enter") { e.preventDefault(); go(); }
+      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); }
+    };
+    ed.append(seg, inp, dl, ok);
+    chip.replaceWith(ed);
+    fill();
+  };
+  if (t) {
+    const sync = el("button", "icon xs");
+    sync.type = "button";
+    sync.title = "今すぐ";
     sync.append(icon("sync"));
     sync.onclick = async () => {
       sync.classList.add("spin");
-      try { await Core.call("memory.sync"); flash(head, "ok"); } catch (e) { $("mem-err").textContent = memErr(e.message); }
+      try { await Core.call("memory.sync", { scope, id }); flash(box, "ok"); }
+      catch (e) { flash(box, "bad"); box.title = memErr(e.message); }
       sync.classList.remove("spin");
-      loadMemory();
+      if (onDone) onDone();
       refreshSyncBtn();
     };
-    const off = el("button", "icon");
-    off.title = "ローカルだけにする";
-    off.append(icon("ban"));
-    off.onclick = async () => { await setKey("memory.sync", "local"); loadMemory(); refreshSyncBtn(); };
-    head.append(sync, off);
+    box.append(sync);
   }
-  // キャラごと：送るかどうか（＝裏の git の ON/OFF）と、まだ送っていない数
-  const list = el("ul", "mem-chars");
-  for (const c of st.chars || []) {
-    const li = el("li", "mem-char" + (c.on ? " on" : ""));
-    li.append(avatar(c.character_id, charName(c.character_id), "xs"), el("span", "grow", charName(c.character_id)));
-    if (c.on && c.dirty) { const d = el("span", "badge", String(c.dirty)); d.title = "まだ送っていない変更"; li.append(d); }
-    const sw = el("label", "toggle");
-    sw.title = c.on ? "送らない" : "送る";
-    const cb = el("input");
-    cb.type = "checkbox";
-    cb.checked = c.on;
-    cb.onchange = async () => {
-      sw.classList.add("busy");
-      try { await Core.call("character.memory_git", { character_id: c.character_id, on: cb.checked }); }
-      catch (e) { cb.checked = !cb.checked; $("mem-err").textContent = e.message; }
-      sw.classList.remove("busy");
+  return box;
+}
+
+async function loadMemory(err) {
+  const st = await Core.call("memory.status");
+  const box = $("mem-status");
+  box.replaceChildren();
+  const rows = [
+    ...(st.chars || []).map((c) => ({ scope: "character", id: c.character_id, row: c,
+                                      av: avatar(c.character_id, charName(c.character_id), "xs"), name: charName(c.character_id) })),
+    ...(st.groups || []).map((g) => ({ scope: "group", id: g.room_id, row: g,
+                                       av: roomOf(g.room_id) ? roomAvatar(roomOf(g.room_id), "xs") : avatar(g.room_id, g.display_name, "group xs"),
+                                       name: g.display_name })),
+  ];
+  const on = rows.filter((r) => r.row.target).length;
+  const head = el("div", "mem-head" + (on ? " on" : ""));
+  head.append(icon(on ? "cloud" : "folder"), el("span", "grow", on ? `${on}` : "—"));
+  if (on) {
+    const all = el("button", "icon");
+    all.type = "button";
+    all.title = "全部いま";
+    all.append(icon("sync"));
+    all.onclick = async () => {
+      all.classList.add("spin");
+      try { await Core.call("memory.sync"); flash(head, "ok"); } catch (e) { $("mem-err").textContent = memErr(e.message); }
+      all.classList.remove("spin");
       loadMemory();
       refreshSyncBtn();
     };
-    sw.append(cb, el("i"));
-    li.append(sw);
+    head.append(all);
+  }
+  box.append(head);
+  const list = el("ul", "mem-chars");
+  for (const r of rows) {
+    const li = el("li", "mem-char" + (r.row.target ? " on" : ""));
+    li.append(r.av, el("span", "grow", r.name));
+    li.append(syncPicker(r.scope, r.id, r.row, st.known, async (e) => { await loadMemory(e); refreshSyncBtn(); }));
     list.append(li);
   }
   box.append(list);
-  $("form-mem").hidden = !!on;
-  $("mem-err").textContent = "";
-  const f = $("form-mem").elements;
-  $("mem-create").hidden = !st.gh;
-  if (!st.gh) f.how.value = "remote";
-  const syncPh = () => { f.value.placeholder = f.how.value === "remote" ? "https://github.com/<you>/ttl-memory.git" : "ttl-memory"; };
-  for (const r of f.how) r.onchange = syncPh;
-  syncPh();
+  $("mem-err").textContent = err || (!st.gh && rows.some((r) => r.row.target && r.row.target.provider === "github") ? "gh が無い" : "");
 }
 
-async function initMemory(ev) {
-  ev.preventDefault();
-  const f = new FormData($("form-mem"));
-  const value = f.get("value").trim();
-  const btn = $("form-mem").querySelector(".primary");
-  btn.disabled = true;
-  btn.classList.add("spin");
-  try {
-    await Core.call("memory.init", f.get("how") === "remote" ? { remote: value } : { create: value });
-    await loadMemory();
+// キャラの設定・グループの設定の中に置く札
+async function mountSyncPicker(holder, scope, id) {
+  if (!holder) return;
+  let st;
+  try { st = await Core.call("memory.status"); } catch (_) { holder.replaceChildren(); return; }
+  const row = (scope === "character" ? st.chars.find((c) => c.character_id === id) : st.groups.find((g) => g.room_id === id)) || {};
+  holder.replaceChildren(syncPicker(scope, id, row, st.known, async (e) => {
+    await mountSyncPicker(holder, scope, id);
+    if (e) holder.title = e;
     refreshSyncBtn();
-  } catch (e) { $("mem-err").textContent = memErr(e.message); }
-  btn.disabled = false;
-  btn.classList.remove("spin");
+  }));
 }
 
 // 長い理由を短く（中身は title に残す）
 const MEM_ERR = [
-  ["gh_not_installed", "gh が無い。リポの URL でつないで"],
+  ["gh_not_installed", "gh が無い"],
+  ["github_auth", "GitHub にログインできてない（gh auth login）"],
   ["git_not_installed", "git が無い"],
   ["remote_is_public", "公開リポはだめ"],
   ["distribution_repo", "TTL 本体のリポはだめ"],
-  ["no_remote", "URL を入れて"],
+  ["bad_repo", "owner/リポ の形で"],
+  ["repo_not_found", "リポが見つからない"],
+  ["folder_missing", "フォルダが無い"],
+  ["inside_user_data", "TTL の中はだめ"],
+  ["remote_moved", "向こうが動いた。もう一回"],
   [/Authentication failed|could not read Username|Permission denied|403/i, "GitHub にログインできてない"],
   [/Could not resolve host|unable to access/i, "つながらない"],
   [/Repository not found|not found/i, "リポが見つからない"],
 ];
 function memErr(msg) {
-  const hit = MEM_ERR.find(([k]) => (k instanceof RegExp ? k.test(msg) : msg.includes(k)));
+  const hit = MEM_ERR.find(([k]) => (k instanceof RegExp ? k.test(msg) : String(msg).includes(k)));
   return hit ? hit[1] : msg;
 }
 
-// --- 左バーの同期ボタン。つないでなければ GitHub の設定へ、つないでいれば押すと今すぐ同期
+// --- 左バーの同期ボタン。同期先が1つも無ければ設定へ、あれば押すと全部いま
 
 let memRail = null;
+function railTargets() {
+  if (!memRail) return [];
+  return [...(memRail.chars || []), ...(memRail.groups || [])].filter((r) => r.target);
+}
 async function refreshSyncBtn() {
   const b = $("btn-sync");
   try { memRail = await Core.call("memory.status"); } catch (_) { return; }
-  const on = memRail.sync === "github" && !!memRail.remote;
-  b.classList.toggle("on", on);
-  b.querySelector("use").setAttribute("href", on ? "#i-sync" : "#i-github");
-  $("sync-count").textContent = on && memRail.dirty ? String(memRail.dirty) : "";
-  if (!on) b.classList.remove("err");
-  if (!b.classList.contains("err")) b.title = on ? `同期 · ${memRail.remote}` : "GitHub";
+  const ts = railTargets();
+  const bad = ts.filter((r) => r.last && r.last.error);
+  b.classList.toggle("on", ts.length > 0);
+  b.classList.toggle("err", bad.length > 0);
+  b.querySelector("use").setAttribute("href", ts.length ? "#i-sync" : "#i-cloud");
+  $("sync-count").textContent = bad.length ? String(bad.length) : "";
+  b.title = bad.length ? memErr(bad[0].last.error) : (ts.length ? `同期 · ${ts.length}` : "同期先");
 }
 
 async function railSync() {
   const b = $("btn-sync");
-  if (!memRail || !(memRail.sync === "github" && memRail.remote)) { openSettings("memory"); return; }
+  if (!railTargets().length) { openSettings("memory"); return; }
   if (b.classList.contains("spin")) return;
   b.classList.add("spin");
   try {
     await Core.call("memory.sync");
-    b.classList.remove("err");
     flash(b, "ok");
   } catch (e) {
-    b.classList.add("err");
     flash(b, "bad");
-    b.title = memErr(e.message);
   }
   b.classList.remove("spin");
   refreshSyncBtn();
@@ -1044,7 +1113,6 @@ function setupPanels() {
   $("dlg-settings").addEventListener("close", endPreview);
   for (const b of document.querySelectorAll(".set-tabs [data-set]")) b.onclick = () => setTab(b.dataset.set);
   $("form-ws").onsubmit = addWs;
-  $("form-mem").onsubmit = initMemory;
   $("ts-save").onclick = saveScreen;
   $("ts-reset").onclick = () => editScreen(tse.creating ? tse.name : tse.name, tse.creating);
   $("ts-dup").onclick = () => { editScreen(tse.name || "vanilla", true); $("ts-newname").value = ""; $("ts-newname").focus(); };
