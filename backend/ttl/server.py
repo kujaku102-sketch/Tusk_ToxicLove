@@ -11,10 +11,12 @@ import asyncio
 import json
 import os
 import re
+import shutil
 import socket
+import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 from starlette.applications import Starlette
 from starlette.middleware import Middleware
@@ -240,6 +242,11 @@ async def dispatch(kernel: Kernel, cmd: str, args: dict[str, Any]) -> Any:
         from . import console
 
         return {"stopped": console.stop(str(args["id"]))}
+    if cmd == "workspace.exec_input":
+        from . import console
+
+        text = str(args.get("text") or "")[:100_000]
+        return {"ok": await asyncio.to_thread(console.write_input, str(args["id"]), text, bool(args.get("eof")))}
     if cmd == "workspace.roots":
         return {k: str(v) for k, v in kernel.workspace_roots().items()}
     if cmd == "workspace.add":
@@ -712,46 +719,141 @@ def _ws_restore(kernel: Kernel, tid: str) -> dict[str, Any]:
     return {"path": meta["path"], "restored": True}
 
 
-def _ws_search(root, query: str, limit: int = 100) -> dict[str, Any]:
-    from . import secret_guard
-    from .changes import SKIP_DIRS
+# ワークスペースごとの検索の番号。打ち直して新しい検索が来たら、古いほうは途中でやめる
+_SEARCH_GEN: dict[str, int] = {}
+_SEARCH_LOCK = threading.Lock()
 
+
+def _search_begin(base: Path) -> Callable[[], bool]:
+    key = str(base)
+    with _SEARCH_LOCK:
+        gen = _SEARCH_GEN.get(key, 0) + 1
+        _SEARCH_GEN[key] = gen
+    return lambda: _SEARCH_GEN.get(key) != gen
+
+
+def _ws_search(root, query: str, limit: int = 100, *, rg: Optional[str] = "auto") -> dict[str, Any]:
+    """全文検索（大文字小文字は見ない、そのままの文字列）。ripgrep があれば使い、無ければ自前で読む。
+
+    同じワークスペースで次の検索が来たら、これは捨てて cancelled を返す。
+    """
+    base = root.resolve()
+    stale = _search_begin(base)
     q = (query or "").strip()
     if not q:
         return {"query": "", "hits": [], "truncated": False}
-    q_low = q.lower()
     cap = max(1, min(int(limit or 100), 300))
-    base = root.resolve()
+    res = None
+    if base.is_dir():
+        exe = shutil.which("rg") if rg == "auto" else rg
+        if exe:
+            res = _search_rg(exe, base, q, cap, stale)
+        if res is None:
+            res = _search_walk(base, q, cap, stale)
+    hits, truncated = res or ([], False)
+    if stale():
+        return {"query": q, "hits": [], "truncated": False, "cancelled": True}
+    return {"query": q, "hits": hits, "truncated": truncated}
+
+
+def _search_ok(rel: str) -> bool:
+    from . import secret_guard
+    from .changes import SKIP_DIRS
+
+    parts = rel.split("/")
+    return not any(p in SKIP_DIRS for p in parts[:-1]) and secret_guard.denied_reason(rel) is None
+
+
+def _search_rg(exe: str, base: Path, q: str, cap: int, stale) -> Optional[tuple[list[dict[str, Any]], bool]]:
+    """ripgrep で探す。.gitignore は見ない（自前と同じ範囲）。動かなければ None（自前に回す）。"""
+    import base64
+    import subprocess
+
+    from . import secret_guard
+    from .changes import SKIP_DIRS
+
+    args = [exe, "--json", "--fixed-strings", "--ignore-case", "--no-ignore", "--hidden", "--no-messages",
+            "--sort", "path", "--max-filesize", str(WORKSPACE_READ_MAX)]
+    for d in sorted(SKIP_DIRS | set(secret_guard.DENIED_SEGMENTS)):
+        args += ["--iglob", f"!{d}"]
+    args += ["--", q, "."]
+    kw: dict[str, Any] = {}
+    if os.name == "nt":
+        kw["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    try:
+        proc = subprocess.Popen(args, cwd=str(base), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                stdin=subprocess.DEVNULL, **kw)
+    except OSError:
+        return None
     hits: list[dict[str, Any]] = []
     truncated = False
-    if base.is_dir():
-        for dirpath, dirnames, filenames in os.walk(base):
-            dirnames[:] = sorted(
-                d for d in dirnames
-                if d not in SKIP_DIRS and secret_guard.denied_reason(Path(dirpath, d).relative_to(base)) is None
-            )
-            for name in sorted(filenames):
-                p = Path(dirpath, name)
-                rel = p.relative_to(base)
-                if secret_guard.denied_reason(rel) is not None:
-                    continue
-                try:
-                    if p.stat().st_size > WORKSPACE_READ_MAX or not _is_text(p):
-                        continue
-                    lines = p.read_text(encoding="utf-8", errors="replace").splitlines()
-                except OSError:
-                    continue
-                for idx, line in enumerate(lines, 1):
-                    if q_low in line.lower():
-                        hits.append({"path": rel.as_posix(), "line": idx, "text": line.strip()[:200]})
-                        if len(hits) >= cap:
-                            truncated = True
-                            break
-                if truncated:
-                    break
-            if truncated:
+    try:
+        for raw in proc.stdout:
+            if stale():
                 break
-    return {"query": q, "hits": hits, "truncated": truncated}
+            try:
+                ev = json.loads(raw)
+            except ValueError:
+                continue
+            if ev.get("type") != "match":
+                continue
+            d = ev.get("data") or {}
+            path = (d.get("path") or {}).get("text")
+            if not path:
+                continue
+            rel = path.replace("\\", "/")
+            while rel.startswith("./"):
+                rel = rel[2:]
+            if not _search_ok(rel):
+                continue
+            lines = d.get("lines") or {}
+            text = lines.get("text")
+            if text is None:
+                text = base64.b64decode(lines.get("bytes") or "").decode("utf-8", errors="replace")
+            hits.append({"path": rel, "line": int(d.get("line_number") or 0), "text": text.strip()[:200]})
+            if len(hits) >= cap:
+                truncated = True
+                break
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+        proc.stdout.close()
+        proc.wait()
+    if not hits and not truncated and proc.returncode not in (0, 1) and not stale():
+        return None  # rg が転んだ（古い版で引数が通らない等）
+    return hits, truncated
+
+
+def _search_walk(base: Path, q: str, cap: int, stale) -> tuple[list[dict[str, Any]], bool]:
+    from . import secret_guard
+    from .changes import SKIP_DIRS
+
+    q_low = q.lower()
+    hits: list[dict[str, Any]] = []
+    for dirpath, dirnames, filenames in os.walk(base):
+        dirnames[:] = sorted(
+            d for d in dirnames
+            if d not in SKIP_DIRS and secret_guard.denied_reason(Path(dirpath, d).relative_to(base)) is None
+        )
+        for name in sorted(filenames):
+            if stale():
+                return hits, False
+            p = Path(dirpath, name)
+            rel = p.relative_to(base)
+            if secret_guard.denied_reason(rel) is not None:
+                continue
+            try:
+                if p.stat().st_size > WORKSPACE_READ_MAX or not _is_text(p):
+                    continue
+                lines = p.read_text(encoding="utf-8", errors="replace").splitlines()
+            except OSError:
+                continue
+            for idx, line in enumerate(lines, 1):
+                if q_low in line.lower():
+                    hits.append({"path": rel.as_posix(), "line": idx, "text": line.strip()[:200]})
+                    if len(hits) >= cap:
+                        return hits, True
+    return hits, False
 
 
 def _ws_git_status(root) -> dict[str, Any]:
@@ -817,6 +919,7 @@ async def _ws_exec(
     exec_id: Optional[str] = None,
 ) -> dict[str, Any]:
     """画面のコンソールから打ったコマンド。出た分から console.chunk で流し、■（workspace.exec_stop）で止められる。
+    標準入力は workspace.exec_input で渡す（対話するコマンドも答えられる）。
 
     ユーザーが自分で打つので確認は挟まない。時間切れは既定なし（■で止める）、timeout_sec を渡せばその秒数。
     """
@@ -835,8 +938,10 @@ async def _ws_exec(
     eid = str(exec_id or console.new_id())[:40]
     rel_cwd = "." if wd == base else wd.relative_to(base).as_posix()
     head = {"id": eid, "room_id": room_id, "source": "user", "command": cmd, "cwd": rel_cwd}
-    proc = console.popen(cmd, str(wd), secret_guard.child_env(pass_env))
-    kernel.emit("console.start", {**head, "ts": _time.time()})
+    env = secret_guard.child_env(pass_env)
+    env.setdefault("PYTHONUNBUFFERED", "1")  # 聞き返すスクリプトの問いが、答える前に見えるように
+    proc = console.popen(cmd, str(wd), env, stdin=True)
+    kernel.emit("console.start", {**head, "stdin": True, "ts": _time.time()})
     stdout, stderr, timed_out, stopped = await console.run(
         proc, exec_id=eid, timeout=timeout,
         on_chunk=lambda stream, text: kernel.emit("console.chunk", {"id": eid, "stream": stream, "text": text}),
@@ -878,7 +983,7 @@ async def _disable(kernel: Kernel, char_id: str) -> list[str]:
     return enabled
 
 
-BACKGROUND_CMDS = {"workspace.exec"}
+BACKGROUND_CMDS = {"workspace.exec", "workspace.search"}  # 検索も待たない（打ち直したら前のを捨てる）
 
 
 def create_app(kernel: Kernel) -> Starlette:

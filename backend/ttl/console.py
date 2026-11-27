@@ -4,6 +4,7 @@
 - 出た分から console.chunk で流す（0.15 秒ごとにまとめて）。終わったら console.output。
 - 走っている間は RUNNING に載せておき、■（workspace.exec_stop）で子・孫ごと止める。
 - 流す前に秘密らしい文字列は伏せる（secret_guard.redact）。
+- 画面から打った分だけ標準入力をつなぐ（workspace.exec_input）。AI の run_cmd は DEVNULL のまま（待ち続けないように）。
 """
 
 from __future__ import annotations
@@ -31,14 +32,14 @@ def new_id() -> str:
     return uuid.uuid4().hex[:12]
 
 
-def popen(command: str, cwd: str, env: dict[str, str]) -> subprocess.Popen:
+def popen(command: str, cwd: str, env: dict[str, str], *, stdin: bool = False) -> subprocess.Popen:
     kw: dict[str, Any] = {}
     if os.name == "nt":
         kw["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
     else:
         kw["start_new_session"] = True  # ■ で子・孫プロセスごと止められるように
     return subprocess.Popen(command, shell=True, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                            stdin=subprocess.DEVNULL, env=env, **kw)
+                            stdin=subprocess.PIPE if stdin else subprocess.DEVNULL, env=env, **kw)
 
 
 def kill_tree(proc: subprocess.Popen) -> None:
@@ -65,6 +66,22 @@ def stop(exec_id: str) -> bool:
         return False
     STOPPED.add(exec_id)
     kill_tree(proc)
+    return True
+
+
+def write_input(exec_id: str, text: str = "", eof: bool = False) -> bool:
+    """走っているコマンドの標準入力へ渡す。eof なら閉じる（Ctrl+D）。渡せなかったら False。"""
+    proc = RUNNING.get(exec_id)
+    if proc is None or proc.stdin is None or proc.stdin.closed or proc.poll() is not None:
+        return False
+    try:
+        if text:
+            proc.stdin.write(text.encode("utf-8"))
+            proc.stdin.flush()
+        if eof:
+            proc.stdin.close()
+    except (OSError, ValueError):  # 相手がもう読まない（閉じた・終わった）
+        return False
     return True
 
 
@@ -143,6 +160,11 @@ async def run(
         raise
     finally:
         RUNNING.pop(exec_id, None)
+        if proc.stdin:
+            try:
+                proc.stdin.close()
+            except OSError:
+                pass
     stopped = exec_id in STOPPED
     STOPPED.discard(exec_id)
     return "".join(out["stdout"]), "".join(out["stderr"]), timed_out, stopped

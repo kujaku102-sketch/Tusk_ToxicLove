@@ -1,5 +1,6 @@
 // 右画面のコンソール。自分で打ったコマンドも、キャラの run_cmd も、出た分から流れてくる。
 // 走っている間は ■ で止める。出力は 💬 で入力欄にチップとして貼って、そのままキャラに見せられる。
+// 画面から打った分は標準入力がつながっている：走っている行の › に打って Enter（Ctrl+D で閉じる）。
 "use strict";
 
 const consoleLog = [];               // { id, source, speaker, speaker_name, command, cwd, ts, out, err, running, exit_code, node }
@@ -20,7 +21,7 @@ function consoleEntry(d) {
       if (old.node) old.node.remove();
     }
   }
-  for (const k of ["source", "speaker", "speaker_name", "command", "cwd", "room_id"]) if (d[k] != null) e[k] = d[k];
+  for (const k of ["source", "speaker", "speaker_name", "command", "cwd", "room_id", "stdin"]) if (d[k] != null) e[k] = d[k];
   if (!e.ts) e.ts = d.ts || Date.now() / 1000;
   return e;
 }
@@ -33,7 +34,9 @@ function onConsoleEvent(ev, d) {
   if (ev === "console.start") {
     const e = consoleEntry(d);
     e.running = true;
+    const typing = document.activeElement === $("console-cmd");
     paintConsole(e, true);
+    if (typing && e.stdin && e.node) e.node.querySelector(".console-stdin input")?.focus();  // 打った直後なら答えられるように
   } else if (ev === "console.chunk") {
     const e = consoleById.get(d.id);
     if (!e) return;
@@ -41,12 +44,14 @@ function onConsoleEvent(ev, d) {
     appendConsoleText(e, d.stream, d.text);
   } else if (ev === "console.output") {
     const e = consoleEntry(d);
+    const answering = e.node && e.node.contains(document.activeElement);
     e.running = false;
     e.exit_code = d.exit_code;
     e.stopped = !!d.stopped;
     e.timed_out = !!d.timed_out;
     if (!e.out && !e.err) { e.out = d.stdout || ""; e.err = d.stderr || ""; }  // 始まりを見ていなかった分
     paintConsole(e, false);
+    if (answering) $("console-cmd").focus();
   }
 }
 
@@ -76,7 +81,7 @@ function appendConsoleText(e, stream, text) {
   const stick = list.scrollHeight - list.scrollTop - list.clientHeight < 40;
   const cls = stream === "stderr" ? "console-err" : "console-out";
   let pre = e.node.querySelector("pre." + cls);
-  if (!pre) { pre = el("pre", cls); e.node.append(pre); }
+  if (!pre) { pre = el("pre", cls); e.node.insertBefore(pre, e.node.querySelector(".console-stdin")); }
   pre.append(document.createTextNode(text));
   if (stick) list.scrollTop = list.scrollHeight;
 }
@@ -103,7 +108,46 @@ function consoleRow(e) {
   box.append(head);
   if (e.out) box.append(el("pre", "console-out", e.out));
   if (e.err) box.append(el("pre", "console-err", e.err));
+  if (e.running && e.stdin) box.append(stdinRow(e));
   return box;
+}
+
+// 走っている行の標準入力。Enter で1行渡す、Ctrl+D で閉じる
+function stdinRow(e) {
+  const f = el("form", "console-stdin");
+  const inp = el("input");
+  inp.type = "text";
+  inp.autocomplete = "off";
+  inp.spellcheck = false;
+  f.append(el("span", "console-prompt", "›"), inp);
+  const give = (text, eof) => {
+    if (text) echoInput(e, text);
+    Core.call("workspace.exec_input", { id: e.id, text, eof }).catch(() => {});
+  };
+  f.onsubmit = (ev) => {
+    ev.preventDefault();
+    give(inp.value + "\n", false);
+    inp.value = "";
+  };
+  inp.addEventListener("keydown", (ev) => {
+    if (ev.isComposing || !ev.ctrlKey || ev.key.toLowerCase() !== "d") return;
+    ev.preventDefault();
+    give(inp.value, true);
+    inp.value = "";
+    f.hidden = true;
+  });
+  return f;
+}
+
+// 渡した分も出力の流れに入れておく（パイプは打った字を返さないので）
+function echoInput(e, text) {
+  e.out = clip(e.out + text);
+  const list = consolePane();
+  if (!list || !e.node || !e.node.isConnected) return;
+  let pre = e.node.querySelector("pre.console-out");
+  if (!pre) { pre = el("pre", "console-out"); e.node.insertBefore(pre, e.node.querySelector(".console-stdin")); }
+  pre.append(el("span", "console-in", text));
+  list.scrollTop = list.scrollHeight;
 }
 
 function renderConsole() {

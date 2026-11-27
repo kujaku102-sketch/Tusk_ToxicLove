@@ -13,8 +13,8 @@ const chg = {
 
 // ------------------------------------------------------------ 吹き出しの下の小札
 
-async function decorateChanges(roomId, list) {
-  const rows = [...list.querySelectorAll(".msg[data-turn]")];
+async function decorateChanges(roomId, list, only) {
+  const rows = only || [...list.querySelectorAll(".msg[data-turn]")];
   if (!rows.length) return;
   let items = [];
   try { items = await Core.call("changes.list", { room_id: roomId, turn_ids: rows.map((r) => r.dataset.turn) }); }
