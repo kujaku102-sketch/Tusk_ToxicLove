@@ -100,6 +100,10 @@ def static_parts(char: Character) -> list[str]:
     """Layer A（静的ペルソナ）：00_PERSONA と landmine.md。文脈キャッシュの固定土台（docs/spec/11）。"""
     parts: list[str] = [_read(p) for p in char.persona_files()]
     parts.append("# 地雷リスト（landmine.md）\n" + _read(char.focus / "landmine.md"))
+    from . import turn_meta
+
+    if turn_meta.enabled(char):  # 出力規約はキャラごとに固定なので、キャッシュに乗る土台に置く
+        parts.append(turn_meta.instruction(char))
     return parts
 
 
@@ -485,7 +489,7 @@ class ContextAssembler:
             parts.append("# 絶対覚えておくこと（クリップボード、新しい8件）\n" + "\n".join(clips))
         parts.append("# いまの状態値（state.json）\n" + memory.state_as_text(state))
         # 手元メモ v2.0：①ホット索引 ②本音ログ は毎ターン。③バッファの末尾は下の会話履歴と重なるので、履歴が空の時だけ
-        kept = memory.scratchpad_kept_text(char, room.room_id)
+        kept = memory.scratchpad_kept_text(char, room.room_id, with_recent=not has_store_history)
         if kept:
             parts.append(kept)
         if has_store_history:

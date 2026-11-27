@@ -57,6 +57,8 @@ Tusk_core `ERROR_POLICY.md` / `ERROR_CODES.md` に従う `[A5]`。共通コー�
 | `M232` | memory_sync_skipped | 記憶の同期先：両方で同じ長さの別の中身になっていたので手元のまま残した、または外部ツール（gdrive）の担当なので本体では送らなかった |
 | `M240` | filtered_text | 整形でキャラっぽくない文字を捨てた |
 | `M241` | forced_split | 句読点がなく25文字で強制分割した |
+| `M242` | turn_meta_missing | `<turn_meta>` が ON のキャラが meta を出さずに話した。言葉はそのまま流し、状態値はいまのまま |
+| `M243` | turn_meta_repaired | `<turn_meta>` が壊れていた（閉じタグ抜け `no_close`・JSON が読めない `bad_json`・長すぎ `overflow`）ので、中身を捨てて言葉だけ拾った。状態の書き込みに失敗した時も（`turn_meta_state`） |
 | `M260` | extension_error | 拡張機能が例外を出したので、その拡張だけ止めた |
 | `M261` | api_origin_refused | ローカル API に別のサイト（許可していない Origin / Host）から来たので断った |
 | `M280` | a2a_hop_limit | 掛け合いが上限に達して打ち切った |

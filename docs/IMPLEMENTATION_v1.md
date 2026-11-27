@@ -258,6 +258,19 @@ Nanakiba-Tasko の `scripts/common/tasko_heartbeat.py`（退屈度の確率ダ�
 * **`run_cmd` は既定で聞く**：`tools.run_cmd.policy` の既定を `allow_all` から `ask` にした。読むだけのコマンドは今までどおり聞かずに通す。前の版で保存した settings.json（schema 1）に `allow_all` が残っていたら、一度だけ `ask` に戻す（選び直せばそのまま）。秘密の場所が出てくるコマンド（`type .env`、`cat .git/config` など）は `allow_all` / allowlist でも聞き、聞けない時は断る。
 * シェルの中まで見張るわけではない（`ask` で人が見るのが最後の砦）。Windows のユーザー環境変数を `reg query` で直接読むようなコマンドは、確認の窓で断る。
 
+## `<turn_meta>` 先行ストリーム ＋ 手元メモ v2.1（2026-11-27、たすこの引き継ぎ書）
+
+正本は Nanakiba-Tasko の `scripts/common/tasko_api_chat.py` / `distill_session.py`（04a66ac）。TTL ではキャラ非依存の仕組みにした（たすこの個人記憶・固有の呼び名は持ち込まない）。
+
+* **本体**：`backend/ttl/turn_meta.py`（抜き取り `TurnMetaFilter`・時計 `compute_elapsed_pre_state`・状態エンジン `apply_hybrid`）。つなぎは `kernel_mods/speak.py`（`_on_turn_meta` / `_after_turn_meta`）。出力規約は Layer A（文脈キャッシュの土台）、経過時間と実効ステートは毎ターン発言の直前。
+* **ON/OFF**：character.json の `turn_meta.enabled`。書かなければ `focus_cache/state_simulation_rule.md` を持つキャラだけ ON（いろは・ローカルのたすこは ON、Claude は OFF）。抜き取り自体は OFF のキャラでも必ずやる。
+* **漏らさない**：チャンク割れ・``` 囲み・閉じタグ抜け（改行入りの JSON も）・前に一言ある・2回出る・JSON 壊れ・異常な数値のどれでも、本心（inner）は画面・声・拡張・ルーム履歴・手元メモに出ない（`tests/test_turn_meta.py`）。前のレビューの残り（「はい！<turn_meta>…」で漏れる）もここで塞いだ。
+* **声の口**：読めた meta の mode / voice はそのターンの最初の言葉から表面ログに乗る。立ち絵・読み上げ用に `turn_state` レコードも出す。読み上げ本体は入れていない（拡張が表面ログを読む）。
+* **状態**：§5.1（04_memory.md）の式で state.json を更新。好感度は会話の中身で ±0.05 動く（段階 OFF のキャラは動かない）。meta がある発言では `[STATE: affection…]` タグで好感度を動かさない（二重に動かさない）。
+* **T13**：PRIVATE_CORE で `t13` のターンは本音ログへ（言葉だけ。本心は残さない）。
+* **手元メモ v2.1**：蒸留で③を空にする前に、最後の3往復を日時つきで `## 直前の生会話（蒸留しても残る）` へ。会話履歴が無い再開の時だけ文脈に入る。
+* **確認**：本物の Gemini（いろは、`gemini-3.5-flash-lite`）で、3ターンとも meta を出して表面ログに漏れなし・好感度 0.12→0.21・tone_anchor が毎ターン更新・おやすみで3往復が残り、ルーム履歴を消して9時間後に「ただいま」で前日の設計の話を拾って返すのを見た。
+
 ## 積み残し
 
 * 本番 GUI の素材を使った見た目とキャラの立ち絵アイコン（素材待ち）。画面の部品は上の分までそろった。

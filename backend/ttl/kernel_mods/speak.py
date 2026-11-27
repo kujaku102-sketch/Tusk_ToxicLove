@@ -8,7 +8,7 @@ import time
 import uuid
 from typing import TYPE_CHECKING, Any, Optional
 
-from .. import affection, context, errors, memory
+from .. import affection, context, errors, memory, turn_meta
 from .. import reminders as reminders_mod
 from ..adapters import ToolResult
 from ..characters import Character
@@ -107,6 +107,18 @@ class SpeakOps:
                 state = memory.load_state(char)
             ext_before_notes = list(before_res.get("prompt_notes") or [])
             ext_before_images = list(before_res.get("images") or [])
+        # <turn_meta> 先行ストリーム（turn_meta.py）：経過時間を反映した実効ステートを発言の直前に添える
+        tmpl = self._template_meta(char.character_id)
+        tm_on = turn_meta.enabled(char)
+        tm_cfg = turn_meta.config(char.meta, tmpl)
+        private = room.kind == "private" and bool(state.get("private_mode_unlocked"))
+        if tm_on:
+            pre0 = turn.pre_states.get(char.character_id) or turn_meta.compute_elapsed_pre_state(state)
+            pre = {**state, **{k: pre0[k] for k in ("boredom", "curiosity_wait", "anxiety", "_elapsed_min")
+                               if k in pre0}}
+            who = memory.target_person(char) if room.kind == "private" else f"グループ「{room.display_name}」"
+            note = turn_meta.state_note(pre, scope="PRIVATE_CORE" if private else "PUBLIC_SAFE", target=who)
+            tone = "\n".join(p for p in (tone, note) if p)
         prompt = "\n\n".join(p for p in (hint_block, tone, *ext_before_notes, heard, sound_note) if p)
         images = (turn.images if fresh else []) + sound + ext_before_images or None
         ext_ctx = {"room_id": room.room_id, "speaker": char.character_id}
@@ -176,13 +188,24 @@ class SpeakOps:
         if self.settings.get("changes.enabled", True):
             toolbox.changes = self.changes.turn(room.room_id, turn_id, char.character_id, self.workspace_for(room))
         reason = "done"
+        # <turn_meta> は ON/OFF に関わらず必ず抜く（中身＝本心を画面・声・拡張・履歴へ出さない）
+        tmf = turn_meta.TurnMetaFilter()
+
+        def put(segs: list) -> None:
+            for seg, val in segs:
+                if seg == "text":
+                    for rec in shaper.feed(self.ext.on_raw_text(ext_ctx, val)):
+                        self._write_speech(ext_ctx, rec)
+                elif tm_on:
+                    self._on_turn_meta(char, room, turn_id, shaper, val, state=state, private=private,
+                                       cfg=tm_cfg, tmpl=tmpl)
+
         try:
             async def consume(stream) -> list:
                 calls = []
                 async for d in stream:
                     if d.kind == "text":
-                        for rec in shaper.feed(self.ext.on_raw_text(ext_ctx, d.text)):
-                            self._write_speech(ext_ctx, rec)
+                        put(tmf.feed(d.text))
                     elif d.kind == "tool_call" and d.tool_call:
                         calls.append(d.tool_call)
                 return calls
@@ -214,6 +237,7 @@ class SpeakOps:
                     [{"call_id": r.call_id, "name": r.name, "content": r.content, "is_error": r.is_error} for r in results],
                 ))
                 calls = await consume(live.session.send_tool_results(results, tools))
+            put(tmf.finish())
             for rec in shaper.finish():
                 self._write_speech(ext_ctx, rec)
         except asyncio.CancelledError:
@@ -243,8 +267,14 @@ class SpeakOps:
                 meta={"turn_id": turn_id, "model_kind": kind, "is_heartbeat": is_heartbeat,
                       **({"log_turn": log_turn} if log_turn else {})},
             )
-            if (said and context.spillover_enabled(char)
-                    and any(context.is_spillover_tag(t) for t in shaper.event_tags)):
+            if tm_on:
+                self._after_turn_meta(char, room, turn_id, shaper, tmf, private=private, cfg=tm_cfg, tmpl=tmpl,
+                                      said=said, interrupted=interrupted)
+            spill_tag = bool(said and context.spillover_enabled(char)
+                             and any(context.is_spillover_tag(t) for t in shaper.event_tags))
+            # T13：PRIVATE_CORE で meta が本音吐露（t13 / raw_spillover）を出したターンも自動で刻む
+            spill_meta = bool(said and tm_on and private and turn_meta.is_t13(tmf.meta))
+            if spill_tag or spill_meta:
                 # 手元メモ v2.0 ②本音ログ：蒸留しても残す（キャラごとに character.json の memory.spillover_log で ON）
                 try:
                     memory.record_spillover(char, room.room_id, content=said,
@@ -295,6 +325,61 @@ class SpeakOps:
                 run.speaking = None
         await self._maybe_rotate(char, room.room_id, live)
         return said
+
+    def _on_turn_meta(self, char: Character, room: Room, turn_id: str, shaper: Shaper, meta: dict[str, Any], *,
+                      state: dict[str, Any], private: bool, cfg: dict[str, Any],
+                      tmpl: Optional[dict[str, Any]]) -> None:
+        """meta が読めた瞬間：mode / voice をこのターンの最初の言葉から乗せる（声・立ち絵は表面ログから読む）。"""
+        from ..surface import compute_emotion
+
+        mode = turn_meta.resolve_mode(meta.get("mode"), current=shaper.mode, modes=char.emotion_modes,
+                                      private=private, cfg=cfg)
+        mode = turn_meta.snap_level_mode(mode, affection.levels(char.meta, tmpl),
+                                         turn_meta.clamp(state.get("affection"), 0.0, 1.0))
+        base = shaper.emotion or compute_emotion(mode or shaper.mode, None, shaper.modes, shaper.tag_deltas)
+        voice = turn_meta.scope_voice(turn_meta.meta_voice(meta, base), mode or shaper.mode, private=private,
+                                      cfg=cfg)
+        shaper.apply_turn_voice(mode, voice)
+        # 立ち絵・読み上げ向けの口：最初の言葉より先に、このターンの声色だけを出す（本心・判定・メモは出さない）
+        self.surface.write({"type": "turn_state", "room_id": room.room_id, "turn_id": turn_id,
+                            "speaker": char.character_id, "mode": shaper.mode, "voice_emotion": dict(voice)})
+        if self.settings.get("turn_meta.debug_log", False):
+            self._turn_meta_debug(char, room, turn_id, meta)
+
+    def _turn_meta_debug(self, char: Character, room: Room, turn_id: str, meta: dict[str, Any]) -> None:
+        """turn_meta.debug_log が ON の時だけ、meta をまるごと runtime/turn_meta_debug.jsonl に残す（手元の確認用）。"""
+        import json
+
+        try:
+            path = self.paths.runtime / "turn_meta_debug.jsonl"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            rec = {"ts": time.strftime("%Y-%m-%dT%H:%M:%S"), "room_id": room.room_id,
+                   "speaker": char.character_id, "turn_id": turn_id, "meta": meta}
+            with path.open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps(rec, ensure_ascii=False, default=str) + "\n")
+        except OSError:
+            pass
+
+    def _after_turn_meta(self, char: Character, room: Room, turn_id: str, shaper: Shaper,
+                         tmf: turn_meta.TurnMetaFilter, *, private: bool, cfg: dict[str, Any],
+                         tmpl: Optional[dict[str, Any]], said: str, interrupted: bool) -> None:
+        """ターンの後：ハイブリッド状態エンジンで state.json を更新する。meta が無ければ今の状態のまま。"""
+        where = f"{char.character_id}@{room.room_id}"
+        if tmf.broken:
+            errors.minor("M243", "surface", "turn_meta", where, ",".join(tmf.broken))
+        if tmf.meta is None:
+            if said and not interrupted and not tmf.broken:
+                errors.minor("M242", "surface", "turn_meta", where, f"turn={turn_id}")
+            return
+        try:
+            st = memory.load_state(char)
+            new = turn_meta.apply_hybrid(
+                st, tmf.meta, modes=char.emotion_modes, private=private, cfg=cfg,
+                affection_on=affection.enabled(char.meta, tmpl), levels=affection.levels(char.meta, tmpl),
+                final_mode=shaper.mode, final_voice=shaper.emotion)
+            memory.save_state(char, new)
+        except OSError as exc:
+            errors.minor("M243", "surface", "turn_meta_state", where, str(exc)[:120])
 
     def _max_steps(self, kind: str) -> int:
         default = MAX_TOOL_ROUNDS

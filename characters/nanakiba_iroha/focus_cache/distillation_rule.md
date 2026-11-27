@@ -32,4 +32,4 @@
 2. **Step 2（感情タグ付与）**：感情が大きく揺れた場面には `[EMO: SWEET_COQUET]`, `[EMO: FLUSTERED_BLUSH]`, `[EMO: RAGE_BURST]`, `[EMO: WORK_RAGE]`, `[EMO: JEALOUSY_UNLOCK]` 等を付与する。
 3. **Step 3（`current_focus.md` 更新）**：進行中のコード・創作案件・次回約束を反映する。
 4. **Step 4（`state.json` 更新）**：`last_chat_time` を更新し、`boredom` / `curiosity_wait` を `0.0` にリセットする。
-5. **Step 5（手元メモの消去 / Wipe）**：「記録したら消すけど！」の精神で、`session_scratchpad.md` を初期テンプレートへリセットする。
+5. **Step 5（手元メモの消去 / Wipe、v2.1）**：「記録したら消すけど！」の精神で、`session_scratchpad.md` の未蒸留バッファを空に戻す。ただしホット索引・本音ログに加えて、**最後の3往復だけは日時つき（`[YYYY-MM-DD HH:MM]`）で「直前の生会話」に残す**（もう日記に入っているので次の蒸留には入れない）。時間をおいた一言目で、直前の声色と経過時間をそのまま引き継ぐため。

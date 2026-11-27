@@ -1,0 +1,359 @@
+"""`<turn_meta>` 先行ストリーム ＋ ハイブリッド状態エンジン ＋ 手元メモ v2.1（turn_meta.py）。
+
+正本は Nanakiba-Tasko の scripts/common/tasko_api_chat.py（04a66ac）。TTL ではキャラ非依存の仕組みとして動かす。
+"""
+
+import json
+import math
+import time
+
+import pytest
+
+from conftest import surface_records
+from ttl import memory, turn_meta
+from ttl.adapters import mock
+
+DM = "dm:nanakiba_iroha"
+SECRET = "ヒミツの本心ぜったい見せない"
+
+META = {
+    "inner": SECRET,
+    "gate": "PASS_RAW: ノリよく乗る",
+    "mode": "casual_banter",
+    "delta": {"affection": 0.04, "combat_focus": 0.4, "anxiety": 0.3, "boredom": -0.2},
+    "voice": {"joy": 0.7, "anger": 0.1, "sorrow": 0.6, "fun": 0.9},
+    "t13": False,
+    "tone_note": "設計の話でワクワク中",
+}
+J = json.dumps(META, ensure_ascii=False)
+SPEECH = "へぇー、それ面白いじゃん。さっそく一緒に組んでみよっか！"
+
+# 漏れの7種（＋α）。どれも inner が画面・声に1文字も出ないこと
+LEAK_CASES = {
+    "normal": f"<turn_meta>{J}</turn_meta>\n{SPEECH}",
+    "fenced_json": f"```json\n<turn_meta>{J}</turn_meta>\n```\n{SPEECH}",
+    "fenced_multiline": f"```xml\n<turn_meta>\n{json.dumps(META, ensure_ascii=False, indent=1)}\n</turn_meta>\n```\n{SPEECH}",
+    "no_close": f"<turn_meta>{J}\n{SPEECH}",
+    "no_close_multiline": f"<turn_meta>{json.dumps(META, ensure_ascii=False, indent=2)}\n{SPEECH}",
+    "broken_json": f'<turn_meta>{{"inner":"{SECRET}","mode":</turn_meta>\n{SPEECH}',
+    "truncated_no_close": f'<turn_meta>{{"inner":"{SECRET}\n{SPEECH}',
+    "word_before": f"はい！<turn_meta>{J}</turn_meta>\n{SPEECH}",
+    "bad_numbers": ('<turn_meta>{"inner":"' + SECRET + '","delta":{"affection":NaN,"anxiety":"たくさん",'
+                    '"boredom":Infinity},"voice":"大きい声"}</turn_meta>\n' + SPEECH),
+    "twice": f"<turn_meta>{J}</turn_meta>\nまず読むね。<turn_meta>{J}</turn_meta>\n{SPEECH}",
+    "leading_blank": f"\n\n  <turn_meta>{J}</turn_meta>\n\n{SPEECH}",
+}
+
+
+def _run_filter(raw, size):
+    f = turn_meta.TurnMetaFilter()
+    out = []
+    for i in range(0, len(raw), size):
+        out += f.feed(raw[i:i + size])
+    out += f.finish()
+    return f, "".join(v for k, v in out if k == "text"), out
+
+
+def _leaks(text):
+    return any(s in text for s in (SECRET, "ヒミツ", "inner", "turn_meta", '"gate"', "tone_note"))
+
+
+@pytest.mark.parametrize("name", sorted(LEAK_CASES))
+@pytest.mark.parametrize("size", [1, 2, 3, 5, 7, 11, 13, 4096])
+def test_filter_never_leaks_inner(name, size):
+    f, text, _ = _run_filter(LEAK_CASES[name], size)
+    assert not _leaks(text), (name, size, text)
+    assert SPEECH in text  # 言葉そのものは落とさない
+
+
+def test_filter_reads_meta_and_marks_repairs():
+    for name in ("normal", "fenced_json", "fenced_multiline", "word_before", "leading_blank", "twice"):
+        f, _, _ = _run_filter(LEAK_CASES[name], 7)
+        assert f.meta and f.meta["inner"] == SECRET and not f.broken, name
+    for name in ("no_close", "no_close_multiline"):
+        f, _, _ = _run_filter(LEAK_CASES[name], 7)
+        assert f.meta and f.meta["mode"] == "casual_banter" and f.broken == ["no_close"], name
+    for name in ("broken_json", "truncated_no_close"):
+        f, _, _ = _run_filter(LEAK_CASES[name], 7)
+        assert f.meta is None and f.broken, name
+
+
+def test_filter_meta_comes_before_first_word():
+    _, _, out = _run_filter(LEAK_CASES["normal"], 7)
+    kinds = [k for k, _ in out]
+    assert kinds[0] == "meta" and "text" in kinds
+
+
+def test_filter_streams_without_waiting():
+    """言葉は溜めずに流す。`<` や ``` で終わる時だけ、タグの書きかけかもしれない分を待つ。"""
+    f = turn_meta.TurnMetaFilter()
+    f.feed(f"<turn_meta>{J}</turn_meta>\n")
+    assert "".join(v for k, v in f.feed("やっほー、") if k == "text") == "やっほー、"
+    assert f.feed("a<tu") == [("text", "a")]
+    assert "".join(v for k, v in f.feed("be> だよ") if k == "text") == "<tube> だよ"
+
+
+def test_filter_leaves_plain_text_and_code_alone():
+    for raw in ("a<b は真、<3 だよ", "こう書くよ\n```python\nprint(1)\n```\nおわり", "タグ無しの返事"):
+        f, text, _ = _run_filter(raw, 3)
+        assert text == raw and f.meta is None and not f.broken
+
+
+def test_split_for_non_stream():
+    meta, speech = turn_meta.split(LEAK_CASES["fenced_json"])
+    assert meta["mode"] == "casual_banter" and speech == SPEECH
+
+
+# ------------------------------------------------------------------ 数の守り・状態エンジン
+
+
+def test_numbers_never_crash():
+    assert turn_meta.num("x", 0.3) == 0.3
+    assert turn_meta.num(float("nan"), 0.1) == 0.1
+    assert turn_meta.num(float("inf"), 0.2) == 0.2
+    assert turn_meta.num(True, 0.4) == 0.4
+    assert turn_meta.clamp("0.9", 0.0, 0.5) == 0.5
+    state = {"affection": 0.2, "combat_focus": "壊れた", "anxiety": None, "boredom": float("nan"),
+             "voice_emotion": "変", "current_mode": "cheeky_appraise", "tone_anchor": "文字列"}
+    bad = {"mode": ["list"], "delta": {"affection": "大", "anxiety": float("nan"), "boredom": None},
+           "voice": {"joy": "高い", "anger": float("inf")}, "tone_note": 123}
+    modes = {"cheeky_appraise": {"joy": 0.5}, "casual_banter": {}}
+    out = turn_meta.apply_hybrid(state, bad, modes=modes, private=False)
+    for k in ("affection", "combat_focus", "anxiety", "boredom"):
+        assert math.isfinite(out[k]) and 0.0 <= out[k] <= 1.0
+    assert all(math.isfinite(v) for v in out["voice_emotion"].values())
+    assert out["current_mode"] == "cheeky_appraise"
+    assert out["tone_anchor"]["tone"] == "123"
+    json.dumps(out)  # state.json に書ける
+
+
+def test_hybrid_formula_matches_reference():
+    state = {"affection": 0.5, "combat_focus": 0.5, "anxiety": 0.5, "boredom": 0.4, "current_mode": "a"}
+    meta = {"mode": "b", "delta": {"affection": 0.9, "combat_focus": 0.2, "anxiety": -0.1, "boredom": 0.9},
+            "voice": {"joy": 0.2, "anger": 0.0, "sorrow": 0.0, "fun": 0.3}}
+    out = turn_meta.apply_hybrid(state, meta, modes={"a": {}, "b": {}}, private=True)
+    assert out["affection"] == 0.55               # ±0.05 にクランプ
+    assert out["combat_focus"] == round(0.5 * 0.85 + 0.075 + 0.2, 3)
+    assert out["anxiety"] == round(0.5 * 0.8 - 0.1, 3)
+    assert out["boredom"] == round(0.4 * 0.25 + 0.3, 3)  # +0.30 まで
+    assert out["current_mode"] == "b"
+    assert out["voice_emotion"] == {"joy": 0.2, "anger": 0.0, "sorrow": 0.0, "fun": 0.3}
+
+
+def test_public_safe_valves():
+    modes = {"sweet_core": {}, "pamper_tease_stream": {}, "toxic_jealous": {}, "tease_spook": {}}
+    meta = {"mode": "toxic_jealous", "voice": {"joy": 0.0, "anger": 0.9, "sorrow": 0.6, "fun": 0.1}}
+    pub = turn_meta.apply_hybrid({"current_mode": "sweet_core"}, meta, modes=modes, private=False)
+    assert pub["current_mode"] == "pamper_tease_stream"
+    assert pub["voice_emotion"]["sorrow"] == 0.1 and pub["voice_emotion"]["fun"] == 0.5
+    priv = turn_meta.apply_hybrid({"current_mode": "sweet_core"}, meta, modes=modes, private=True)
+    assert priv["current_mode"] == "toxic_jealous"
+    assert priv["voice_emotion"] == {"joy": 0.0, "anger": 0.9, "sorrow": 0.6, "fun": 0.1}
+    spook = turn_meta.apply_hybrid({}, {"mode": "tease_spook", "voice": {"sorrow": 0.4}}, modes=modes, private=False)
+    assert spook["voice_emotion"]["sorrow"] == 0.4  # ホラーの怖がりは抑えない
+
+
+def test_affection_off_does_not_move():
+    out = turn_meta.apply_hybrid({"affection": 0.5}, {"delta": {"affection": 0.05}}, modes={}, private=True,
+                                 affection_on=False)
+    assert out["affection"] == 0.5
+
+
+def test_elapsed_pre_state():
+    now = 1_800_000_000
+    pre = turn_meta.compute_elapsed_pre_state({"last_chat_time": now - 3 * 3600, "boredom": 0.0}, now_epoch=now)
+    assert pre["_elapsed_min"] == 180.0
+    assert pre["boredom"] == 0.95
+    assert pre["anxiety"] == 0.45 and pre["curiosity_wait"] == 0.75
+    fresh = turn_meta.compute_elapsed_pre_state({"last_chat_time": now - 60}, now_epoch=now)
+    assert fresh["boredom"] == 0.0 and fresh["anxiety"] == 0.0
+    assert turn_meta.compute_elapsed_pre_state({"last_chat_time": "壊れ"}, now_epoch=now)["_elapsed_min"] == 0.0
+
+
+def test_instruction_is_character_generic(kernel):
+    iroha = kernel.registry.get("nanakiba_iroha")
+    text = turn_meta.instruction(iroha)
+    assert "cheeky_appraise" in text and "<turn_meta>" in text
+    assert "せんせー" not in text and "たすこ" not in text  # キャラ固有・個人の呼び名を持ち込まない
+    claude = kernel.registry.get("claude")
+    assert turn_meta.enabled(iroha) and not turn_meta.enabled(claude)
+
+
+# ------------------------------------------------------------------ カーネルで通す
+
+
+def _iroha(kernel):
+    return kernel.registry.get("nanakiba_iroha")
+
+
+def _set_state(kernel, **kw):
+    iroha = _iroha(kernel)
+    st = memory.load_state(iroha)
+    st.update(kw)
+    memory.save_state(iroha, st)
+    return iroha
+
+
+async def _say(kernel, reply, text="設計の話しよ"):
+    mock.SCRIPT.append(reply)
+    await kernel.post(DM, text)
+    await kernel.wait(DM)
+
+
+@pytest.mark.parametrize("name", sorted(LEAK_CASES))
+async def test_kernel_hides_meta_everywhere(kernel, paths, name):
+    """表面ログ（画面・声・拡張）、ルーム履歴、手元メモ③のどこにも inner が出ない（mock は7文字ずつ流す）。"""
+    iroha = _iroha(kernel)
+    await _say(kernel, LEAK_CASES[name])
+    recs = surface_records(paths)
+    spoken = "".join(r.get("text", "") for r in recs if r["type"] == "speech")
+    assert not _leaks(json.dumps(recs, ensure_ascii=False)), name
+    assert "面白いじゃん" in spoken
+    hist = kernel.rooms.history(DM)
+    assert not _leaks(json.dumps(hist, ensure_ascii=False))
+    assert not _leaks(memory.read_scratchpad(iroha, DM))
+
+
+async def test_kernel_applies_voice_from_first_chunk_and_updates_state(kernel, paths):
+    iroha = _set_state(kernel, affection=0.4, combat_focus=0.5, anxiety=0.2, boredom=0.4,
+                       current_mode="casual_banter")
+    before = memory.load_state(iroha)
+    await _say(kernel, LEAK_CASES["normal"])
+    recs = surface_records(paths)
+    ts = [r for r in recs if r["type"] == "turn_state"]
+    speech = [r for r in recs if r["type"] == "speech" and r["text"]]
+    assert len(ts) == 1 and set(ts[0]) >= {"mode", "voice_emotion"} and "inner" not in ts[0]
+    assert recs.index(ts[0]) < recs.index(speech[0])  # 最初の言葉より先に声色
+    # PUBLIC_SAFE（呼び方がまだ）なので sorrow は 0.10 まで
+    want = {"joy": 0.7, "anger": 0.1, "sorrow": 0.1, "fun": 0.9}
+    assert speech[0]["voice_emotion"] == want and speech[0]["mode"] == "casual_banter"
+    after = memory.load_state(iroha)
+    # 好感度：話しかけた分（+0.01）＋ meta の delta（+0.04）
+    assert after["affection"] == pytest.approx(before["affection"] + 0.01 + 0.04, abs=1e-6)
+    assert after["combat_focus"] == round(0.5 * 0.85 + 0.075 + 0.4, 3)
+    assert after["anxiety"] != before["anxiety"]
+    assert after["boredom"] == 0.0  # 入力で 0 → 0*0.25 - 0.2 → 0
+    assert after["voice_emotion"] == want
+    assert after["tone_anchor"]["tone"] == "設計の話でワクワク中"
+    assert after["current_mode"] == "casual_banter"
+
+
+async def test_kernel_level_mode_is_not_skipped(kernel, paths):
+    """Lv.1（好感度 0.12）で沼のモードや private 専用モードを言っても、段階の基本モードのまま。"""
+    iroha = _set_state(kernel, affection=0.12, current_mode="cheeky_appraise")
+    meta = dict(META, mode="toxic_jealous")
+    await _say(kernel, f"<turn_meta>{json.dumps(meta, ensure_ascii=False)}</turn_meta>\n{SPEECH}")
+    assert memory.load_state(iroha)["current_mode"] == "cheeky_appraise"
+    meta = dict(META, mode="pamper_tease_stream")
+    await _say(kernel, f"<turn_meta>{json.dumps(meta, ensure_ascii=False)}</turn_meta>\n{SPEECH}")
+    assert memory.load_state(iroha)["current_mode"] == "cheeky_appraise"
+
+
+async def test_kernel_bad_numbers_keep_reply(kernel, paths):
+    iroha = _iroha(kernel)
+    await _say(kernel, LEAK_CASES["bad_numbers"])
+    said = [m for m in kernel.rooms.history(DM) if m.get("kind") == "char"][-1]["text"]
+    assert "面白いじゃん" in said
+    st = memory.load_state(iroha)
+    for k in ("affection", "combat_focus", "anxiety", "boredom"):
+        assert math.isfinite(float(st[k]))
+
+
+async def test_kernel_missing_and_repaired_meta_are_logged(kernel, paths):
+    await _say(kernel, "タグ無しで話しちゃった。ごめんね！")
+    await _say(kernel, LEAK_CASES["no_close"])
+    log = paths.issue_log.read_text(encoding="utf-8")
+    assert "M242" in log and "M243" in log and "no_close" in log
+
+
+async def test_kernel_private_core_records_t13(kernel, paths):
+    iroha = _set_state(kernel, private_mode_unlocked=True, affection=0.8, current_mode="pamper_tease_stream")
+    meta = dict(META, mode="toxic_jealous", t13=True)
+    await _say(kernel, f"<turn_meta>{json.dumps(meta, ensure_ascii=False)}</turn_meta>\n{SPEECH}", text="他の子の話")
+    st = memory.load_state(iroha)
+    assert st["voice_emotion"]["sorrow"] == 0.6  # PRIVATE_CORE は素のレンジ
+    _, spill, _ = memory._kept_sections(memory.read_scratchpad(iroha, DM))
+    assert len(spill) == 1 and "面白いじゃん" in spill[0] and "他の子の話" in spill[0]
+    assert SECRET not in spill[0]
+    # PUBLIC_SAFE（グループ・呼び方まだ）では刻まない
+    _set_state(kernel, private_mode_unlocked=False)
+    await _say(kernel, f"<turn_meta>{json.dumps(meta, ensure_ascii=False)}</turn_meta>\nまたね", text="つぎ")
+    _, spill, _ = memory._kept_sections(memory.read_scratchpad(iroha, DM))
+    assert len(spill) == 1
+
+
+async def test_kernel_prompt_has_protocol_and_elapsed(kernel, paths):
+    iroha = _set_state(kernel, last_chat_time=int(time.time()) - 3 * 3600, boredom=0.0, anxiety=0.0)
+    await _say(kernel, LEAK_CASES["normal"], text="ただいま")
+    asm = kernel.last_assembled[(DM, iroha.character_id)]
+    assert "<turn_meta>" in asm.layer_a_static
+    assert "前回発言からの経過時間: 3.0時間" in asm.layer_b_snapshot
+    assert "anxiety: 0.45" in asm.layer_b_snapshot  # 放置不安（入力で下げる前の実効値）
+    claude_room = "dm:claude"
+    mock.SCRIPT.append("はい。")
+    await kernel.post(claude_room, "こんにちは")
+    await kernel.wait(claude_room)
+    casm = kernel.last_assembled[(claude_room, "claude")]
+    assert "<turn_meta>" not in casm.layer_a_static and "経過時間" not in casm.layer_b_snapshot
+
+
+# ------------------------------------------------------------------ 手元メモ v2.1（おやすみ蒸留で直前3往復を残す）
+
+
+def _diary(text):
+    return json.dumps({"diary": text, "current_focus": "# 現在のフォーカス\n"}, ensure_ascii=False)
+
+
+async def test_distill_keeps_last_three_turns_and_injects_on_cold_start(kernel, paths):
+    iroha = _iroha(kernel)
+    for i in range(1, 5):
+        await _say(kernel, f"<turn_meta>{J}</turn_meta>\n返事その{i}だよ。", text=f"話その{i}")
+    mock.SCRIPT.extend([f"<turn_meta>{J}</turn_meta>\nおやすみー、またね。", _diary("今日の日記")])
+    await kernel.post(DM, "おやすみ")
+    await kernel.wait(DM)
+    text = memory.read_scratchpad(iroha, DM)
+    _, _, recent = memory._kept_sections(text)
+    assert len(recent) == 3
+    assert "話その3" in recent[0] and "おやすみ" in recent[-1] and "話その1" not in text
+    assert all(r.startswith("- [20") and "] " in r for r in recent)  # [YYYY-MM-DD HH:MM]
+    assert memory.scratchpad_buffer(iroha, DM) == ""  # 次の蒸留には入らない
+    assert not _leaks(text)
+
+    # 別の端末・ルーム履歴が無い再開（コールドスタート）：直前3往復が日時つきで入る
+    from ttl import context
+
+    asm = context.ContextAssembler.assemble(
+        iroha, kernel.rooms.get(DM), member_names=["いろは"], recent=[], model_kind="chat",
+        state=memory.load_state(iroha), store=context.SessionStore(), heard="ただいま")
+    assert "直前の生会話" in asm.layer_b_snapshot and "おやすみー、またね" in asm.layer_b_snapshot
+
+    # 次の蒸留：直前の分を足し直して、また最後の3往復だけ（日記に二重には入らない）
+    prompts = []
+    from ttl import distill as distill_mod
+
+    original = distill_mod.one_shot
+
+    async def spy(adapter, spec, body):
+        prompts.append(body)
+        return await original(adapter, spec, body)
+
+    distill_mod.one_shot = spy
+    try:
+        mock.SCRIPT.extend([f"<turn_meta>{J}</turn_meta>\nおかえり！", _diary("次の日記")])
+        await kernel.post(DM, "おやすみ")
+        await kernel.wait(DM)
+    finally:
+        distill_mod.one_shot = original
+    assert prompts and "返事その3" not in prompts[-1]
+    _, _, recent = memory._kept_sections(memory.read_scratchpad(iroha, DM))
+    assert len(recent) == 3 and "おかえり" in recent[-1] and "返事その4" in recent[0]
+
+
+def test_reset_keeps_recent_setting_zero(kernel):
+    iroha = _iroha(kernel)
+    p = memory.ensure_scratchpad(iroha, DM)
+    p.write_text(p.read_text(encoding="utf-8")
+                 + "\n### [2026-11-27 10:00:00] turn=1 id=x\n- **ぷるり区民**: やあ\n- **いろは**: やっほ\n",
+                 encoding="utf-8")
+    memory.reset_scratchpad(iroha, DM, keep_recent=0)
+    assert memory._kept_sections(memory.read_scratchpad(iroha, DM))[2] == []

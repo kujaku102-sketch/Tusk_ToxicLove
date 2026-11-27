@@ -18,8 +18,11 @@ from .toxic_pipes import ClipboardPipe, resolve_session_filename
 BUFFER_MARK = "## バッファログ（未蒸留）"
 HOT_MARK = "## ホット記憶索引（蒸留しても残る）"
 SPILL_MARK = "## 本音ログ（蒸留しても残る）"
+RECENT_MARK = "## 直前の生会話（蒸留しても残る）"
 HOT_MAX = 12   # 読んだ記憶の場所。LRU で新しい順に12件
 SPILL_MAX = 5  # 本音の不意打ち（raw_spillover）。新しい順に5件
+RECENT_MAX = 3  # 蒸留の直前の生会話（v2.1）。古い順に3往復。時間をおいた一言目で声色をつなぐ
+RECENT_LINE_CHARS = 200
 STATE_RANGE_KEYS = ("boredom", "affection", "combat_focus", "curiosity_wait", "anxiety")
 
 
@@ -40,12 +43,13 @@ def scratchpad_path(char: Character, room_id: str) -> Path:
 
 
 def scratchpad_template(char: Character, room_id: str, *, hot: Optional[list[str]] = None,
-                        spill: Optional[list[str]] = None) -> str:
-    """手元メモの雛形（scratchpad v2.0：①ホット索引 ②本音ログ は蒸留しても残し、③バッファだけ空に戻す）。"""
+                        spill: Optional[list[str]] = None, recent: Optional[list[str]] = None) -> str:
+    """手元メモの雛形（scratchpad v2.1：①ホット索引 ②本音ログ と直前の生会話3往復は蒸留しても残し、③バッファだけ空に戻す）。"""
     state = load_state(char)
     return (
         f"# {char.display_name} 手元メモ（{room_id}）\n\n"
-        "> ① ホット索引と ② 本音ログは蒸留しても残る。③ バッファは毎ターン全文を追記して、蒸留したら空に戻る。\n\n"
+        "> ① ホット索引と ② 本音ログは蒸留しても残る。③ バッファは毎ターン全文を追記して、蒸留したら空に戻る。\n"
+        "> 蒸留したら、③の最後の3往復だけ日時つきで「直前の生会話」に残す（日記にはもう入っているので蒸留し直さない）。\n\n"
         "## セッションメタデータ\n"
         f"- room_id: \"{room_id}\"\n"
         f"- target_person: \"{state.get('active_target_person', '')}\"\n"
@@ -53,7 +57,8 @@ def scratchpad_template(char: Character, room_id: str, *, hot: Optional[list[str
         f"- started_at: \"{datetime.now().astimezone().isoformat(timespec='seconds')}\"\n\n"
         f"{HOT_MARK}\n" + "".join(e.rstrip("\n") + "\n" for e in (hot or [])) + "\n"
         f"{SPILL_MARK}\n" + "".join(e.rstrip("\n") + "\n" for e in (spill or [])) + "\n"
-        f"{BUFFER_MARK}\n"
+        + (f"{RECENT_MARK}\n" + "".join(e.rstrip("\n") + "\n" for e in recent) + "\n" if recent else "")
+        + f"{BUFFER_MARK}\n"
     )
 
 
@@ -106,12 +111,32 @@ def scratchpad_turn_blocks(char: Character, room_id: str) -> list[tuple[str, lis
     return blocks
 
 
-def reset_scratchpad(char: Character, room_id: str) -> None:
-    """バッファだけ空に戻す。ホット索引と本音ログはそのまま残す（scratchpad v2.0）。"""
+def recent_entries(blocks: list[tuple[str, list[tuple[str, str]]]]) -> list[str]:
+    """③のターン（scratchpad_turn_blocks）を「- [YYYY-MM-DD HH:MM] 名前: 発言」の1件ずつにする（直前の生会話用）。"""
+    out = []
+    for header, lines in blocks:
+        if not lines:
+            continue
+        m = re.match(r"^### \[([^\]]*)\]", header)
+        stamp = (m.group(1) if m else "")[:16]
+        body = [f"{name}: {' '.join(text.split())[:RECENT_LINE_CHARS]}" for name, text in lines]
+        out.append(f"- [{stamp}] " + body[0] + "".join("\n  " + b for b in body[1:]))
+    return out
+
+
+def reset_scratchpad(char: Character, room_id: str, *, keep_recent: int = RECENT_MAX) -> None:
+    """バッファだけ空に戻す。ホット索引と本音ログはそのまま残す（scratchpad v2.0）。
+
+    v2.1：空にする前に、③の最後の keep_recent 往復を日時つきで「直前の生会話」へ移す（足りない分は前の回の分で埋める）。
+    """
     path = scratchpad_path(char, room_id)
-    hot, spill = _kept_sections(path.read_text(encoding="utf-8")) if path.exists() else ([], [])
+    hot, spill, recent = _kept_sections(path.read_text(encoding="utf-8")) if path.exists() else ([], [], [])
+    n = max(0, int(keep_recent))
+    recent = (recent + recent_entries(scratchpad_turn_blocks(char, room_id)))[-n:] if n else []
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(scratchpad_template(char, room_id, hot=hot, spill=spill), encoding="utf-8")
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(scratchpad_template(char, room_id, hot=hot, spill=spill, recent=recent), encoding="utf-8")
+    tmp.replace(path)
 
 
 def _section_entries(text: str, mark: str) -> list[str]:
@@ -130,11 +155,13 @@ def _section_entries(text: str, mark: str) -> list[str]:
     return entries
 
 
-def _kept_sections(text: str) -> tuple[list[str], list[str]]:
-    return _section_entries(text, HOT_MARK), _section_entries(text, SPILL_MARK)
+def _kept_sections(text: str) -> tuple[list[str], list[str], list[str]]:
+    head = text.split(BUFFER_MARK, 1)[0] if BUFFER_MARK in text else text  # ③の中の同じ見出しは拾わない
+    return _section_entries(head, HOT_MARK), _section_entries(head, SPILL_MARK), _section_entries(head, RECENT_MARK)
 
 
-def _rewrite_kept(char: Character, room_id: str, hot: list[str], spill: list[str]) -> None:
+def _rewrite_kept(char: Character, room_id: str, hot: list[str], spill: list[str],
+                  recent: Optional[list[str]] = None) -> None:
     """①②だけ書き換えて、メタデータと③バッファはそのまま残す。前の形（①②が無い）の手元メモにも足す。"""
     path = ensure_scratchpad(char, room_id)
     text = path.read_text(encoding="utf-8")
@@ -142,12 +169,15 @@ def _rewrite_kept(char: Character, room_id: str, hot: list[str], spill: list[str
         head, buffer = text.split(BUFFER_MARK, 1)
     else:
         head, buffer = text, "\n"
-    for mark in (HOT_MARK, SPILL_MARK):
+    if recent is None:
+        recent = _section_entries(head, RECENT_MARK)
+    for mark in (HOT_MARK, SPILL_MARK, RECENT_MARK):
         if mark in head:
             head = head.split(mark, 1)[0]
     head = head.rstrip("\n") + "\n\n"
     kept = (f"{HOT_MARK}\n" + "".join(e + "\n" for e in hot) + "\n"
-            f"{SPILL_MARK}\n" + "".join(e + "\n" for e in spill) + "\n")
+            f"{SPILL_MARK}\n" + "".join(e + "\n" for e in spill) + "\n"
+            + (f"{RECENT_MARK}\n" + "".join(e + "\n" for e in recent) + "\n" if recent else ""))
     tmp = path.with_suffix(".tmp")
     tmp.write_text(head + kept + BUFFER_MARK + buffer, encoding="utf-8")
     tmp.replace(path)
@@ -159,7 +189,7 @@ def record_hot_index(char: Character, room_id: str, ref: str, summary: str = "")
     if not ref:
         return
     path = ensure_scratchpad(char, room_id)
-    hot, spill = _kept_sections(path.read_text(encoding="utf-8"))
+    hot, spill, _recent = _kept_sections(path.read_text(encoding="utf-8"))
     base = ref.split("#", 1)[0]
     hot = [e for e in hot if not re.search(r"`" + re.escape(base) + r"(#[^`]*)?`", e)]  # 同じファイルは繰り上げ
     stamp = datetime.now().strftime("%Y-%m-%d %H:%M")
@@ -174,7 +204,7 @@ def record_spillover(char: Character, room_id: str, *, content: str, trigger: st
     if not content:
         return
     path = ensure_scratchpad(char, room_id)
-    hot, spill = _kept_sections(path.read_text(encoding="utf-8"))
+    hot, spill, _recent = _kept_sections(path.read_text(encoding="utf-8"))
     stamp = datetime.now().strftime("%Y-%m-%d %H:%M")
     idx = " / ".join(f"`{r}`" for r in (refs or []) if r) or "（なし）"
     entry = f"- [{stamp}] 索引: {idx}"
@@ -184,17 +214,23 @@ def record_spillover(char: Character, room_id: str, *, content: str, trigger: st
     _rewrite_kept(char, room_id, hot, [entry] + spill[: SPILL_MAX - 1])
 
 
-def scratchpad_kept_text(char: Character, room_id: str) -> str:
-    """①ホット索引と②本音ログ（毎ターンの文脈に入れる分）。どちらも空なら空文字。"""
+def scratchpad_kept_text(char: Character, room_id: str, *, with_recent: bool = True) -> str:
+    """①ホット索引と②本音ログ（毎ターンの文脈に入れる分）。どちらも空なら空文字。
+
+    with_recent：蒸留の直前の生会話（v2.1、日時つき）も足す。会話履歴がまだ無い時（再起動・別の端末・蒸留の直後）用。
+    """
     path = scratchpad_path(char, room_id)
     if not path.exists():
         return ""
-    hot, spill = _kept_sections(path.read_text(encoding="utf-8"))
+    hot, spill, recent = _kept_sections(path.read_text(encoding="utf-8"))
     parts = []
     if hot:
         parts.append("# ホット記憶索引（最近読んだ記憶の場所。中身が要る時は read_memory）\n" + "\n".join(hot))
     if spill:
         parts.append("# 本音ログ（前にこぼした本音。蒸留しても残してある）\n" + "\n".join(spill))
+    if recent and with_recent:
+        parts.append("# 直前の生会話（前に話した最後の3往復。日時つき。この声色と経過時間のまま続ける）\n"
+                     + "\n".join(recent))
     return "\n\n".join(parts)
 
 
@@ -264,7 +300,8 @@ def archive_buffer(path: Path) -> str:
     return text.strip()
 
 
-def archive_scratchpad(char: Character, room_id: str, *, status: str = ARCHIVE_PENDING) -> Optional[Path]:
+def archive_scratchpad(char: Character, room_id: str, *, status: str = ARCHIVE_PENDING,
+                       keep_recent: int = RECENT_MAX) -> Optional[Path]:
     """手元メモの未蒸留分を sessions/archive/<room_key>/<日時>.md へ移して、手元メモを空に戻す。
 
     未蒸留分が無ければ何もしない。書けなかったら手元メモは消さない（OSError をそのまま上げる）。
@@ -290,7 +327,7 @@ def archive_scratchpad(char: Character, room_id: str, *, status: str = ARCHIVE_P
         encoding="utf-8",
     )
     tmp.replace(path)
-    reset_scratchpad(char, room_id)
+    reset_scratchpad(char, room_id, keep_recent=keep_recent)
     return path
 
 

@@ -186,5 +186,8 @@
   "greetings": {
     "first_chat": "おはよー！ 虹牙たすこの非公式ブランチ、いろはだよっ♪ よろしくね、ぷるり区民！",
     "intro_full": "Pullっと本気で飛び出てBranch！ 虹牙たすこ…の非公式ブランチもとい、クローン妹！ いろはですっ♪"
+  },
+  "turn_meta": {
+    "enabled": true
   }
 }

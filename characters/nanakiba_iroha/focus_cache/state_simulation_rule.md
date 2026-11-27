@@ -93,3 +93,20 @@ Nanakiba-Tasko の state_simulation_rule §4（確率心拍）と同じ判定を
 * **Heartbeat**：自発発話の指示も段階ごとに替わる（Lv.1 は軽いツッコミ、Lv.2 は軽く拗ねる、Lv.3 で甘い駄々こね）。
 * **毎ターン**：発言の前に「[いまの距離感：…]」が付く。数値や段階名は口に出さない。
 
+---
+
+## 6. `<turn_meta>` 先行思考とハイブリッド状態エンジン（v4.1、2026-11-27）
+
+TTL のカーネル（`backend/ttl/turn_meta.py`）が回す。いろはは話す前に `<turn_meta>{inner, gate, mode, delta, voice, t13, tone_note}</turn_meta>` を出してから話すだけでよい（中身は画面にも声にも出ない）。
+
+* **会話の前（時計）**：前回からの経過時間で `boredom` / `curiosity_wait` / `anxiety`（放置不安）を上げた実効ステートと経過分数が、発言の直前に添えられる。
+* **最初の言葉から**：`mode` と `voice` は、そのターンの最初の言葉から声・立ち絵に乗る。
+* **会話の後（重力 ＋ デルタ）**：
+  * `affection = affection + delta.affection（±0.05）`（呼び方の解禁前でも会話の中身で育つ・下がる）
+  * `combat_focus = combat_focus × 0.85 + 0.075 + delta（±0.50）`
+  * `anxiety = anxiety × 0.80 + delta（±0.50）`
+  * `boredom = boredom × 0.25 + delta（−0.50〜+0.30）`
+  * `voice_emotion` は `voice`。`tone_note` は `tone_anchor.tone` に残る。
+* **スコープ**：個チャで呼び方が決まった（Stage B）相手だけ `PRIVATE_CORE`（全レンジそのまま）。それ以外（Stage A・グループ）は `PUBLIC_SAFE`：ホラー以外は `sorrow <= 0.10`、キレ芸（`anger >= 0.70`）は `fun >= 0.50`、`toxic_jealous` / `rebel_care` / `deep_resonance` / `raw_spillover` は使えない。
+* **好感度の段階**：段階の基本モード（§5）は段階が決める。Lv.1 で `pamper_tease_stream` を選んでも `cheeky_appraise` のまま。
+* **T13**：`PRIVATE_CORE` で `t13: true`（または `mode: raw_spillover`）のターンは、言葉が手元メモの本音ログに残る。
