@@ -124,7 +124,7 @@ TTL 全体で1つの送り先は持たない。**キャラごと・グループ�
 `<turn_meta>` が ON のキャラ（character.json の `turn_meta.enabled`。書かなければ `focus_cache/state_simulation_rule.md` があるキャラ）は、時計と重力・安全弁をカーネル、感情の向きをモデルが持つ。
 
 * **会話の前**：ユーザーの入力で退屈・待ちを戻す前の state から、前回の会話からの経過時間で `boredom` / `curiosity_wait` / `anxiety`（放置不安）を上げた実効ステートを作り、経過時間・`tone_anchor` と一緒に発言の直前へ添える。
-* **会話の後**：`affection += delta（±0.05、好感度の段階が ON のキャラだけ）`、`combat_focus = ×0.85 + 0.075 + delta（±0.50）`、`anxiety = ×0.80 + delta（±0.50）`、`boredom = ×0.25 + delta（−0.50〜+0.30）`、`voice_emotion = voice`、`tone_anchor.tone = tone_note`。数でない・NaN・無限大の値は捨てる。
+* **会話の後**：`affection += delta（±0.05、好感度の段階が ON のキャラか、段階を持たず `turn_meta.affection_delta: true` のキャラ＝たすこ。♡ を明示的に OFF にしたキャラは動かさない）`、`combat_focus = ×0.85 + 0.075 + delta（±0.50）`、`anxiety = ×0.80 + delta（±0.50）`、`boredom = ×0.25 + delta（−0.50〜+0.30）`、`voice_emotion = voice`、`tone_anchor.tone = tone_note`。数でない・NaN・無限大の値は捨てる。
 * **スコープ**：個チャで呼び方が決まった（`private_mode_unlocked`）時だけ `PRIVATE_CORE`。それ以外は `PUBLIC_SAFE`：`anger >= 0.70` なら `fun >= 0.50`（`turn_meta.public_rage_fun_min`）、private 専用モード（既定 `toxic_jealous` / `rebel_care` / `deep_resonance` / `raw_spillover`）は `turn_meta.public_fallback_mode` へ。`sorrow` の上限は PUBLIC_SAFE でも付けない（§5、2026-11-27 文豪の決定）。
 * **好感度の段階**：段階の基本モードは段階が決める（Lv.1 で沼のモードは選べない）。
 * **T13**：`PRIVATE_CORE` で `t13: true` か `mode: raw_spillover` のターンは、言葉（本心ではない）を②本音ログへ刻む。

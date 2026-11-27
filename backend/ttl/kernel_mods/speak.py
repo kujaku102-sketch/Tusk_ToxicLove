@@ -375,7 +375,7 @@ class SpeakOps:
             st = memory.load_state(char)
             new = turn_meta.apply_hybrid(
                 st, tmf.meta, modes=char.emotion_modes, private=private, cfg=cfg,
-                affection_on=affection.enabled(char.meta, tmpl), levels=affection.levels(char.meta, tmpl),
+                affection_on=turn_meta.affection_moves(char.meta, tmpl, cfg), levels=affection.levels(char.meta, tmpl),
                 final_mode=shaper.mode, final_voice=shaper.emotion)
             memory.save_state(char, new)
         except OSError as exc:

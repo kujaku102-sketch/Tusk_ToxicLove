@@ -157,6 +157,19 @@ def test_affection_off_does_not_move():
     assert out["affection"] == 0.5
 
 
+def test_affection_delta_without_levels():
+    """段階を持たないキャラ（たすこ）：turn_meta.affection_delta で affection を delta だけで動かす。♡ OFF は守る。"""
+    tasko = {"turn_meta": {"affection_delta": True}}
+    assert turn_meta.affection_moves(tasko) is True
+    assert turn_meta.affection_moves({}) is False
+    assert turn_meta.affection_moves({"turn_meta": {}}) is False
+    assert turn_meta.affection_moves({"turn_meta": {"affection_delta": True}, "affection": {"enabled": False}}) is False
+    assert turn_meta.affection_moves({"affection": {"enabled": True}}) is True
+    out = turn_meta.apply_hybrid({"affection": 0.9}, {"delta": {"affection": 0.04}}, modes={}, private=True,
+                                 affection_on=turn_meta.affection_moves(tasko), levels=[])
+    assert out["affection"] == pytest.approx(0.94)
+
+
 def test_elapsed_pre_state():
     now = 1_800_000_000
     pre = turn_meta.compute_elapsed_pre_state({"last_chat_time": now - 3 * 3600, "boredom": 0.0}, now_epoch=now)
