@@ -18,8 +18,7 @@ character.json（どれも省略できる）::
       "enabled": true,                      書かなければ focus_cache/state_simulation_rule.md があるキャラだけ ON
       "private_only_modes": ["toxic_jealous", "rebel_care", "deep_resonance", "raw_spillover"],
       "public_fallback_mode": "pamper_tease_stream",   PUBLIC_SAFE で private 専用モードが来た時の行き先
-      "horror_modes": ["tease_spook", "panic_cling"],  PUBLIC_SAFE でも sorrow を抑えないモード
-      "public_sorrow_max": 0.10, "public_rage_fun_min": 0.50  PUBLIC_SAFE の声の安全弁
+      "public_rage_fun_min": 0.50                     PUBLIC_SAFE のキレ芸（anger >= 0.70）で保つ fun
     }
 """
 
@@ -38,7 +37,6 @@ MAX_META_CHARS = 1200
 
 DEFAULT_PRIVATE_ONLY = ("toxic_jealous", "rebel_care", "deep_resonance", "raw_spillover")
 DEFAULT_PUBLIC_FALLBACK = "pamper_tease_stream"
-DEFAULT_HORROR_MODES = ("tease_spook", "panic_cling")
 VOICE_KEYS = ("joy", "anger", "sorrow", "fun")
 SPILLOVER_MODE = "raw_spillover"
 
@@ -420,18 +418,15 @@ def split(raw: str) -> tuple[Optional[dict[str, Any]], str]:
 
 def scope_voice(voice: dict[str, float], mode: str, *, private: bool,
                 cfg: Optional[dict[str, Any]] = None) -> dict[str, float]:
-    """PUBLIC_SAFE の安全弁：ホラー以外は sorrow <= 0.10、キレ芸（anger >= 0.70）は fun >= 0.50。PRIVATE_CORE は素のまま。
+    """PUBLIC_SAFE の安全弁：キレ芸（anger >= 0.70）は fun >= 0.50 でカラッと笑えるプロレスにする。PRIVATE_CORE は素のまま。
 
-    全体の sorrow 上限（04 §5 で廃止）とは別物で、相手が専属でない時だけの見せ方の弁。値は character.json の
-    turn_meta.public_sorrow_max / public_rage_fun_min で変えられる（1.0 / 0.0 にすれば弁なし）。
+    sorrow の上限は付けない（04 §5 で廃止。2026-11-27 せんせーの決定で PUBLIC_SAFE でも付けない）。
+    fun の下限は character.json の turn_meta.public_rage_fun_min で変えられる（0.0 で弁なし）。
     """
     cfg = cfg or {}
     out = {k: round(clamp(voice.get(k), 0.0, 1.0), 3) for k in VOICE_KEYS}
     if private:
         return out
-    horror = _str_set(cfg.get("horror_modes"), DEFAULT_HORROR_MODES)
-    if (mode or "").lower() not in horror:
-        out["sorrow"] = min(out["sorrow"], clamp(cfg.get("public_sorrow_max"), 0.0, 1.0, default=0.10))
     if out["anger"] >= 0.70:
         out["fun"] = max(out["fun"], clamp(cfg.get("public_rage_fun_min"), 0.0, 1.0, default=0.50))
     return out

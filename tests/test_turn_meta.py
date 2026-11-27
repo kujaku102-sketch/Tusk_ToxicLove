@@ -145,12 +145,10 @@ def test_public_safe_valves():
     meta = {"mode": "toxic_jealous", "voice": {"joy": 0.0, "anger": 0.9, "sorrow": 0.6, "fun": 0.1}}
     pub = turn_meta.apply_hybrid({"current_mode": "sweet_core"}, meta, modes=modes, private=False)
     assert pub["current_mode"] == "pamper_tease_stream"
-    assert pub["voice_emotion"]["sorrow"] == 0.1 and pub["voice_emotion"]["fun"] == 0.5
+    assert pub["voice_emotion"]["sorrow"] == 0.6 and pub["voice_emotion"]["fun"] == 0.5  # sorrow の上限は無い
     priv = turn_meta.apply_hybrid({"current_mode": "sweet_core"}, meta, modes=modes, private=True)
     assert priv["current_mode"] == "toxic_jealous"
     assert priv["voice_emotion"] == {"joy": 0.0, "anger": 0.9, "sorrow": 0.6, "fun": 0.1}
-    spook = turn_meta.apply_hybrid({}, {"mode": "tease_spook", "voice": {"sorrow": 0.4}}, modes=modes, private=False)
-    assert spook["voice_emotion"]["sorrow"] == 0.4  # ホラーの怖がりは抑えない
 
 
 def test_affection_off_does_not_move():
@@ -224,8 +222,8 @@ async def test_kernel_applies_voice_from_first_chunk_and_updates_state(kernel, p
     speech = [r for r in recs if r["type"] == "speech" and r["text"]]
     assert len(ts) == 1 and set(ts[0]) >= {"mode", "voice_emotion"} and "inner" not in ts[0]
     assert recs.index(ts[0]) < recs.index(speech[0])  # 最初の言葉より先に声色
-    # PUBLIC_SAFE（呼び方がまだ）なので sorrow は 0.10 まで
-    want = {"joy": 0.7, "anger": 0.1, "sorrow": 0.1, "fun": 0.9}
+    # PUBLIC_SAFE（呼び方がまだ）でも sorrow はそのまま（上限は廃止）
+    want = {"joy": 0.7, "anger": 0.1, "sorrow": 0.6, "fun": 0.9}
     assert speech[0]["voice_emotion"] == want and speech[0]["mode"] == "casual_banter"
     after = memory.load_state(iroha)
     # 好感度：話しかけた分（+0.01）＋ meta の delta（+0.04）
