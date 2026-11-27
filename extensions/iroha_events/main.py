@@ -103,6 +103,8 @@ def _load_config(path: Path = DEFAULT_CONFIG_PATH) -> dict[str, Any]:
             "path": "",
         },
         "siege_zeke_promo": "",
+        # 仕入れ口に名前が match のカードが現れたら、一度だけ line のセリフで紹介する（{name} は呼び名）
+        "siege_zeke_special_cards": [],
         "cameo_kageokuri_enabled": True,
         "cameo_kageokuri_cooldown_sec": 21600,
         "cameo_kageokuri_selfie": True,
@@ -292,7 +294,9 @@ def _find_jealous_hit(titles: list[str], keywords: list[str]) -> Optional[str]:
 
 NETA_CACHE_PATH = EXT_DIR / "neta_cache.json"
 _NETA_CACHE_KEEP = 40
-_CARD_IMPORT_RE = re.compile(r'from\s+"\./((?:std|sztb)/[A-Za-z0-9_]+\.js)"')
+_CARD_IMPORT_RE = re.compile(r'from\s+"\./([A-Za-z0-9_-]+/[A-Za-z0-9_-]+\.js)"')
+_NEW_PROBE_PER_INDEX = 5  # 初めて索引を取った時に、末尾（新しく足されたカード）だけ中身を見る枚数
+_NEW_PROBE_MAX = 10
 _CARD_DEF_RE = re.compile(r"export const definition = (\{.*?\n\});", re.S)
 
 
@@ -338,6 +342,18 @@ def format_card(d: dict[str, Any]) -> str:
     head = f"『{d['name']}』" + (f"（{'・'.join(bits)}）" if bits else "")
     text = str(d.get("text") or "").strip()
     return head + (f" {text}" if text else "")
+
+
+def _norm_name(text: str) -> str:
+    return re.sub(r"[\s　・･]", "", str(text or "")).lower()
+
+
+def special_cards(cfg: dict[str, Any]) -> list[dict[str, str]]:
+    out = []
+    for sp in cfg.get("siege_zeke_special_cards") or []:
+        if isinstance(sp, dict) and str(sp.get("id") or "").strip() and _norm_name(sp.get("match") or ""):
+            out.append({"id": str(sp["id"]).strip(), "match": _norm_name(sp["match"]), "line": str(sp.get("line") or "")})
+    return out
 
 
 def format_neta_item(item: Any) -> str:
@@ -417,19 +433,49 @@ class SiegeZekeNeta:
         source = str(conf.get("source") or "off").lower()
         got = ""
         if source == "repo":
-            got = self._pick_repo(conf, rng, now)
+            got = self._pick_repo(cfg, conf, rng, now)
         elif source == "file" and str(conf.get("path") or "").strip():
             p = Path(str(conf["path"])).expanduser()
             if not p.is_absolute():
                 p = EXT_DIR / p
             items = load_neta_file(p)
+            if items:
+                cache = self._load_cache()
+                for line in items:
+                    self._note_special(cache, cfg, line, line)
+                self._save_cache(cache)
             got = rng.choice(items) if items else ""
         if got:
             return got
         manual = [str(c).strip() for c in (cfg.get("siege_zeke_cards") or []) if str(c).strip()]
         return rng.choice(manual) if manual else ""
 
-    def _pick_repo(self, conf: dict[str, Any], rng: Any, now: float) -> str:
+    def found_special(self, cfg: dict[str, Any], done: set[str]) -> Optional[tuple[dict[str, str], str]]:
+        """設定の特別カード（例：虹牙たすこ）が仕入れ口に現れていて、まだ出してなければ（設定, カードの1行）。"""
+        found = dict(self._load_cache().get("specials") or {})
+        for sp in special_cards(cfg):
+            if f"cameo_card_{sp['id']}" not in done and found.get(sp["id"]):
+                return sp, str(found[sp["id"]])
+        return None
+
+    @staticmethod
+    def _note_special(cache: dict[str, Any], cfg: dict[str, Any], name: str, line: str) -> None:
+        key = _norm_name(name)
+        for sp in special_cards(cfg):
+            if sp["match"] in key:
+                cache.setdefault("specials", {}).setdefault(sp["id"], line)
+
+    def _fetch_card(self, base: str, rel: str, timeout: float) -> Optional[dict[str, Any]]:
+        return parse_card_definition(self.fetch(base + "src/cards/" + rel, timeout).decode("utf-8", "replace"))
+
+    def _keep(self, cache: dict[str, Any], cfg: dict[str, Any], d: dict[str, Any]) -> str:
+        line = format_card(d)
+        kept = [str(c) for c in (cache.get("cards") or []) if str(c).strip()]
+        cache["cards"] = ([line] + [c for c in kept if c != line])[:_NETA_CACHE_KEEP]
+        self._note_special(cache, cfg, str(d.get("name") or ""), line)
+        return line
+
+    def _pick_repo(self, cfg: dict[str, Any], conf: dict[str, Any], rng: Any, now: float) -> str:
         repo = str(conf.get("repo") or "").strip().strip("/")
         if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo):
             return ""
@@ -440,32 +486,42 @@ class SiegeZekeNeta:
         if cache.get("repo") != f"{repo}@{ref}":
             cache = {"repo": f"{repo}@{ref}"}
         files = [str(f) for f in (cache.get("files") or [])]
+        online = True
         if not files or now - float(cache.get("index_ts") or 0.0) >= float(conf.get("index_ttl_sec", 86400)):
             fresh: list[str] = []
+            probe: list[str] = []
             for idx in conf.get("index_files") or []:
                 try:
-                    fresh += [f for f in parse_card_index(self.fetch(base + str(idx), timeout).decode("utf-8", "replace"))
-                              if f not in fresh]
+                    got = parse_card_index(self.fetch(base + str(idx), timeout).decode("utf-8", "replace"))
                 except Exception:
                     continue
+                fresh += [f for f in got if f not in fresh]
+                # 新しく足されたカード（特別カードが来たか）を見る。初回は各索引の末尾だけ
+                probe += ([f for f in got if f not in files] if files else got)[-_NEW_PROBE_PER_INDEX:]
             if fresh:
+                for rel in probe[:_NEW_PROBE_MAX]:
+                    try:
+                        d = self._fetch_card(base, rel, timeout)
+                    except Exception:
+                        online = False
+                        break
+                    if d:
+                        self._keep(cache, cfg, d)
                 files = fresh
                 cache["files"] = files
                 cache["index_ts"] = now
-                self._save_cache(cache)
-        kept = [str(c) for c in (cache.get("cards") or []) if str(c).strip()]
-        if files:
+            self._save_cache(cache)
+        if files and online:
             for rel in rng.sample(files, min(3, len(files))) if hasattr(rng, "sample") else files[:3]:
                 try:
-                    d = parse_card_definition(self.fetch(base + "src/cards/" + rel, timeout).decode("utf-8", "replace"))
+                    d = self._fetch_card(base, rel, timeout)
                 except Exception:
                     break  # つながらない時は控えから
                 if d:
-                    line = format_card(d)
-                    kept = [line] + [c for c in kept if c != line]
-                    cache["cards"] = kept[:_NETA_CACHE_KEEP]
+                    line = self._keep(cache, cfg, d)
                     self._save_cache(cache)
                     return line
+        kept = [str(c) for c in (cache.get("cards") or []) if str(c).strip()]
         return rng.choice(kept) if kept else ""
 
 
@@ -630,7 +686,7 @@ class IrohaEventsExtension:
                     }
 
         # 7. Phase 2：雑談・退屈・Heartbeat で五男兄貴が乱入（ランダム）
-        siege = self._siege_zeke(cfg, cooldowns, user_text, is_hb, now)
+        siege = self._siege_zeke(cfg, cooldowns, user_text, is_hb, now, state)
         if siege:
             return siege
 
@@ -709,7 +765,13 @@ class IrohaEventsExtension:
         return {}
 
     def _siege_zeke(
-        self, cfg: dict[str, Any], cooldowns: dict[str, Any], user_text: str, is_hb: bool, now: float
+        self,
+        cfg: dict[str, Any],
+        cooldowns: dict[str, Any],
+        user_text: str,
+        is_hb: bool,
+        now: float,
+        state: Optional[dict[str, Any]] = None,
     ) -> dict[str, Any]:
         if not self._cameo_ready(cfg, cooldowns, "cameo_siege_zeke", now):
             return {}
@@ -725,6 +787,13 @@ class IrohaEventsExtension:
             card = self.neta.pick(cfg, self.rng, now)
         except Exception:
             card = ""
+        state = dict(state or {})
+        try:
+            special = self.neta.found_special(cfg, set(state.get("events_cleared") or []))
+        except Exception:
+            special = None
+        if special:
+            return self._special_card(special[0], special[1], state, now)
         promo = str(cfg.get("siege_zeke_promo") or "").strip()
         extra = ""
         if card:
@@ -741,6 +810,26 @@ class IrohaEventsExtension:
                 "という愚痴を軽く振る（「〜ってうるさいんだけどー！」の方向）。\n"
                 + extra +
                 "- 押しつけない。1〜2文・30〜70字、一人称は『私』または『いろは』。"
+            ),
+        }
+
+    def _special_card(self, sp: dict[str, str], card: str, state: dict[str, Any], now: float) -> dict[str, Any]:
+        """仕入れ口に現れた特別カード（例：姉たすこのカード）を、文豪の書いたセリフで一度だけ紹介する。"""
+        name = str(state.get("active_target_person") or "").strip() if state.get("private_mode_unlocked") else ""
+        line = sp["line"].replace("{name}", name or "ぷるり区民").replace("◯◯", name or "ぷるり区民")
+        lv3 = float(state.get("affection") or 0.0) >= 0.65
+        if not lv3:
+            line = line.replace("♡", "")
+        patch = self._cameo_fired("cameo_siege_zeke", now)
+        patch["events_cleared"] = [f"cameo_card_{sp['id']}"]
+        return {
+            "state_patch": patch,
+            "prompt_note": (
+                "【小ネタ：ジーグ兄貴の今日のカード（特別）】\n"
+                f"- ジーグ兄貴のゲームに新しく入ったカード：{card}\n"
+                + (f"- このセリフをほぼそのまま言う（言い回しの微調整だけ）：「{line}」\n" if line.strip() else "")
+                + ("" if lv3 else "- 『♡』は今の距離感ではまだ封印。\n")
+                + "- 一人称は『私』または『いろは』、文頭『……』は禁止。"
             ),
         }
 
