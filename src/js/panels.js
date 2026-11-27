@@ -244,7 +244,8 @@ function fillModelSelect(sel, models, adapter, model, withSame) {
   sel.replaceChildren();
   if (withSame) sel.append(new Option("= Chat", ""));
   const groups = Object.entries(models || {});
-  for (const a of Object.keys(ADAPTER_NAMES)) if (!groups.some(([x]) => x === a)) groups.push([a, { models: [], error: "none" }]);
+  // 一覧そのものが取れなかった時だけ、知っている API を全部出して手打ちできるようにする（普段は使える API だけ）
+  if (!groups.length) for (const a of Object.keys(ADAPTER_NAMES)) groups.push([a, { models: [], error: "none" }]);
   if (!groups.some(([a, r]) => a === adapter && r.models.includes(model)) && model) {
     groups.push([adapter, { models: [model], error: null }]);
   }
@@ -321,7 +322,9 @@ async function fillCharEdit(refresh) {
   syncBrands();
   f.chat.onchange = () => modelTyping(f.chat);
   f.work.onchange = () => modelTyping(f.work);
-  const bad = Object.entries(models).filter(([, r]) => r.error).map(([a]) => ADAPTER_NAMES[a] || a);
+  // 取れなかった、または0件だった API（どちらも ✎ で打てる）
+  const bad = Object.entries(models).filter(([, r]) => r.error || !r.models.length).map(([a]) => ADAPTER_NAMES[a] || a);
+  if (!Object.keys(models).length) bad.push("一覧");
   const note = $("ce-model-note");
   note.replaceChildren();
   if (bad.length) {
@@ -649,7 +652,27 @@ async function loadMemory() {
   const on = st.sync === "github" && st.remote;
   const head = el("div", "mem-head" + (on ? " on" : ""));
   head.append(icon(on ? "cloud" : "folder"));
-  head.append(el("span", "mono", on ? st.remote : st.path));
+  if (on) {
+    // つないだ後も URL は書き換えられる（変えたら ✓ で付け替え）
+    const url = el("input", "mono mem-url");
+    url.value = st.remote;
+    url.autocomplete = "off";
+    url.spellcheck = false;
+    const ok = el("button", "icon");
+    ok.type = "button";
+    ok.title = "付け替える";
+    ok.append(icon("check"));
+    ok.hidden = true;
+    url.oninput = () => { ok.hidden = !url.value.trim() || url.value.trim() === st.remote; };
+    url.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); if (!ok.hidden) ok.click(); } };
+    ok.onclick = async () => {
+      ok.classList.add("spin");
+      try { await Core.call("memory.init", { remote: url.value.trim() }); await loadMemory(); refreshSyncBtn(); }
+      catch (e) { $("mem-err").textContent = memErr(e.message); }
+      ok.classList.remove("spin");
+    };
+    head.append(url, ok);
+  } else head.append(el("span", "mono", st.path));
   if (on && st.dirty) { const d = el("span", "badge", String(st.dirty)); d.title = "まだ送っていない変更"; head.append(d); }
   box.append(head);
   if (on) {
@@ -669,6 +692,30 @@ async function loadMemory() {
     off.onclick = async () => { await setKey("memory.sync", "local"); loadMemory(); refreshSyncBtn(); };
     head.append(sync, off);
   }
+  // キャラごと：送るかどうか（＝裏の git の ON/OFF）と、まだ送っていない数
+  const list = el("ul", "mem-chars");
+  for (const c of st.chars || []) {
+    const li = el("li", "mem-char" + (c.on ? " on" : ""));
+    li.append(avatar(c.character_id, charName(c.character_id), "xs"), el("span", "grow", charName(c.character_id)));
+    if (c.on && c.dirty) { const d = el("span", "badge", String(c.dirty)); d.title = "まだ送っていない変更"; li.append(d); }
+    const sw = el("label", "toggle");
+    sw.title = c.on ? "送らない" : "送る";
+    const cb = el("input");
+    cb.type = "checkbox";
+    cb.checked = c.on;
+    cb.onchange = async () => {
+      sw.classList.add("busy");
+      try { await Core.call("character.memory_git", { character_id: c.character_id, on: cb.checked }); }
+      catch (e) { cb.checked = !cb.checked; $("mem-err").textContent = e.message; }
+      sw.classList.remove("busy");
+      loadMemory();
+      refreshSyncBtn();
+    };
+    sw.append(cb, el("i"));
+    li.append(sw);
+    list.append(li);
+  }
+  box.append(list);
   $("form-mem").hidden = !!on;
   $("mem-err").textContent = "";
   const f = $("form-mem").elements;
