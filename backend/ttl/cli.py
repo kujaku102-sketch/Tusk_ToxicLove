@@ -1061,12 +1061,12 @@ def _setup(args: argparse.Namespace) -> int:
     paths = Paths.resolve()
     paths.ensure()
     if not args.cli:
-        try:
-            from . import setup_window
+        from . import setup_gui
 
-            return setup_window.run(paths.user_data)
-        except Exception as exc:  # tkinter が無い・画面が無い時はターミナルで聞く
-            _out(f"（窓を開けなかったのでターミナルで聞く: {type(exc).__name__}）")
+        rc = setup_gui.run(_running_port(paths), _remote_call, _out)
+        if rc is not None:
+            return rc
+        _out("（画面を開けなかったのでターミナルで聞く）")
     return _setup_cli(paths.user_data)
 
 
@@ -1248,8 +1248,8 @@ def build_parser() -> argparse.ArgumentParser:
     ic.add_argument("action", choices=["set", "rm"])
     ic.add_argument("id")
     ic.add_argument("file", nargs="?")
-    st = sub.add_parser("setup", help="API キーを入れる")
-    st.add_argument("--cli", action="store_true", help="窓を出さずターミナルで聞く")
+    st = sub.add_parser("setup", help="API キーを入れる（画面の設定を開く。--cli でターミナル）")
+    st.add_argument("--cli", action="store_true", help="画面を出さずターミナルで聞く")
     mo = sub.add_parser("models", help="API で使えるモデルの一覧")
     mo.add_argument("--refresh", action="store_true", help="覚えている一覧を捨てて取り直す")
     ca = sub.add_parser("cache", help="文脈キャッシュが効いてるか見る")

@@ -98,6 +98,7 @@ flowchart LR
 | `workspace.write` | `path`, `text`, `workspace?` / `room_id?` | ファイルを書く（親フォルダも作る、改行はそのまま）。アーティファクト画面の保存 |
 | `workspace.roots` / `workspace.add` / `workspace.remove` | — / `name`, `path` / `name` | ワークスペースの一覧・登録・登録を外す（§4。外してもフォルダは消さない） |
 | `talk_screen.list` / `talk_screen.read` / `talk_screen.save` | — / `name` / `name`, `css` | トーク画面の一覧・中身・保存（09 §2。保存はユーザーデータにだけ） |
+| `gui.open` | `view`(`settings`), `tab` | 開いている画面に「ここを開いて」（`ttl setup` が使う）。開いている本番の画面の数を返す。画面は接続の最初に `gui.hello` を送って数に入る |
 | `keys.status` / `keys.set` | — / `name`, `value` | API キーが入っているか（値は返さない、末尾4文字だけ）・保存（`ttl setup` と同じ置き場。空で消す） |
 | `voice.transcribe` | `data`（data: URL か base64）, `mime` | 🎤 の音声を文字にする（Gemini、`voice.model`、失敗は M330）。文字は画面が入力欄に入れる |
 | `extension.list` / `extension.set` | — / `extension_id`, `enabled` | 拡張機能の一覧（宣言の問題も）と有効化（06 §3） |

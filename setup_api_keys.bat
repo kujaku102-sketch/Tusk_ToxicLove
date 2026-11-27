@@ -1,6 +1,6 @@
 @echo off
 chcp 65001 > nul
-rem Tusk_ToxicLove: API キーを入れる窓を開く（ダブルクリックで動く）
+rem Tusk_ToxicLove: API キー。アプリの設定を開く（無ければこの窓で聞く。ダブルクリックで動く）
 where ttl > nul 2>&1
 if %errorlevel%==0 (
   ttl setup

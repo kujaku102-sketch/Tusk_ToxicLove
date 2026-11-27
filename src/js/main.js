@@ -20,8 +20,25 @@ function ensureSideReady() {
   }
 }
 
+// ttl setup から「ここを開いて」（起動の引数 --settings keys / ?settings=keys、開いている時は gui.open イベント）
+async function openView(v) {
+  if (!v || v.view !== "settings") return;
+  openSettings(document.querySelector(`.set-tabs [data-set="${CSS.escape(String(v.tab || ""))}"]`) ? v.tab : "keys");
+  try { if (Core.inTauri()) await window.__TAURI__.window.getCurrentWindow().setFocus(); } catch (_) { /* 前に出せなくても開くだけ */ }
+}
+
+let startViewDone = false;
+async function startView() {
+  if (startViewDone) return null;
+  startViewDone = true;
+  const q = new URLSearchParams(location.search).get("settings");
+  if (q) return { view: "settings", tab: q };
+  try { return Core.inTauri() ? await window.__TAURI__.core.invoke("start_view") : null; } catch (_) { return null; }
+}
+
 Core.onOpen = async () => {
   setConn(true);
+  Core.call("gui.hello").catch(() => {});
   try {
     // 依存のない初期 RPC を並列化して起動を短縮（docs/IDE_BACKLOG_AND_PERF.md §3.3）
     const [cfg, chars] = await Promise.all([
@@ -44,6 +61,7 @@ Core.onOpen = async () => {
     refreshReminders();
     refreshMerge();
     refreshSyncBtn();
+    openView(await startView());
   } catch (e) {
     console.warn("[TTL] 起動に失敗:", e);
   }
@@ -69,6 +87,7 @@ async function startEditor(kernelBases) {
 // ------------------------------------------------------------ イベント
 
 Core.onEvent = (ev, d) => {
+  if (ev === "gui.open") { openView(d); return; }
   pushSurface(ev, d);
   const rid = d.room_id;
   if (ev === "turn.start") {

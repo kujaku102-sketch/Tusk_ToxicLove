@@ -54,6 +54,7 @@ fn main() {
     cmd.env("PYTHONPATH", core.join("lib"))
         .env("PYTHONNOUSERSITE", "1")
         .env("PYTHONUTF8", "1")
+        .env("TTL_CORE_EXE", std::env::current_exe().unwrap_or_default()) // 隣のデスクトップアプリを探す目印（ttl setup）
         .args(["-s", "-m", "ttl"])
         .args(&args);
     os::prepare(&mut cmd);
@@ -159,7 +160,7 @@ mod os {
     use windows_sys::Win32::System::Console::{GetConsoleWindow, SetConsoleCtrlHandler};
     use windows_sys::Win32::System::JobObjects::{
         AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation, SetInformationJobObject,
-        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_BREAKAWAY_OK, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
     };
     use windows_sys::Win32::System::Registry::{
         RegCloseKey, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_READ,
@@ -177,12 +178,13 @@ mod os {
     /// 自分（とこれから立てる Python）を「最後のハンドルが閉じたら全部止める」Job に入れる。
     /// 殻が ttl-core.exe を止めると、Python とその子も一緒に止まる。
     /// Ctrl+C は Python に任せる（ランチャーが先に死ぬと Python も即死して後始末ができない）。
+    /// 自分から抜けると言った子（`ttl setup` が立てるデスクトップアプリ）だけは抜けられる。言わない子は今までどおり一緒に止まる。
     pub fn prepare(cmd: &mut Command) {
         unsafe {
             let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
             if !job.is_null() {
                 let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
-                info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+                info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_BREAKAWAY_OK;
                 SetInformationJobObject(
                     job,
                     JobObjectExtendedLimitInformation,

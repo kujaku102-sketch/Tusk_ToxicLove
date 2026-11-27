@@ -268,6 +268,11 @@ async def dispatch(kernel: Kernel, cmd: str, args: dict[str, Any]) -> Any:
 
         return [{"name": n, "label": label, "set": bool(os.environ.get(n)), "hint": keys.mask(os.environ.get(n))}
                 for n, label in keys.KEYS]
+    if cmd == "gui.open":
+        # ttl setup などから「画面でここを開いて」。開いている画面の数を返す（0 ならアプリを立てる側へ）
+        view = {"view": str(args.get("view") or "settings"), "tab": str(args.get("tab") or "keys")}
+        kernel.emit("gui.open", view)
+        return kernel.gui_clients
     if cmd == "keys.set":
         from . import keys
 
@@ -989,6 +994,7 @@ BACKGROUND_CMDS = {"workspace.exec", "workspace.search"}  # 検索も待たな�
 def create_app(kernel: Kernel) -> Starlette:
     async def ws_endpoint(ws: WebSocket) -> None:
         await ws.accept()
+        screen = False  # 本番の画面は最初に gui.hello を送ってくる（gui.open を受けられる印）
         queue: asyncio.Queue = asyncio.Queue()
         unsubscribe = kernel.subscribe(lambda ev, data: queue.put_nowait({"event": ev, "data": data}))
 
@@ -1015,6 +1021,12 @@ def create_app(kernel: Kernel) -> Starlette:
         try:
             while True:
                 msg = await ws.receive_json()
+                if msg.get("cmd") == "gui.hello":
+                    if not screen:
+                        screen = True
+                        kernel.gui_clients += 1
+                    queue.put_nowait({"id": msg.get("id"), "ok": True, "result": True})
+                    continue
                 if msg.get("cmd") in BACKGROUND_CMDS:
                     # 長く走るもの（コンソールのコマンド）は待たない。走っている間も ■ やほかの操作を受ける
                     t = asyncio.create_task(answer(msg))
@@ -1025,6 +1037,7 @@ def create_app(kernel: Kernel) -> Starlette:
         except (WebSocketDisconnect, json.JSONDecodeError, RuntimeError):
             pass
         finally:
+            kernel.gui_clients -= screen
             unsubscribe()
             pumper.cancel()
 
