@@ -18,7 +18,9 @@ character.json（どれも省略できる）::
       "enabled": true,                      書かなければ focus_cache/state_simulation_rule.md があるキャラだけ ON
       "private_only_modes": ["toxic_jealous", "rebel_care", "deep_resonance", "raw_spillover"],
       "public_fallback_mode": "pamper_tease_stream",   PUBLIC_SAFE で private 専用モードが来た時の行き先
-      "public_rage_fun_min": 0.50                     PUBLIC_SAFE のキレ芸（anger >= 0.70）で保つ fun
+      "public_rage_fun_min": 0.50,                    PUBLIC_SAFE のキレ芸（anger >= 0.70）で保つ fun
+      "affection_delta": true                         好感度の段階を持たないキャラでも、meta の delta.affection で
+                                                      affection（親愛・共犯度）を動かす（たすこ。段階・距離感・♡は使わない）
     }
 """
 
@@ -69,6 +71,21 @@ def enabled(char: Any, template_meta: Optional[dict[str, Any]] = None) -> bool:
         return (char.focus / "state_simulation_rule.md").is_file()
     except (AttributeError, OSError):
         return False
+
+
+def affection_moves(meta: dict[str, Any], template_meta: Optional[dict[str, Any]] = None,
+                    cfg: Optional[dict[str, Any]] = None) -> bool:
+    """このターンの meta で affection を動かすか。
+
+    好感度の段階が ON なら動かす。段階を持たないキャラでも turn_meta.affection_delta が true なら、
+    affection を状態値（親愛・共犯度）として delta だけで動かす。ただし ♡ を明示的に OFF にしたキャラは動かさない。
+    """
+    from . import affection as aff_mod
+
+    if aff_mod.enabled(meta, template_meta):
+        return True
+    cfg = config(meta, template_meta) if cfg is None else cfg
+    return bool(cfg.get("affection_delta")) and aff_mod.pick("enabled", meta, template_meta) is None
 
 
 def _str_set(raw: Any, default: tuple[str, ...]) -> set[str]:
