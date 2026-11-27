@@ -402,8 +402,13 @@ def _phase2_ext(mod, tmp_path: Path, now: float = 1_000_000.0, rng_value: float 
     conf.update(cfg)
     path = tmp_path / "config.json"
     path.write_text(json.dumps(conf, ensure_ascii=False), encoding="utf-8")
+    offline = mod.SiegeZekeNeta(fetch=_no_net, cache_path=tmp_path / "neta_cache.json")
     return mod.IrohaEventsExtension(config_path=path, observer=lambda _c: {"titles": [], "images": []},
-                                    now_fn=lambda: now, rng=_FixedRng(rng_value))
+                                    now_fn=lambda: now, rng=_FixedRng(rng_value), neta=offline)
+
+
+def _no_net(url: str, timeout: float) -> bytes:
+    raise OSError("offline")
 
 
 def _before(ext, state: dict[str, Any], text: str = "", *, hb: bool = False, kind: str = "private"):
@@ -509,3 +514,81 @@ def test_iroha_sister_tasko_once_at_055(tmp_path: Path):
     # 名前呼び解禁が先
     first = _before(ext, dict(st, private_mode_unlocked=False, events_cleared=["milestone_lv2"]), "おはよ")
     assert first["mode"] == "name_unlock_serious"
+
+
+# ---------------------------------------------------------------- ジーグの小ネタの仕入れ口
+
+_STD_EX = (
+    'import * as std_001 from "./std/std_001.js";\n'
+    'import * as std_003_effects from "./std/std_003_effects.js";\n'
+    'import * as sztb_090 from "./sztb/sztb_090.js";\n'
+)
+_STD_001 = """// STD-001
+export const definition = {
+  "id": "STD-001",
+  "name": "マテリアル・スナイプ",
+  "category": "Script",
+  "color": null,
+  "cost": 2,
+  "classes": [],
+  "text": "[if:相手がカードを配置した時]Ob以外のカード1枚を破壊する。"
+};
+"""
+
+
+def test_siege_zeke_neta_from_repo_with_cache(tmp_path: Path):
+    mod = _load_iroha_module()
+    assert mod.parse_card_index(_STD_EX) == ["std/std_001.js", "sztb/sztb_090.js"]
+    calls: list[str] = []
+    base = "https://raw.githubusercontent.com/kujaku102-sketch/Siege_Zeke_openbeta/main/"
+
+    def fetch(url: str, timeout: float) -> bytes:
+        calls.append(url)
+        if url == base + "src/cards/std_ex.js":
+            return _STD_EX.encode()
+        if url == base + "src/cards/std/std_001.js":
+            return _STD_001.encode()
+        raise OSError("404")
+
+    cache = tmp_path / "neta_cache.json"
+    neta = mod.SiegeZekeNeta(fetch=fetch, cache_path=cache)
+    cfg = mod._load_config(tmp_path / "missing.json")
+    line = neta.pick(cfg, _FixedRng(0.1), 1000.0)
+    assert line.startswith("『マテリアル・スナイプ』（Script・コスト2）") and "破壊する" in line
+    assert base + "src/cards/sztb_ex.js" in calls  # 取れない索引は飛ばす
+
+    # 索引は1日1回だけ、つながらない時は控えから
+    calls.clear()
+    neta2 = mod.SiegeZekeNeta(fetch=_no_net, cache_path=cache)
+    assert neta2.pick(cfg, _FixedRng(0.1), 2000.0) == line
+    neta3 = mod.SiegeZekeNeta(fetch=fetch, cache_path=cache)
+    neta3.pick(cfg, _FixedRng(0.1), 3000.0)
+    assert not any(u.endswith("_ex.js") for u in calls)
+
+
+def test_siege_zeke_neta_from_crawler_file_and_manual(tmp_path: Path):
+    mod = _load_iroha_module()
+    neta = mod.SiegeZekeNeta(fetch=_no_net, cache_path=tmp_path / "c.json")
+    jl = tmp_path / "crawl.jsonl"
+    jl.write_text('{"title": "β0.9.2 予定", "summary": "新色追加の噂", "url": "https://example.com/n"}\n', encoding="utf-8")
+    cfg = {"siege_zeke_neta": {"source": "file", "path": str(jl)}}
+    assert neta.pick(cfg, _FixedRng(0.1), 0.0) == "『β0.9.2 予定』 新色追加の噂（https://example.com/n）"
+    arr = tmp_path / "crawl.json"
+    arr.write_text(json.dumps({"items": ["ジーグが大会に出たらしい"]}, ensure_ascii=False), encoding="utf-8")
+    cfg["siege_zeke_neta"]["path"] = str(arr)
+    assert neta.pick(cfg, _FixedRng(0.1), 0.0) == "ジーグが大会に出たらしい"
+    # 仕入れ口が空なら手書きの一覧
+    cfg = {"siege_zeke_neta": {"source": "off"}, "siege_zeke_cards": ["赤の突撃兵"]}
+    assert neta.pick(cfg, _FixedRng(0.1), 0.0) == "赤の突撃兵"
+    assert neta.pick({"siege_zeke_neta": {"source": "repo"}}, _FixedRng(0.1), 0.0) == ""
+
+
+def test_siege_zeke_cameo_carries_repo_card(tmp_path: Path):
+    mod = _load_iroha_module()
+    ext = _phase2_ext(mod, tmp_path, rng_value=0.1)
+    ext.neta = mod.SiegeZekeNeta(
+        fetch=lambda url, t: (_STD_EX if url.endswith("_ex.js") else _STD_001).encode(),
+        cache_path=tmp_path / "n.json",
+    )
+    r = _before(ext, dict(_LV2_STATE), hb=True)
+    assert "マテリアル・スナイプ" in r["prompt_note"]

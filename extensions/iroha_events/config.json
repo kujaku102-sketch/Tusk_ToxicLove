@@ -57,6 +57,18 @@
   "cameo_siege_zeke_heartbeat_chance": 0.3,
   "cameo_siege_zeke_chat_chance": 0.05,
   "siege_zeke_cards": [],
+  "siege_zeke_neta": {
+    "source": "repo",
+    "repo": "kujaku102-sketch/Siege_Zeke_openbeta",
+    "ref": "main",
+    "index_files": [
+      "src/cards/std_ex.js",
+      "src/cards/sztb_ex.js"
+    ],
+    "index_ttl_sec": 86400,
+    "timeout_sec": 4,
+    "path": ""
+  },
   "siege_zeke_promo": "",
   "cameo_kageokuri_enabled": true,
   "cameo_kageokuri_cooldown_sec": 21600,
