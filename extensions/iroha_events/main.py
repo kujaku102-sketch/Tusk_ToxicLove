@@ -92,6 +92,16 @@ def _load_config(path: Path = DEFAULT_CONFIG_PATH) -> dict[str, Any]:
         "cameo_siege_zeke_heartbeat_chance": 0.3,
         "cameo_siege_zeke_chat_chance": 0.05,
         "siege_zeke_cards": [],
+        # ジーグの小ネタの仕入れ口（repo＝Siege_Zeke_openbeta のカード / file＝クローラー等が書いた JSON / off）
+        "siege_zeke_neta": {
+            "source": "repo",
+            "repo": "kujaku102-sketch/Siege_Zeke_openbeta",
+            "ref": "main",
+            "index_files": ["src/cards/std_ex.js", "src/cards/sztb_ex.js"],
+            "index_ttl_sec": 86400,
+            "timeout_sec": 4,
+            "path": "",
+        },
         "siege_zeke_promo": "",
         "cameo_kageokuri_enabled": True,
         "cameo_kageokuri_cooldown_sec": 21600,
@@ -278,6 +288,187 @@ def _find_jealous_hit(titles: list[str], keywords: list[str]) -> Optional[str]:
     return None
 
 
+# ---------------------------------------------------------------- ジーグの小ネタの仕入れ口
+
+NETA_CACHE_PATH = EXT_DIR / "neta_cache.json"
+_NETA_CACHE_KEEP = 40
+_CARD_IMPORT_RE = re.compile(r'from\s+"\./((?:std|sztb)/[A-Za-z0-9_]+\.js)"')
+_CARD_DEF_RE = re.compile(r"export const definition = (\{.*?\n\});", re.S)
+
+
+def _http_get(url: str, timeout: float) -> bytes:
+    import urllib.request
+
+    req = urllib.request.Request(url, headers={"User-Agent": "Tusk_ToxicLove-iroha_events"})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310（https の固定先だけ）
+        return resp.read(512_000)
+
+
+def parse_card_index(js: str) -> list[str]:
+    """std_ex.js / sztb_ex.js の import 行からカードのファイル（src/cards からの相対）を拾う。"""
+    out: list[str] = []
+    for rel in _CARD_IMPORT_RE.findall(js):
+        if rel.endswith("_effects.js") or rel in out:
+            continue
+        out.append(rel)
+    return out
+
+
+def parse_card_definition(js: str) -> Optional[dict[str, Any]]:
+    m = _CARD_DEF_RE.search(js)
+    if not m:
+        return None
+    try:
+        d = json.loads(m.group(1))
+    except json.JSONDecodeError:
+        return None
+    if not isinstance(d, dict) or not d.get("name") or d.get("token") or d.get("category") == "説明":
+        return None
+    return d
+
+
+def format_card(d: dict[str, Any]) -> str:
+    bits = [str(d.get(k)) for k in ("category", "color") if d.get(k)]
+    if d.get("cost") is not None:
+        bits.append(f"コスト{d['cost']}")
+    if d.get("atk") is not None:
+        bits.append(f"ATK{d['atk']}")
+    if d.get("str") is not None:
+        bits.append(f"STR{d['str']}")
+    head = f"『{d['name']}』" + (f"（{'・'.join(bits)}）" if bits else "")
+    text = str(d.get("text") or "").strip()
+    return head + (f" {text}" if text else "")
+
+
+def format_neta_item(item: Any) -> str:
+    """クローラーなどが書いた1件を1行に。文字列か、name/title・text/summary・url を持つ dict。"""
+    if isinstance(item, str):
+        return item.strip()
+    if not isinstance(item, dict):
+        return ""
+    if item.get("category") or item.get("cost") is not None:
+        return format_card(item) if item.get("name") else ""
+    name = str(item.get("name") or item.get("title") or "").strip()
+    text = str(item.get("text") or item.get("summary") or "").strip()
+    url = str(item.get("url") or "").strip()
+    line = (f"『{name}』 " if name else "") + text
+    return (line + (f"（{url}）" if url else "")).strip()
+
+
+def load_neta_file(path: Path) -> list[str]:
+    """JSON 配列・{"items": [...]}・JSON Lines のどれでも読む。"""
+    try:
+        raw = path.read_text(encoding="utf-8")
+    except OSError:
+        return []
+    items: list[Any]
+    try:
+        data = json.loads(raw)
+        if isinstance(data, dict):
+            items = data["items"] if isinstance(data.get("items"), list) else [data]  # 1行だけの JSON Lines も
+        else:
+            items = data if isinstance(data, list) else [data]
+    except json.JSONDecodeError:
+        items = []
+        for ln in raw.splitlines():
+            ln = ln.strip()
+            if not ln:
+                continue
+            try:
+                items.append(json.loads(ln))
+            except json.JSONDecodeError:
+                items.append(ln)
+    return [t for t in (format_neta_item(i) for i in items) if t]
+
+
+class SiegeZekeNeta:
+    """ジーグの小ネタを1件出す。仕入れ口は siege_zeke_neta.source で差し替える（repo / file / off）。
+
+    repo：Siege_Zeke_openbeta の索引（std_ex.js 等）を1日1回だけ取り、ランダムに1枚の定義を取る。
+    取れなかった時は、前に取れたカードの控え（neta_cache.json）から出す。会話は止めない。
+    """
+
+    def __init__(
+        self,
+        *,
+        fetch: Callable[[str, float], bytes] = _http_get,
+        cache_path: Path = NETA_CACHE_PATH,
+    ):
+        self.fetch = fetch
+        self.cache_path = cache_path
+
+    def _load_cache(self) -> dict[str, Any]:
+        try:
+            data = json.loads(self.cache_path.read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) else {}
+        except (OSError, json.JSONDecodeError):
+            return {}
+
+    def _save_cache(self, data: dict[str, Any]) -> None:
+        try:
+            self.cache_path.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+        except OSError:
+            pass
+
+    def pick(self, cfg: dict[str, Any], rng: Any, now: float) -> str:
+        conf = cfg.get("siege_zeke_neta") or {}
+        if not isinstance(conf, dict):
+            conf = {}
+        source = str(conf.get("source") or "off").lower()
+        got = ""
+        if source == "repo":
+            got = self._pick_repo(conf, rng, now)
+        elif source == "file" and str(conf.get("path") or "").strip():
+            p = Path(str(conf["path"])).expanduser()
+            if not p.is_absolute():
+                p = EXT_DIR / p
+            items = load_neta_file(p)
+            got = rng.choice(items) if items else ""
+        if got:
+            return got
+        manual = [str(c).strip() for c in (cfg.get("siege_zeke_cards") or []) if str(c).strip()]
+        return rng.choice(manual) if manual else ""
+
+    def _pick_repo(self, conf: dict[str, Any], rng: Any, now: float) -> str:
+        repo = str(conf.get("repo") or "").strip().strip("/")
+        if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo):
+            return ""
+        ref = str(conf.get("ref") or "main").strip() or "main"
+        base = f"https://raw.githubusercontent.com/{repo}/{ref}/"
+        timeout = float(conf.get("timeout_sec", 4))
+        cache = self._load_cache()
+        if cache.get("repo") != f"{repo}@{ref}":
+            cache = {"repo": f"{repo}@{ref}"}
+        files = [str(f) for f in (cache.get("files") or [])]
+        if not files or now - float(cache.get("index_ts") or 0.0) >= float(conf.get("index_ttl_sec", 86400)):
+            fresh: list[str] = []
+            for idx in conf.get("index_files") or []:
+                try:
+                    fresh += [f for f in parse_card_index(self.fetch(base + str(idx), timeout).decode("utf-8", "replace"))
+                              if f not in fresh]
+                except Exception:
+                    continue
+            if fresh:
+                files = fresh
+                cache["files"] = files
+                cache["index_ts"] = now
+                self._save_cache(cache)
+        kept = [str(c) for c in (cache.get("cards") or []) if str(c).strip()]
+        if files:
+            for rel in rng.sample(files, min(3, len(files))) if hasattr(rng, "sample") else files[:3]:
+                try:
+                    d = parse_card_definition(self.fetch(base + "src/cards/" + rel, timeout).decode("utf-8", "replace"))
+                except Exception:
+                    break  # つながらない時は控えから
+                if d:
+                    line = format_card(d)
+                    kept = [line] + [c for c in kept if c != line]
+                    cache["cards"] = kept[:_NETA_CACHE_KEEP]
+                    self._save_cache(cache)
+                    return line
+        return rng.choice(kept) if kept else ""
+
+
 class IrohaEventsExtension:
     """虹牙いろは Phase 1 イベントコントローラ（プロットのみ渡し、セリフはLLM生成）。"""
 
@@ -288,8 +479,10 @@ class IrohaEventsExtension:
         observer: Optional[Callable[[dict[str, Any]], dict[str, Any]]] = None,
         now_fn: Callable[[], float] = time.time,
         rng: Optional[random.Random] = None,
+        neta: Optional[SiegeZekeNeta] = None,
     ):
         self.config_path = config_path
+        self.neta = neta or SiegeZekeNeta()
         self.observer = observer or default_desktop_observer
         self.now_fn = now_fn
         self.rng = rng or random.Random()
@@ -528,12 +721,16 @@ class IrohaEventsExtension:
             chance = float(cfg.get("cameo_siege_zeke_chat_chance", 0.05))
         if self.rng.random() >= chance:
             return {}
-        cards = [str(c).strip() for c in (cfg.get("siege_zeke_cards") or []) if str(c).strip()]
-        card = self.rng.choice(cards) if cards else ""
+        try:
+            card = self.neta.pick(cfg, self.rng, now)
+        except Exception:
+            card = ""
         promo = str(cfg.get("siege_zeke_promo") or "").strip()
         extra = ""
         if card:
-            extra += f"- ついでに兄貴に押しつけられたカードを1枚だけ紹介する：{card}\n"
+            extra += (
+                f"- ついでに兄貴に押しつけられたネタを1つだけ、自分の言葉で短く紹介する（そのまま読み上げない）：{card}\n"
+            )
         if promo:
             extra += f"- 興味がありそうなら一言だけ添えてもいい：{promo}\n"
         return {
