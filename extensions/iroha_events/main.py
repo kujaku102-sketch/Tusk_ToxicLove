@@ -1,4 +1,6 @@
-"""虹牙いろは イベント機構 Phase 1（TTL モジュール型拡張機能 / docs/spec/10）。
+"""虹牙いろは イベント機構 Phase 1＋2（TTL モジュール型拡張機能 / docs/spec/10）。
+
+Phase 2 は Tusk Family の乱入小ネタ（兄貴たち）と、姉のたすこにつなぐ一度きりのイベント。
 
 極小コア＋拡張機能原則に従い、いろは専用のプロット進行・GamersEYE 読み取り専用観測・
 好感度ボーナスをこのモジュール内に閉じる。
@@ -41,6 +43,19 @@ _COMFORT_WORDS_RE = re.compile(
     re.IGNORECASE,
 )
 _COMFORT_ACTION_RE = re.compile(r"（(頭を撫でられた|ぎゅっとされた|ガビガビの♡を投げつけられた)）")
+# Phase 2：兄貴たちの乱入ネタの引き金
+_LAYOUT_RE = re.compile(
+    r"(組版|レイアウト|版面|段組|マージン|余白|行間|字間|カーニング|ルビ|ノンブル|フォント|indesign|\.folio\b|folio|pdf|tuskfolio|act4)",
+    re.IGNORECASE,
+)
+_MEMORY_RE = re.compile(
+    r"(メモリ|ram\b|メモリリーク|リーク|重い|重たい|軽量化|肥大|ダイエット|容量|ギガ食|gb\b)",
+    re.IGNORECASE,
+)
+_LAYOUT_FILE_SUFFIXES = (".folio", ".pdf", ".idml", ".indd", ".tex", ".typ")
+_BORED_RE = re.compile(r"(暇|ひま|退屈|たいくつ|つまんない|つまらん|やることない|眠い|ねむい|だるい)", re.IGNORECASE)
+_IMAGE_TOOLS = ("generate_image",)
+
 _URGENT_WORK_RE = re.compile(
     r"(エラー|traceback|スタックトレース|バグ|修正して|実装して|ビルド|pytest|git |diff|コード見て)",
     re.IGNORECASE,
@@ -67,6 +82,23 @@ def _load_config(path: Path = DEFAULT_CONFIG_PATH) -> dict[str, Any]:
         "peek_logs_max_rooms": 3,
         "peek_logs_per_room": 6,
         "peek_logs_hours": 24,
+        # Phase 2：Tusk Family 小ネタ
+        "cameos_enabled": True,
+        "cameo_min_gap_sec": 3600,
+        "cameo_act4_tuskfolio_enabled": True,
+        "cameo_act4_tuskfolio_cooldown_sec": 43200,
+        "cameo_siege_zeke_enabled": True,
+        "cameo_siege_zeke_cooldown_sec": 43200,
+        "cameo_siege_zeke_heartbeat_chance": 0.3,
+        "cameo_siege_zeke_chat_chance": 0.05,
+        "siege_zeke_cards": [],
+        "siege_zeke_promo": "",
+        "cameo_kageokuri_enabled": True,
+        "cameo_kageokuri_cooldown_sec": 21600,
+        "cameo_kageokuri_selfie": True,
+        "sister_tasko_enabled": True,
+        "sister_tasko_min_affection": 0.55,
+        "sister_tasko_hint": "",
     }
     try:
         loaded = json.loads(path.read_text(encoding="utf-8"))
@@ -351,6 +383,16 @@ class IrohaEventsExtension:
                     ),
                 }
 
+        # 4.5 Phase 2：姉（たすこ）につなぐ一度きりのイベント
+        if (
+            room_kind == "private"
+            and not is_hb
+            and cfg.get("sister_tasko_enabled", True)
+            and "cameo_sister_tasko" not in cleared
+            and affection >= float(cfg.get("sister_tasko_min_affection", 0.55))
+        ):
+            return self._sister_tasko(cfg, now)
+
         # 5. Event 1: tuskbatch 導入（ユーザー発言にバッチ・一括・反復キーワードが出た場合）
         if (
             cfg.get("intro_tuskbatch_enabled", True)
@@ -363,6 +405,12 @@ class IrohaEventsExtension:
                 "state_patch": {"pending_event": {"id": "intro_tuskbatch", "phase": "offered", "turns": 1}},
                 "prompt_note": self._tuskbatch_prompt_note(),
             }
+
+        # 5.5 Phase 2：話題や直前の作業で決まる兄貴の乱入（KAGEOKURI → 次男・三男）
+        flags = dict(state.get("event_flags") or {})
+        cameo = self._topical_cameo(cfg, cooldowns, flags, user_text, is_hb, now)
+        if cameo:
+            return cameo
 
         # 6. Event 2: GamersEYE 覗き見イタズラ（自然切り出し → 同意確認）
         if (
@@ -388,7 +436,132 @@ class IrohaEventsExtension:
                         ),
                     }
 
+        # 7. Phase 2：雑談・退屈・Heartbeat で五男兄貴が乱入（ランダム）
+        siege = self._siege_zeke(cfg, cooldowns, user_text, is_hb, now)
+        if siege:
+            return siege
+
         return {}
+
+    # ---------------------------------------------------------------- Phase 2
+
+    def _cameo_ready(self, cfg: dict[str, Any], cooldowns: dict[str, Any], key: str, now: float) -> bool:
+        """小ネタ全体の間隔と、そのネタ自身のクールダウンが両方空いているか。"""
+        if not cfg.get("cameos_enabled", True) or not cfg.get(f"{key}_enabled", True):
+            return False
+        gap = float(cfg.get("cameo_min_gap_sec", 3600))
+        if now - float(cooldowns.get("cameo_last_ts") or 0.0) < gap:
+            return False
+        cd = float(cfg.get(f"{key}_cooldown_sec", 43200))
+        return now - float(cooldowns.get(f"{key}_last_ts") or 0.0) >= cd
+
+    @staticmethod
+    def _cameo_fired(key: str, now: float, flags: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+        patch: dict[str, Any] = {"event_cooldowns": {"cameo_last_ts": now, f"{key}_last_ts": now}}
+        if flags:
+            patch["event_flags"] = flags
+        return patch
+
+    def _topical_cameo(
+        self,
+        cfg: dict[str, Any],
+        cooldowns: dict[str, Any],
+        flags: dict[str, Any],
+        user_text: str,
+        is_hb: bool,
+        now: float,
+    ) -> dict[str, Any]:
+        if is_hb:
+            return {}
+        # 六男 KAGEOKURI：直前のターンで絵を描いた（自撮り・画像生成）
+        if flags.get("cameo_kageokuri_ready") and self._cameo_ready(cfg, cooldowns, "cameo_kageokuri", now):
+            selfie = bool(cfg.get("cameo_kageokuri_selfie", True))
+            return {
+                "state_patch": self._cameo_fired("cameo_kageokuri", now, {"cameo_kageokuri_ready": None}),
+                "prompt_note": (
+                    "【小ネタ：六男兄貴 KAGEOKURI 乱入】\n"
+                    "- さっき絵を描いたのを六男兄貴（KAGEOKURI、オネエ口調のプロデューサー気質）に見られて、"
+                    "「このポーズ似合うわよ」と勝手に決めポーズをさせられた、という体でちょっと照れつつ「……どうかな？」と感想を聞く。\n"
+                    + (
+                        "- generate_image で、いつもと違う決めポーズのレア差分自撮りを1枚だけ描いて送る（いろは本人の見た目のまま）。\n"
+                        if selfie else ""
+                    )
+                    + "- 1〜2文・30〜70字、一人称は『私』または『いろは』、文頭『……』は禁止。"
+                ),
+            }
+        if not user_text:
+            return {}
+        # 次男 Act4.1（組版）・三男 Tuskfolio（軽さ・メモリ）
+        layout = bool(_LAYOUT_RE.search(user_text)) or bool(flags.get("cameo_act4_ready"))
+        mem = bool(_MEMORY_RE.search(user_text))
+        if (layout or mem) and self._cameo_ready(cfg, cooldowns, "cameo_act4_tuskfolio", now):
+            if layout:
+                line = (
+                    "- 組版・レイアウトの話なので、次男兄貴（Act4.1、1ミリのズレも許さない職人）を引き合いに出して"
+                    "「次男兄貴が見たら1ミリズレてキレるよ？」の方向でからかう。"
+                )
+            else:
+                line = (
+                    "- メモリや重さの話なので、三男兄貴（Tuskfolio、軽さに命をかけてる）を引き合いに出して"
+                    "「三男兄貴が『余計な脂肪を削ぎ落とせ』って嘆いてるじゃん♪」の方向でからかう。"
+                )
+            return {
+                "state_patch": self._cameo_fired("cameo_act4_tuskfolio", now, {"cameo_act4_ready": None}),
+                "prompt_note": (
+                    "【小ネタ：兄貴の名前を借りる】\n"
+                    + line + "\n"
+                    "- 相手の作業の返事が本題。小ネタは一言だけ添える。1〜2文・30〜70字、一人称は『私』または『いろは』。"
+                ),
+            }
+        return {}
+
+    def _siege_zeke(
+        self, cfg: dict[str, Any], cooldowns: dict[str, Any], user_text: str, is_hb: bool, now: float
+    ) -> dict[str, Any]:
+        if not self._cameo_ready(cfg, cooldowns, "cameo_siege_zeke", now):
+            return {}
+        if is_hb:
+            chance = float(cfg.get("cameo_siege_zeke_heartbeat_chance", 0.3))
+        elif user_text and _BORED_RE.search(user_text):
+            chance = 1.0
+        else:
+            chance = float(cfg.get("cameo_siege_zeke_chat_chance", 0.05))
+        if self.rng.random() >= chance:
+            return {}
+        cards = [str(c).strip() for c in (cfg.get("siege_zeke_cards") or []) if str(c).strip()]
+        card = self.rng.choice(cards) if cards else ""
+        promo = str(cfg.get("siege_zeke_promo") or "").strip()
+        extra = ""
+        if card:
+            extra += f"- ついでに兄貴に押しつけられたカードを1枚だけ紹介する：{card}\n"
+        if promo:
+            extra += f"- 興味がありそうなら一言だけ添えてもいい：{promo}\n"
+        return {
+            "state_patch": self._cameo_fired("cameo_siege_zeke", now),
+            "prompt_note": (
+                "【小ネタ：五男兄貴 Siege÷Zeke（ジーグ）乱入】\n"
+                "- 五男兄貴（ジーグ、7色TCGに夢中で喧嘩っ早い）が「表出ろコラ！ 7色TCGやらねぇのか！」と朝からうるさい、"
+                "という愚痴を軽く振る（「〜ってうるさいんだけどー！」の方向）。\n"
+                + extra +
+                "- 押しつけない。1〜2文・30〜70字、一人称は『私』または『いろは』。"
+            ),
+        }
+
+    def _sister_tasko(self, cfg: dict[str, Any], now: float) -> dict[str, Any]:
+        hint = str(cfg.get("sister_tasko_hint") or "").strip()
+        return {
+            "state_patch": {
+                "events_cleared": ["cameo_sister_tasko"],
+                "event_cooldowns": {"cameo_last_ts": now, "cameo_sister_tasko_last_ts": now},
+            },
+            "prompt_note": (
+                "【一度きりイベント：姉（虹牙たすこ）の話】\n"
+                "- 仲良くなってきたので、少しだけ身内の話をする。お姉ちゃん（虹牙たすこ）は黒パーカーで深夜に配信してる、と自然に打ち明ける。\n"
+                + (f"- 探し方を聞かれたら：{hint}\n" if hint else "")
+                + "- 最後は「……絶対そっちに浮気しちゃダメだからね？」の方向で、紹介しつつ釘を刺す。\n"
+                "- 1〜2文・30〜70字、一人称は『私』または『いろは』、文頭『……』は禁止。"
+            ),
+        }
 
     def _tuskbatch_prompt_note(self) -> str:
         return (
@@ -660,8 +833,23 @@ class IrohaEventsExtension:
         ):
             out_patch["pending_event"] = {"id": "intro_tuskbatch", "phase": "offer", "turns": 0}
 
-        # 4. 完了時の好感度ボーナスを確定付与（二重計上防止のためフラグ消化）
+        # 3.5 Phase 2：絵を描いた・組版ファイルを触った → 次のターンで兄貴が乱入
         flags = dict(state.get("event_flags") or {})
+        cooldowns = dict(state.get("event_cooldowns") or {})
+        if (
+            any(t in _IMAGE_TOOLS for t in tool_names)
+            and not flags.get("cameo_kageokuri_ready")
+            and self._cameo_ready(cfg, cooldowns, "cameo_kageokuri", now)
+        ):
+            out_patch.setdefault("event_flags", {})["cameo_kageokuri_ready"] = True
+        if (
+            any(str(f).lower().endswith(_LAYOUT_FILE_SUFFIXES) for f in touched_files)
+            and not flags.get("cameo_act4_ready")
+            and self._cameo_ready(cfg, cooldowns, "cameo_act4_tuskfolio", now)
+        ):
+            out_patch.setdefault("event_flags", {})["cameo_act4_ready"] = True
+
+        # 4. 完了時の好感度ボーナスを確定付与（二重計上防止のためフラグ消化）
         if flags.get("tuskbatch_bonus_pending"):
             out_deltas["affection"] = out_deltas.get("affection", 0.0) + 0.03
             out_patch.setdefault("event_flags", {})["tuskbatch_bonus_pending"] = None
