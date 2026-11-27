@@ -86,6 +86,7 @@ class Kernel:
         if not self.paths.settings_file.exists():
             self.settings.save()
         self.listeners: list[Listener] = []
+        self.gui_clients = 0  # つながっている画面の数（server.py が数える。ttl setup が見る）
         self.surface = SurfaceLog(self.paths.surface_log, on_record=self._on_surface)
         self.adapters = AdapterRegistry(self.settings.get("adapters.enabled", []))
         self.registry = CharacterRegistry()

@@ -23,6 +23,20 @@ async fn core_port(kernel: tauri::State<'_, kernel::Kernel>, recheck: Option<boo
         .map_err(|e| e.to_string())?
 }
 
+/// 起動の引数で開く画面（`ttl setup` が `--settings keys` で立てる）。無ければ None。
+#[tauri::command]
+fn start_view() -> Option<serde_json::Value> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let tab = args.iter().enumerate().find_map(|(i, a)| {
+        if a == "--settings" {
+            Some(args.get(i + 1).cloned().unwrap_or_else(|| "keys".into()))
+        } else {
+            a.strip_prefix("--settings=").map(str::to_string)
+        }
+    })?;
+    Some(serde_json::json!({ "view": "settings", "tab": tab }))
+}
+
 fn main() {
     tauri::Builder::default()
         .manage(kernel::Kernel::default())
@@ -31,7 +45,7 @@ fn main() {
             std::thread::spawn(move || kernel.start());
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![core_port])
+        .invoke_handler(tauri::generate_handler![core_port, start_view])
         .build(tauri::generate_context!())
         .expect("Tauri を起動できなかった")
         .run(|app, event| {

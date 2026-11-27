@@ -36,7 +36,7 @@ backend/ttl/
 ├── web.py           web_search / web_fetch の中身（v1.1）
 ├── reminders.py     set_reminder の置き場と時刻の読み取り（v1.1）
 ├── os_notify.py     リマインダーを OS の通知で出す（Windows はタスク スケジューラに予約）
-├── setup_window.py  API キーを入れる窓（tkinter）
+├── setup_gui.py     ttl setup：アプリの設定（キー）を開く
 ├── paths.py         ワークスペース・ユーザーデータ・配布物の置き場
 └── adapters/        gemini / anthropic / mock（テスト用）
 ```
@@ -50,7 +50,7 @@ backend/ttl/
 * **感情**：`[EMO: タグ]` で補正、`[MODE: モード名]` で `state.json` の `current_mode` をコード側で書き換える。モード別ベース値は各キャラの `character.json` の `emotion_modes`（いろはは `state_simulation_rule.md` §2 の表）。
 * **表面ログを切る**：ログは全ルームで1本なので、蒸留のたびにファイル全体を切る。
 * **24時間蒸留**：`state.json` に `last_distill_time` を足した。一度も蒸留していない時は手元メモができた時刻から数える。
-* **API キーの窓**（`ttl setup` / `setup_api_keys.bat`）：環境変数だけで渡す方針 [A8] はそのままで、設定の手間を肩代わりする。Windows はユーザー環境変数（HKCU\Environment、setx と同じ場所）に書き、開いているターミナルにも効くよう起動時に読み直す。macOS/Linux はユーザーデータの `keys.env`（権限600）。既に環境変数があればそちらが優先。settings.json には書かない。窓は tkinter の仮のもので、GUI ができたら設定画面に移す。
+* **API キーの窓**（`ttl setup` / `setup_api_keys.bat`）：環境変数だけで渡す方針 [A8] はそのままで、設定の手間を肩代わりする。Windows はユーザー環境変数（HKCU\Environment、setx と同じ場所）に書き、開いているターミナルにも効くよう起動時に読み直す。macOS/Linux はユーザーデータの `keys.env`（権限600）。既に環境変数があればそちらが優先。settings.json には書かない。入れる場所はアプリの設定のキー欄（`keys.set`）。`ttl setup` は (1) 画面が開いていれば `gui.open` でそこに設定のキーを開かせ（本番の画面は接続の最初に `gui.hello` を送るので、開いているかが分かる）、(2) 無ければデスクトップアプリを `--settings keys` で立て（探し順は `TTL_DESKTOP` → `ttl-core.exe` の隣（ランチャーが `TTL_CORE_EXE` を渡す）→ PATH の `tusk-toxiclove` → `src-tauri/target`）、(3) 画面が無い・アプリが無い時はターミナルで聞く（`--cli` なら最初から）。ブラウザで本番の画面を開く時は `/gui/?settings=keys` でも開く。ttl-core.exe の Job は、自分から抜けると言った子（このアプリ）だけ抜けられるようにした。前の tkinter の窓はやめた（2026-11-27）。
 * **割り込み**：生成中に同じルームへ発言が来たら止める。止めた発言は `interrupted: true` で履歴に残り、次の入力に「（途中で止まった）」付きで入る。
 
 ## v1.1 で足したもの（v1.0 の積み残し）
@@ -260,7 +260,7 @@ Nanakiba-Tasko の `scripts/common/tasko_heartbeat.py`（退屈度の確率ダ�
 
 ```bash
 pip install -e ".[dev]"
-ttl setup                         # API キーを入れる窓（ターミナルなら ttl setup --cli）
+ttl setup                         # API キー：アプリの設定を開く（ターミナルなら ttl setup --cli）
 ttl chat --char いろは
 ttl room new dev --members いろは,claude --name 開発会議
 ttl chat --room dev

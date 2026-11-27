@@ -498,7 +498,7 @@ async function importChar(ev) {
 async function openSettings(tab) {
   if (!Core.ws) return;
   setTab(tab || load("setTab") || "keys");
-  $("dlg-settings").showModal();
+  if (!$("dlg-settings").open) $("dlg-settings").showModal();
 }
 
 function setTab(name) {
