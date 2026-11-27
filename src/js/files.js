@@ -7,6 +7,7 @@ let gitBranch = "";
 let grepMode = false;
 let grepTimer = null;
 let grepHits = [];
+let grepSeq = 0;  // 打ち直したら前の答えは捨てる（サーバー側も前の検索をやめる）
 const tree = { closed: new Set(), editing: null };
 
 // ------------------------------------------------------------ 読み込み
@@ -324,15 +325,23 @@ function showUndo(res) {
 // ------------------------------------------------------------ 全文検索
 
 async function runGrep() {
-  const q = $("file-filter").value.trim();
+  const q = grepMode ? $("file-filter").value.trim() : "";
   const list = $("file-list");
+  const seq = ++grepSeq;
+  const btn = $("btn-grep");
   if (!q) {
     grepHits = [];
-    list.replaceChildren(el("li", "empty", "—"));
+    btn.classList.remove("spin");
+    if (grepMode) list.replaceChildren(el("li", "empty", "—"));
+    Core.call("workspace.search", { workspace: state.wsName, query: "" }).catch(() => {});  // 走っている検索をやめさせる
     return;
   }
+  btn.classList.add("spin");
   try {
     const res = await Core.call("workspace.search", { workspace: state.wsName, query: q, limit: 120 });
+    if (seq !== grepSeq) return;
+    btn.classList.remove("spin");
+    if (res.cancelled) return;
     if (!grepMode || $("file-filter").value.trim() !== q) return;
     grepHits = res.hits || [];
     if (!grepHits.length) {
@@ -350,6 +359,8 @@ async function runGrep() {
       return li;
     }));
   } catch (e) {
+    if (seq !== grepSeq) return;
+    btn.classList.remove("spin");
     list.replaceChildren(el("li", "empty", e.message));
   }
 }
@@ -358,7 +369,8 @@ function setGrep(on, query) {
   grepMode = on;
   $("btn-grep").classList.toggle("on", grepMode);
   if (query != null) $("file-filter").value = query;
-  if (grepMode) runGrep(); else renderFiles();
+  if (grepMode) runGrep();
+  else { clearTimeout(grepTimer); if (grepSeq) runGrep(); renderFiles(); }
 }
 
 // ------------------------------------------------------------ つなぐ

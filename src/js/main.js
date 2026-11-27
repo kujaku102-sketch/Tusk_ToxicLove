@@ -75,6 +75,7 @@ Core.onEvent = (ev, d) => {
     state.busy.add(rid);
     const name = charName(d.speaker);
     const { row, col } = msgRow(d.speaker, name, "char live", rid);
+    row.dataset.live = d.turn_id;  // turn.end で履歴の本物と入れ替える（talk.js appendHistory）
     // 返事は1本にまとまるまで見せない（表面ログの細切れが並ばないように）。それまでは「入力中」の点
     const dots = el("div", "bubble typing-bubble");
     dots.append(el("i"), el("i"), el("i"));
@@ -106,8 +107,8 @@ Core.onEvent = (ev, d) => {
     const t = state.live.get(d.turn_id);
     if (t) flowSpeech(rid, t.speaker, t.name, t.chunks.join(""));  // チャットを見ていなければ画面に流す（play.js）
     state.live.delete(d.turn_id);
-    // 履歴が正。ファイル一覧は workspace.changed 受信時だけ更新して雑談ターンを軽くする
-    if (rid === state.current) renderHistory();
+    // 履歴が正。増えた分だけ足す。ファイル一覧は workspace.changed 受信時だけ更新して雑談ターンを軽くする
+    if (rid === state.current) appendHistory();
     refreshRooms();
     refreshReminders();
   } else if (ev === "workspace.changed") {

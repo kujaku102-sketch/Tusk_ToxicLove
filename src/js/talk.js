@@ -214,22 +214,86 @@ function historyRow(m) {
   return sysLine(null, m.text);
 }
 
+// 今描いてあるルームと、描いた発言の id。turn.end では増えた分だけ足す（全部描き直さない）
+const shown = { room: null, ids: new Set(), seq: 0 };
+const HIST_MAX_ROWS = 200;
+
+function rowOf(m) {
+  const node = historyRow(m);
+  if (node) { node.dataset.id = m.id; node.dataset.ts = m.ts || 0; }
+  return node;
+}
+
 async function renderHistory() {
   const roomId = state.current;
   if (!roomId) return;
+  const seq = ++shown.seq;
   const items = await Core.call("room.history", { room_id: roomId, limit: 100 });
-  if (roomId !== state.current) return;
+  if (roomId !== state.current || seq !== shown.seq) return;
   const list = $("talk-list");
-  const rows = items.map((m) => ({ ts: m.ts || 0, node: historyRow(m) })).filter((r) => r.node);
+  const rows = items.map((m) => ({ ts: m.ts || 0, node: rowOf(m) })).filter((r) => r.node);
   for (const mk of state.marks.get(roomId) || []) {
     const i = rows.findIndex((r) => r.ts > mk.ts);
     rows.splice(i < 0 ? rows.length : i, 0, mk);
   }
   list.replaceChildren(...rows.map((r) => r.node));
+  shown.room = roomId;
+  shown.ids = new Set(items.map((m) => m.id));
   // 生成中の発言は履歴にまだ無いので、生きている吹き出しを後ろに付け直す
   for (const t of state.live.values()) if (t.room_id === roomId) list.append(t.el);
   scrollDown(true);
   decorateChanges(roomId, list);
+}
+
+// ts の順に、生きている吹き出しより前へ差し込む
+function placeRow(list, node, ts) {
+  let at = null;
+  for (let n = list.lastElementChild; n; n = n.previousElementSibling) {
+    if (n.dataset.live || +(n.dataset.ts || 0) > ts) at = n; else break;
+  }
+  list.insertBefore(node, at);
+}
+
+// turn.end：履歴の後ろだけ読んで、まだ描いていない発言を足す
+async function appendHistory() {
+  const roomId = state.current;
+  if (!roomId) return;
+  if (shown.room !== roomId) return renderHistory();
+  const seq = ++shown.seq;
+  const items = await Core.call("room.history", { room_id: roomId, limit: 30 });
+  if (roomId !== state.current || seq !== shown.seq) return;
+  if (shown.ids.size && items.length && !items.some((m) => shown.ids.has(m.id))) return renderHistory();  // 間が空いた
+  const list = $("talk-list");
+  const fresh = [];
+  for (const m of items) {
+    if (shown.ids.has(m.id)) continue;
+    shown.ids.add(m.id);
+    const ts = m.ts || 0;
+    if (m.speaker === "user") {
+      // 送った時に先に置いた行を本物にする（声の聞き直しを残すため、ふつうの発言は作り直さない）
+      const pend = list.querySelector(".msg[data-pending]");
+      if (pend && m.kind === "user") {
+        delete pend.dataset.pending;
+        pend.dataset.id = m.id;
+        pend.dataset.ts = ts;
+        continue;
+      }
+      const node = rowOf(m);
+      if (pend) { if (node) pend.replaceWith(node); else pend.remove(); continue; }
+      if (node) placeRow(list, node, ts);
+      continue;
+    }
+    const node = rowOf(m);
+    const live = m.turn_id && list.querySelector(`.msg[data-live="${CSS.escape(m.turn_id)}"]`);
+    if (live) { if (node) live.replaceWith(node); else live.remove(); }
+    else if (node) placeRow(list, node, ts);
+    if (node && node.dataset.turn) fresh.push(node);
+  }
+  // 何も話さずに終わったターンの吹き出しを片づける
+  for (const n of list.querySelectorAll(".msg[data-live]")) if (!state.live.has(n.dataset.live)) n.remove();
+  while (list.childElementCount > HIST_MAX_ROWS) list.firstElementChild.remove();
+  scrollDown();
+  if (fresh.length) decorateChanges(roomId, list, fresh);
 }
 
 function scrollDown(force) {
@@ -240,7 +304,9 @@ function scrollDown(force) {
 function addMark(roomId, node) {
   if (roomId) {
     if (!state.marks.has(roomId)) state.marks.set(roomId, []);
-    state.marks.get(roomId).push({ ts: Date.now() / 1000, node });
+    const ts = Date.now() / 1000;
+    node.dataset.ts = ts;
+    state.marks.get(roomId).push({ ts, node });
     if (roomId !== state.current) return;
   }
   $("talk-list").append(node);
@@ -264,8 +330,11 @@ async function send() {
   autoGrow();
   state.attachments = [];
   renderChips();
-  // ユーザー発言はイベントで来ないので先に置く（turn.end で履歴から描き直す）
-  $("talk-list").append(userRow(cmd && cmd.action ? cmd.action.text || text : text, attachments.map(chipAtt), Date.now() / 1000));
+  // ユーザー発言はイベントで来ないので先に置く（turn.end で履歴の本物と入れ替わる）
+  const mine = userRow(cmd && cmd.action ? cmd.action.text || text : text, attachments.map(chipAtt), Date.now() / 1000);
+  mine.dataset.pending = "1";
+  mine.dataset.ts = Date.now() / 1000;
+  $("talk-list").append(mine);
   scrollDown(true);
   try {
     // 画面用の絵（preview）は送らない。ワークスペースの画像はカーネルが path から読む

@@ -348,6 +348,12 @@ button.git-st:hover { background: var(--ui-line); }
 .console-prompt { font-family: var(--ui-mono); color: #8fd18f; font-weight: 700; }
 .console-bar input { flex: 1; min-width: 0; border: 0; outline: none; background: transparent; color: #fff; font-family: var(--ui-mono); font-size: 12px; }
 .console-bar button { color: #8ab4f8; }
+.console-stdin { display: flex; align-items: center; gap: 6px; margin-top: 2px; }
+.console-stdin .console-prompt { color: #e0c070; }
+.console-stdin input { flex: 1; min-width: 0; border: 0; border-bottom: 1px dashed #2a3140; outline: none; background: transparent; color: #fff; font-family: var(--ui-mono); font-size: 12px; padding: 1px 0; }
+.console-stdin input:focus { border-bottom-color: #e0c070; }
+.console-in { color: #e0c070; }
+.grep-btn.spin { animation: con-blink 1s infinite; }
 
 /* ------------------------------------------------------------ ダイアログ */
 dialog { margin: auto; border: 0; border-radius: 14px; padding: 0; width: min(440px, 92vw); box-shadow: 0 18px 50px rgba(15, 20, 30, .3); color: var(--ui-text); background: var(--ui-panel); }
