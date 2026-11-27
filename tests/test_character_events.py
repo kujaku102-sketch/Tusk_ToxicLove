@@ -592,3 +592,60 @@ def test_siege_zeke_cameo_carries_repo_card(tmp_path: Path):
     )
     r = _before(ext, dict(_LV2_STATE), hb=True)
     assert "マテリアル・スナイプ" in r["prompt_note"]
+
+
+_TASKO_CARD = """export const definition = {
+  "id": "STD-215",
+  "name": "虹牙 たすこ",
+  "category": "Ob",
+  "color": "黒",
+  "cost": 5,
+  "text": "限定配布。"
+};
+"""
+
+
+def test_siege_zeke_special_tasko_card_once(tmp_path: Path):
+    mod = _load_iroha_module()
+    index = _STD_EX + 'import * as std_215 from "./std/std_215.js";\n'
+    has_tasko = {"v": False}
+
+    def fetch(url: str, timeout: float) -> bytes:
+        if url.endswith("std_ex.js"):
+            return (index if has_tasko["v"] else _STD_EX).encode()
+        if url.endswith("std_215.js"):
+            return _TASKO_CARD.encode()
+        if url.endswith("std_001.js"):
+            return _STD_001.encode()
+        raise OSError("404")
+
+    clock = {"t": 1_000_000.0}
+    ext = _phase2_ext(mod, tmp_path, rng_value=0.1)
+    ext.now_fn = lambda: clock["t"]
+    ext.neta = mod.SiegeZekeNeta(fetch=fetch, cache_path=tmp_path / "n.json")
+
+    # まだリポに無い：普通のカード
+    r = _before(ext, dict(_LV2_STATE), hb=True)
+    assert "お姉様" not in r["prompt_note"]
+
+    # 次の日、索引に足された → 新しいカードだけ中身を見て、一度だけ特別セリフ
+    has_tasko["v"] = True
+    clock["t"] += 86400 + 60
+    st = dict(_LV2_STATE, active_target_person="せんせー")
+    r = _before(ext, st, hb=True)
+    note = r["prompt_note"]
+    assert "『虹牙 たすこ』（Ob・黒・コスト5）" in note
+    assert "限定配布カード、せんせーもちゃんと手に入れてね。約束" in note
+    assert "♡" not in note.split("「", 1)[1].split("」", 1)[0]  # Lv.3 前は♡を外す
+    assert r["state_patch"]["events_cleared"] == ["cameo_card_sister_tasko"]
+
+    done = dict(st, events_cleared=st["events_cleared"] + ["cameo_card_sister_tasko"], affection=0.7)
+    clock["t"] += 86400
+    r = _before(ext, done, hb=True)
+    assert "お姉様" not in r["prompt_note"]
+
+    # Lv.3 なら♡ありのまま
+    ext2 = _phase2_ext(mod, tmp_path, rng_value=0.1)
+    ext2.neta = ext.neta
+    r = _before(ext2, dict(st, affection=0.7), hb=True)
+    assert "約束♡" in r["prompt_note"]

@@ -115,5 +115,5 @@ Tusk ファミリー共通原則に従い、TTL コアは **キャラ非依存�
 - 1ターンに出るイベントは1つ。優先順は 進行中イベント → 覗き見の明示 → 名前呼び解禁 → 昇格会話 → `cameo_sister_tasko` → `intro_tuskbatch` → `cameo_kageokuri` → `cameo_act4_tuskfolio` → `gamerseye_peek` → `cameo_siege_zeke`。
 - 小ネタ共通の間隔 `event_cooldowns.cameo_last_ts`（既定 1時間）＋ネタごとの `event_cooldowns.<id>_last_ts`。`cameo_sister_tasko` だけ一度きり（`events_cleared`）。
 - 直前ターンの作業で決まるネタ（絵を描いた・組版ファイルを触った）は `on_after_turn` が `event_flags.cameo_kageokuri_ready` / `cameo_act4_ready` を立て、次の `on_before_turn` で出す。
-- `cameo_siege_zeke` のネタは `siege_zeke_neta.source` で仕入れ口を差し替える（`repo`＝`Siege_Zeke_openbeta` のカード、`file`＝クローラー役などが書いた JSON、`off`）。取れない時は控え→手書きの `siege_zeke_cards` の順。
+- `cameo_siege_zeke` のネタは `siege_zeke_neta.source` で仕入れ口を差し替える（`repo`＝`Siege_Zeke_openbeta` のカード、`file`＝クローラー役などが書いた JSON、`off`）。取れない時は控え→手書きの `siege_zeke_cards` の順。`siege_zeke_special_cards` に書いたカード（『虹牙 たすこ』）が仕入れ口に現れたら、一度だけ専用セリフで紹介（`events_cleared` に `cameo_card_<id>`）。
 - 好感度の加算は無し。設定キーは拡張の README。

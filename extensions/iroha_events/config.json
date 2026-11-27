@@ -70,6 +70,13 @@
     "path": ""
   },
   "siege_zeke_promo": "",
+  "siege_zeke_special_cards": [
+    {
+      "id": "sister_tasko",
+      "match": "虹牙たすこ",
+      "line": "今日のカードはこれ！『虹牙 たすこ』ってお姉様！！？！？……限定配布カード、{name}もちゃんと手に入れてね。約束♡"
+    }
+  ],
   "cameo_kageokuri_enabled": true,
   "cameo_kageokuri_cooldown_sec": 21600,
   "cameo_kageokuri_selfie": true,
