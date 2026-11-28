@@ -62,6 +62,7 @@ Core.onOpen = async () => {
     refreshReminders();
     refreshMerge();
     refreshSyncBtn();
+    syncDevMark();
     openView(await startView());
   } catch (e) {
     console.warn("[TTL] 起動に失敗:", e);
@@ -163,6 +164,8 @@ Core.onEvent = (ev, d) => {
     return;
   } else if (ev === "approval.request") {
     requestApproval(d);
+  } else if (ev === "permissions.changed") {
+    if (document.querySelector('[data-pane="cmd"]:not([hidden])')) loadCmd();
   } else if (ev === "approval.done") {
     approvalDone(d);
   } else if (ev === "reminder.fired") {

@@ -99,3 +99,11 @@ def surface_records(paths):
     if not paths.surface_log.exists():
         return []
     return [json.loads(l) for l in paths.surface_log.read_text(encoding="utf-8").splitlines() if l.strip()]
+
+
+@pytest.fixture(autouse=True)
+def _short_approval_timeout(monkeypatch):
+    """ワークスペースの外は聞くようになった（permissions.py）。答える画面がいないテストで5分待たないよう、確認の時間切れを短くする。"""
+    from ttl import settings as settings_mod
+
+    monkeypatch.setitem(settings_mod.DEFAULTS["tools"]["run_cmd"], "ask_timeout_sec", 0.3)

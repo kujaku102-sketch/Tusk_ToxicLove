@@ -88,6 +88,8 @@ CODES: dict[str, str] = {
     "M360": "browser_unavailable",
     "M361": "browser_op_failed",
     "M362": "browser_write_refused",
+    # 許可の白リスト（permissions.py）
+    "M370": "always_allow_added",
 }
 
 RUN_ID = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:6]

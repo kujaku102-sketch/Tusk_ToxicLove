@@ -126,6 +126,7 @@ class Kernel(RoomOps, CharOps, AttachOps, SpeakOps, MemorySyncOps, AutoOps):
         self.reminders = ReminderStore(self.paths.user_data / "reminders.json", self.notifier)
         self._distill_lock = asyncio.Lock()
         self.approvals: dict[str, asyncio.Future] = {}
+        self.approval_payloads: dict[str, dict[str, Any]] = {}  # 「常に許可」で白リストに足す中身（payload の always）
         from .browser import BrowserHub
 
         self.browser = BrowserHub()  # 内蔵ブラウザの口（窓は GUI の殻が持つ。browser.py）
@@ -572,6 +573,7 @@ class Kernel(RoomOps, CharOps, AttachOps, SpeakOps, MemorySyncOps, AutoOps):
         rid = uuid.uuid4().hex[:10]
         fut: asyncio.Future = asyncio.get_running_loop().create_future()
         self.approvals[rid] = fut
+        self.approval_payloads[rid] = payload
         timeout = float(self.settings.get("tools.run_cmd.ask_timeout_sec", 300))
         self.emit("approval.request", {"request_id": rid, "timeout_sec": timeout, **payload})
         try:
@@ -581,13 +583,22 @@ class Kernel(RoomOps, CharOps, AttachOps, SpeakOps, MemorySyncOps, AutoOps):
             errors.minor("M180", "tools", "approval", payload.get("command", "-"), "no_answer_timeout")
         finally:
             self.approvals.pop(rid, None)
+            self.approval_payloads.pop(rid, None)
         self.emit("approval.done", {"request_id": rid, "approved": ok, "room_id": payload.get("room_id")})
         return ok
 
-    def resolve_approval(self, request_id: str, approved: bool) -> bool:
+    def resolve_approval(self, request_id: str, approved: bool, always: bool = False) -> bool:
+        """承認の答え。always（「〜を常に許可」）なら、payload の always をプログラム・サイト・フォルダの白リストに足す。"""
         fut = self.approvals.get(request_id)
         if fut is None or fut.done():
             return False
+        if approved and always:
+            spec = (self.approval_payloads.get(request_id) or {}).get("always") or {}
+            from . import permissions
+
+            if permissions.add(self.settings, str(spec.get("kind") or ""), str(spec.get("value") or "")):
+                errors.minor("M370", "tools", "always_allow", str(spec.get("kind")), str(spec.get("value"))[:120])
+                self.emit("permissions.changed", {"kind": spec.get("kind"), "value": spec.get("value")})
         fut.set_result(bool(approved))
         return True
 

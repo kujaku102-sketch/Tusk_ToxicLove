@@ -6,7 +6,7 @@ Tusk_core `ERROR_POLICY.md` / `ERROR_CODES.md` に従う `[A5]`。共通コー�
 
 | Code | 使う場面 |
 | :--- | :--- |
-| `F042` | Tools のパスが許可された場所の外に出た（ワークスペースの外、`read_memory` の許可一覧の外） |
+| `F042` | Tools のパスが許可された場所の外に出た（ワークスペースの外でユーザーが断った・聞けない、`read_memory` の許可一覧の外） |
 | `F182` | ユーザーが CUI で止めた（外側の実行機構だけが出す） |
 | `M021` | リトライを予定した（レート制限など） |
 | `M040` | キャラ定義・拡張宣言に不足がある |
@@ -91,3 +91,9 @@ Tusk_core `ERROR_POLICY.md` / `ERROR_CODES.md` に従う `[A5]`。共通コー�
 | `M360` | browser_unavailable | ブラウザを持つ画面（TTL のアプリ）がつながっていない。CUI だけ・普通のブラウザで開いた画面では browser_* ツールは出ない |
 | `M361` | browser_op_failed | ブラウザの操作が失敗した・返事が来なかった（窓を閉じた・ページが変わった・「触らないで」中など） |
 | `M362` | browser_write_refused | 普通のリンク以外を押す・文字を入れるのを、ユーザーが断った／時間切れ／`browser.write_policy` が deny |
+
+## 許可（permissions.py）
+
+| Code | Name | 条件 |
+| :--- | :--- | :--- |
+| `M370` | always_allow_added | 承認画面の「〜を常に許可」で、プログラム・サイト・フォルダを白リストに足した（記録だけ） |

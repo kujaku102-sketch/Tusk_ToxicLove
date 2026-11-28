@@ -177,7 +177,8 @@ async def dispatch(kernel: Kernel, cmd: str, args: dict[str, Any]) -> Any:
         return {"accepted": kernel.browser.resolve(args["request_id"], bool(args.get("ok")),
                                                    args.get("result"), args.get("error"))}
     if cmd == "approval.respond":
-        return {"accepted": kernel.resolve_approval(args["request_id"], bool(args.get("approved")))}
+        return {"accepted": kernel.resolve_approval(args["request_id"], bool(args.get("approved")),
+                                                    bool(args.get("always")))}
     if cmd == "artifact.open":
         kernel.emit("artifact.open", {"path": args["path"], "range": args.get("range")})
         return {"ok": True}
@@ -1165,6 +1166,7 @@ def serve(kernel: Kernel, open_browser: bool = False) -> None:
     host = "127.0.0.1"  # LAN への公開はしない
     port = pick_port(host, int(kernel.settings.get("server.port", 8765)))
     kernel.paths.port_file.write_text(str(port), encoding="utf-8")
+    kernel.core_port = port  # 開発者モードの browser_open でも、ここだけは開かない
     print(f"ttl-core: http://{host}:{port}  (ws: /ws)", flush=True)
     if kernel.paths.gui.is_dir():
         url = f"http://{host}:{port}/gui/"

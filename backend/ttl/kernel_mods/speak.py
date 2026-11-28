@@ -552,6 +552,10 @@ class SpeakOps:
             origins=self.origins,
             browser=self.browser if self.settings.get("browser.enabled", True) else None,
             browser_write_policy=str(self.settings.get("browser.write_policy", "ask")),
+            browser_allow_sites=list(self.settings.get("browser.allow_sites") or []),
+            allow_dirs=list(self.settings.get("tools.files.allow_dirs") or []),
+            developer_mode=bool(self.settings.get("permissions.developer_mode", False)),
+            core_port=int(getattr(self, "core_port", 0) or self.settings.get("server.port", 8765) or 0),
         )
         return Toolbox(ctx)
 

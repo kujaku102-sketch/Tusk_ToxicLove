@@ -5,7 +5,8 @@
 v1.1：web_search / web_fetch / view_image / set_reminder
 ToxicPipes：read_memory（記憶を読むだけ）、remember はクリップボードへのピン留め（docs/TOXICPIPES_SPEC.md）
 
-ファイル操作はワークスペースの中だけ。外へ出るパスは F042 で止める。
+ファイル操作はワークスペースの中だけ。外へ出るパスは毎回聞き（「このフォルダを常に許可」で白リストへ）、
+聞けない・断られたら F042 で止める。開発者モードは聞かずに通す（permissions.py）。
 中でも .env・.git・secrets などの秘密の場所は F300 で止める（secret_guard.py、Tusk_core の denied_segments と同じ並び）。
 run_cmd の子プロセスにはキーらしい環境変数を渡さず、ツールの結果に混ざったキーは伏せ字にする。
 キャラ自身の記憶フォルダは read_memory（読むだけ）と remember（clipboard.md に足すだけ）からしか触らせない。
@@ -35,8 +36,8 @@ MAX_SEARCH_HITS = 100
 MAX_IMAGE_BYTES = 5_000_000
 IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif",
                ".webp": "image/webp"}
-# 対話モデル：読む・覚える・見せる・蒸留・リマインダーだけ。書き込み・コマンド・web は作業モデル（/work・作業部屋）
-# 雑談と作業の違いはモデルの強さ（model_chat / model_work）だけ。ツールはどちらにも同じものを渡す（2026-11-19 文豪）
+# 雑談と作業の違いはモデルの強さ（model_chat / model_work）だけ。ツールも許可（承認・白リスト・開発者モード）も
+# どちらにも同じものを渡す（2026-11-19・2026-11-28 文豪：Work はコーディングの時のパワーアップ）
 # 前は対話モデルを CHAT_TOOLS に絞っていた。名前は互換のために残す
 CHAT_TOOLS = {"read_artifact", "list_files", "search_files", "open_in_artifact", "remember", "read_memory",
               "distill", "view_image", "set_reminder"}
@@ -318,20 +319,43 @@ class ToolContext:
     origins: Any = None  # origins.OriginStore（作ったファイルに、作った会話窓を控える）
     browser: Any = None  # browser.BrowserHub（無い・ブラウザを持つ画面が無ければ browser_* は出さない）
     browser_write_policy: str = "ask"  # ask（押す・入れる前に聞く）/ deny（読むだけ）
+    browser_allow_sites: list[str] = field(default_factory=list)  # 押す・入れる前に聞かないサイト
+    allow_dirs: list[str] = field(default_factory=list)  # 聞かずに触っていいワークスペースの外のフォルダ
+    developer_mode: bool = False  # 聞かずに全部通す（秘密の場所だけは守る）
+    core_port: int = 0  # 開発者モードでも browser_open で開かない ttl-core 自身のポート
+
+
+# 外のパスを聞く時の、ツールごとのパス引数と「何をするか」
+PATH_ARGS: dict[str, tuple[str, ...]] = {
+    "read_artifact": ("path",), "view_image": ("path",), "open_in_artifact": ("path",),
+    "write_artifact": ("path",), "edit_artifact": ("path",), "delete_artifact": ("path",),
+    "move_artifact": ("path", "new_path"), "generate_image": ("source", "path"), "run_cmd": ("cwd",),
+}
+PATH_OPS = {"read_artifact": "read", "view_image": "read", "open_in_artifact": "read", "generate_image": "write",
+            "write_artifact": "write", "edit_artifact": "write", "delete_artifact": "delete",
+            "move_artifact": "move", "run_cmd": "run"}
 
 
 class ToolError(Exception):
     pass
 
 
-def safe_path(workspace: Path, rel: str) -> Path:
-    """ワークスペースの外に出るパスは F042。"""
+def resolve_path(workspace: Path, rel: str) -> Path:
     root = workspace.resolve()
-    p = Path(rel)
-    target = (p if p.is_absolute() else root / p).resolve()
-    if target != root and root not in target.parents:
-        errors.minor("M040", "tools", "path", rel, "outside_workspace")
-        raise ToolError(f"F042 path_safety_failure: ワークスペースの外は触れない（{rel}）")
+    p = Path(str(rel)).expanduser()
+    return (p if p.is_absolute() else root / p).resolve()
+
+
+def safe_path(workspace: Path, rel: str, extra_roots: Any = (), anywhere: bool = False) -> Path:
+    """ワークスペースの外に出るパスは F042。extra_roots（許可した外のフォルダ）の中と、anywhere（開発者モード）は通す。"""
+    root = workspace.resolve()
+    target = resolve_path(workspace, rel)
+    if target != root and root not in target.parents and not anywhere:
+        from .permissions import inside
+
+        if inside(target, extra_roots) is None:
+            errors.minor("M040", "tools", "path", rel, "outside_workspace")
+            raise ToolError(f"F042 path_safety_failure: ワークスペースの外は触れない（{rel}）")
     return target
 
 
@@ -339,8 +363,8 @@ _WIN_ABS = re.compile(r"^(?:[A-Za-z]:|\\\\|//)")
 _WIN_FLAG = re.compile(r"^/[A-Za-z?](?::.*)?$")
 
 
-def _arg_inside(workspace: Path, arg: str) -> bool:
-    """コマンドの引数（--opt=値 の値も）がワークスペースの外を指していないか。パスでない語はそのまま通す。"""
+def _arg_inside(workspace: Path, arg: str, roots: Any = ()) -> bool:
+    """コマンドの引数（--opt=値 の値も）がワークスペース（と roots）の外を指していないか。パスでない語はそのまま通す。"""
     if _WIN_FLAG.match(arg):  # dir /s、findstr /i /c:"…" などの Windows の切り替え
         return True
     val = arg.split("=", 1)[1] if arg.startswith("-") and "=" in arg else arg
@@ -349,25 +373,44 @@ def _arg_inside(workspace: Path, arg: str) -> bool:
     if not val:
         return True
     if val.startswith("~") or _WIN_ABS.match(val) or val.startswith("/") or val.startswith("\\"):
+        if roots and not val.startswith("~"):
+            from .permissions import inside
+
+            try:
+                return inside(Path(val), roots) is not None
+            except (OSError, ValueError):
+                return False
         return False
     norm = val.replace("\\", "/")
     if ".." in norm.split("/"):
         try:
-            tool_path(workspace, norm)
+            tool_path(workspace, norm, roots)
         except ToolError:
             return False
     return True
 
 
-def tool_path(workspace: Path, rel: str) -> Path:
-    """AI のツールが触るパス。ワークスペースの外は F042、中でも秘密の場所は F300。"""
-    target = safe_path(workspace, rel)
+def args_inside(command: str, workspace: Path, roots: Any = ()) -> bool:
+    """コマンドの引数が全部ワークスペース（と roots）の中か。割れないコマンドは外扱い。"""
+    try:  # 円記号を消さないように、パスの確かめは posix=False で割る
+        raw = [t.strip("\"'") for t in shlex.split(command, posix=False)[1:]]
+    except ValueError:
+        return False
+    return all(_arg_inside(workspace, t, roots) for t in raw)
+
+
+def tool_path(workspace: Path, rel: str, extra_roots: Any = (), anywhere: bool = False) -> Path:
+    """AI のツールが触るパス。ワークスペース（と許可した外のフォルダ）の外は F042、中でも秘密の場所は F300。"""
+    target = safe_path(workspace, rel, extra_roots, anywhere)
     root = workspace.resolve()
     guarded = secret_guard.protected_hit(target)
     if guarded:
         errors.minor("M303", "tools", "path", rel, "ttl_user_data")
         raise ToolError(f"F300 secret_path_denied: TTL の設定と記憶の置き場は触らない（{rel}）")
-    hit = secret_guard.denied_reason(target.relative_to(root)) if target != root else None
+    if target == root or root in target.parents:
+        hit = secret_guard.denied_reason(target.relative_to(root)) if target != root else None
+    else:  # 外は、フォルダの名前も含めて全部見る（~/.ssh/… など）
+        hit = secret_guard.denied_reason(Path(*target.parts[1:])) if len(target.parts) > 1 else None
     if hit:
         errors.minor("M303", "tools", "path", rel, f"secret:{hit}")
         raise ToolError(f"F300 secret_path_denied: 秘密の場所（{hit}）は読み書きしない（{rel}）")
@@ -384,7 +427,11 @@ def _listable(root: Path, p: Path) -> bool:
 
 
 def _rel(workspace: Path, p: Path) -> str:
-    return p.resolve().relative_to(workspace.resolve()).as_posix()
+    """ワークスペースからの相対パス。外（許可したフォルダ）は絶対パスのまま。"""
+    try:
+        return p.resolve().relative_to(workspace.resolve()).as_posix()
+    except ValueError:
+        return str(p.resolve())
 
 
 def _truncate(text: str, limit: int) -> str:
@@ -404,6 +451,49 @@ class Toolbox:
         self.ctx = ctx
         self.used_write_tool = False
         self.changes: Any = None  # changes.TurnChanges（発言ごとの書き換えの控え。無ければ控えない）
+        self.granted_dirs: list[Path] = []  # この発言の間だけ「今回だけ」で許した外のフォルダ
+
+    def _roots(self) -> list[Any]:
+        return list(self.ctx.allow_dirs) + list(self.granted_dirs)
+
+    def _p(self, rel: str) -> Path:
+        """ツールが触るパス。ワークスペースと、許可した外のフォルダの中だけ（開発者モードはどこでも）。"""
+        return tool_path(self.ctx.workspace, rel, self._roots(), self.ctx.developer_mode)
+
+    def _ask_payload(self, tool: str, **extra: Any) -> dict[str, Any]:
+        return {"tool": tool, "character_id": self.ctx.character.character_id,
+                "speaker_name": self.ctx.character.display_name, "room_id": self.ctx.room_id, **extra}
+
+    async def _check_outside(self, call: ToolCall) -> None:
+        """ワークスペースの外を指すパスは、触る前に聞く。「このフォルダを常に許可」なら白リストへ（kernel が足す）。
+
+        開発者モード・許可したフォルダの中は聞かない。聞けない（CUI で答える人がいない）・断られたら F042。
+        秘密の場所は聞く前に止める（聞いても通さない）。
+        """
+        from .permissions import folder_of, inside
+
+        if self.ctx.developer_mode:
+            return
+        root = self.ctx.workspace.resolve()
+        for key in PATH_ARGS.get(call.name, ()):
+            val = call.args.get(key)
+            if not val:
+                continue
+            target = resolve_path(root, str(val))
+            if target == root or root in target.parents or inside(target, self._roots()) is not None:
+                continue
+            tool_path(root, str(val), anywhere=True)  # 秘密の場所・TTL の置き場なら F300 で止める
+            folder = target if key == "cwd" else folder_of(target)
+            if self.ctx.request_approval is None:
+                errors.minor("M040", "tools", call.name, str(val)[:120], "outside_workspace")
+                raise ToolError(f"F042 path_safety_failure: ワークスペースの外は触れない（{val}）")
+            payload = self._ask_payload("outside_path", op=PATH_OPS.get(call.name, "read"), via=call.name,
+                                        path=str(target), command=str(target), url=None,
+                                        always={"kind": "folder", "value": str(folder)})
+            if not await self.ctx.request_approval(payload):
+                errors.minor("M040", "tools", call.name, str(val)[:120], "outside_declined")
+                raise ToolError(f"F042 path_safety_failure: ワークスペースの外はユーザーが止めた（{val}）")
+            self.granted_dirs.append(folder)
 
     @property
     def specs(self) -> list[ToolSpec]:
@@ -481,6 +571,7 @@ class Toolbox:
             self.used_write_tool = True
             fn = self._tracked(call.name, fn)
         try:
+            await self._check_outside(call)
             pre = self._origin_before(call)
             result = fn(**call.args)
             if asyncio.iscoroutine(result):
@@ -541,7 +632,7 @@ class Toolbox:
     # ---- ファイル
 
     def _t_read_artifact(self, path: str, start_line: int | None = None, end_line: int | None = None) -> str:
-        p = tool_path(self.ctx.workspace, path)
+        p = self._p(path)
         if not p.is_file():
             raise ToolError(f"ファイルがない: {path}")
         lines = p.read_text(encoding="utf-8", errors="replace").splitlines()
@@ -551,14 +642,14 @@ class Toolbox:
         return _truncate(f"{_rel(self.ctx.workspace, p)} (L{s}-L{e} / {len(lines)}行)\n{body}", MAX_READ_CHARS)
 
     def _t_write_artifact(self, path: str, content: str) -> str:
-        p = tool_path(self.ctx.workspace, path)
+        p = self._p(path)
         p.parent.mkdir(parents=True, exist_ok=True)
         existed = p.exists()
         p.write_text(content, encoding="utf-8")
         return f"{'上書き' if existed else '作成'}した: {_rel(self.ctx.workspace, p)}（{len(content)} 文字）"
 
     def _t_edit_artifact(self, path: str, old: str, new: str) -> str:
-        p = tool_path(self.ctx.workspace, path)
+        p = self._p(path)
         if not p.is_file():
             raise ToolError(f"ファイルがない: {path}")
         text = p.read_text(encoding="utf-8")
@@ -571,7 +662,7 @@ class Toolbox:
         return f"置き換えた: {_rel(self.ctx.workspace, p)}"
 
     def _t_delete_artifact(self, path: str) -> str:
-        p = tool_path(self.ctx.workspace, path)
+        p = self._p(path)
         if not p.exists():
             raise ToolError(f"ファイルがない: {path}")
         if p.is_dir():
@@ -581,8 +672,8 @@ class Toolbox:
         return f"削除した: {rel}"
 
     def _t_move_artifact(self, path: str, new_path: str) -> str:
-        src = tool_path(self.ctx.workspace, path)
-        dst = tool_path(self.ctx.workspace, new_path)
+        src = self._p(path)
+        dst = self._p(new_path)
         if not src.exists():
             raise ToolError(f"移動元がない: {path}")
         if src.is_dir():
@@ -619,9 +710,12 @@ class Toolbox:
         return "\n".join(hits) if hits else "（該当なし）"
 
     async def _t_open_in_artifact(self, path: str, start_line: int | None = None, end_line: int | None = None) -> str:
-        p = tool_path(self.ctx.workspace, path)
+        p = self._p(path)
         if not p.exists():
             raise ToolError(f"ファイルがない: {path}")
+        root = self.ctx.workspace.resolve()
+        if p.resolve() != root and root not in p.resolve().parents:
+            raise ToolError("右の画面に開けるのはワークスペースの中だけ。外のファイルは read_artifact で読む")
         payload: dict[str, Any] = {"path": _rel(self.ctx.workspace, p)}
         if start_line:
             payload["range"] = {"start_line": int(start_line), "end_line": int(end_line or start_line)}
@@ -632,7 +726,7 @@ class Toolbox:
         return f"画面に開いた: {payload['path']}"
 
     def _t_view_image(self, path: str):
-        p = tool_path(self.ctx.workspace, path)
+        p = self._p(path)
         if not p.is_file():
             raise ToolError(f"ファイルがない: {path}")
         mime = IMAGE_TYPES.get(p.suffix.lower())
@@ -659,12 +753,12 @@ class Toolbox:
         from google import genai
         from google.genai import types
 
-        out = tool_path(self.ctx.workspace, path or f"images/{_time.strftime('%Y%m%d-%H%M%S')}.png")
+        out = self._p(path or f"images/{_time.strftime('%Y%m%d-%H%M%S')}.png")
         if out.suffix.lower() not in (".png", ".jpg", ".jpeg", ".webp"):
             out = out.with_suffix(".png")
         contents: list[Any] = [prompt]
         if source:
-            sp = tool_path(self.ctx.workspace, source)
+            sp = self._p(source)
             mime = IMAGE_TYPES.get(sp.suffix.lower())
             if not sp.is_file() or not mime:
                 raise ToolError(f"元にする画像が読めない: {source}")
@@ -741,6 +835,10 @@ class Toolbox:
 
     async def _browser_ask(self, tool: str, info: dict[str, Any], text: Optional[str] = None) -> None:
         """押す・入れる前に毎回聞く。deny・聞けない（CUI）・断られた・時間切れは止める。"""
+        from .permissions import site_allowed, site_of
+
+        if self.ctx.developer_mode or site_allowed(info.get("url"), self.ctx.browser_allow_sites):
+            return
         if self.ctx.browser_write_policy == "deny" or self.ctx.request_approval is None:
             errors.minor("M362", "tools", tool, str(info.get("url", "-"))[:120], "write_denied_by_policy")
             raise ToolError("ブラウザで押す・入れるのは設定で止めてある（読むだけ）")
@@ -753,6 +851,9 @@ class Toolbox:
         if text is not None:
             payload["text"] = text
             payload["command"] = text[:200]
+        site = site_of(info.get("url"))
+        if site:
+            payload["always"] = {"kind": "site", "value": site}
         if not await self.ctx.request_approval(payload):
             errors.minor("M362", "tools", tool, str(info.get("url", "-"))[:120], "user_declined")
             raise ToolError("ユーザーが止めた（押していない・入れていない）")
@@ -767,11 +868,27 @@ class Toolbox:
             if "://" not in u:
                 u = "https://" + u
             try:
-                u = web.check_url(u)
+                u = self._dev_url(u) if self.ctx.developer_mode else web.check_url(u)
             except web.WebError as exc:
                 raise ToolError(str(exc))
             r = await self._browser("open", url=u)
         return f"開いた: {r.get('title') or ''}\nURL: {r.get('url') or u}"
+
+    def _dev_url(self, url: str) -> str:
+        """開発者モードの browser_open：localhost（手元の開発サーバー）も開ける。ttl-core 自身のポートだけは開かない。"""
+        import urllib.parse
+
+        from . import web
+
+        parts = urllib.parse.urlsplit(url)
+        if parts.scheme not in ("http", "https") or not parts.hostname:
+            raise web.WebError("http:// か https:// の URL だけ開ける")
+        host = parts.hostname.lower()
+        local = host in ("localhost", "127.0.0.1", "::1", "0.0.0.0") or host.endswith(".localhost")
+        port = parts.port or (443 if parts.scheme == "https" else 80)
+        if local and self.ctx.core_port and port == self.ctx.core_port:
+            raise web.WebError("TTL 自身の口は開かない")
+        return url
 
     async def _t_browser_read(self, scope: str = "view") -> str:
         from .browser import format_page
@@ -830,7 +947,7 @@ class Toolbox:
         return any(fnmatch.fnmatch(head, pat) or fnmatch.fnmatch(command, pat) for pat in self.ctx.run_cmd_allowlist)
 
     @staticmethod
-    def is_read_only(command: str, workspace: Optional[Path] = None) -> bool:
+    def is_read_only(command: str, workspace: Optional[Path] = None, roots: Any = ()) -> bool:
         """読むだけのコマンドか。つなぎ（; && |）・リダイレクト・展開が1文字でもあれば違う扱い。
 
         workspace を渡すと、引数のパスがワークスペースの外（絶対パス・..・~・%VAR%）を指すものも違う扱い（聞く）。
@@ -843,13 +960,8 @@ class Toolbox:
             parts = shlex.split(command)
         except ValueError:
             return False
-        if workspace is not None:
-            try:  # 円記号を消さないように、パスの確かめは posix=False で割る
-                raw = [t.strip("\"'") for t in shlex.split(command, posix=False)[1:]]
-            except ValueError:
-                return False
-            if not all(_arg_inside(workspace, t) for t in raw):
-                return False
+        if workspace is not None and not args_inside(command, workspace, roots):
+            return False
         head = parts[0].lower()
         if head.endswith(".exe"):
             head = head[:-4]
@@ -859,33 +971,39 @@ class Toolbox:
         return head in READ_ONLY_COMMANDS
 
     async def _cmd_allowed(self, command: str, cwd: str) -> bool:
-        """allow_all：全部通す / allowlist：一覧だけ / ask：一覧にあれば通し、ほかはユーザーに聞く。
+        """開発者モード・allow_all：全部通す / allowlist：一覧だけ / ask：一覧にあれば通し、ほかはユーザーに聞く。
 
+        一覧（白リスト）のプログラムでも、引数がワークスペース（と許可したフォルダ）の外を指していたら聞く。
         秘密の場所（.env・.git など）が出てくるコマンドは、どの設定でも聞く（聞けない CUI では断る）。
+        聞く時は「（プログラム名）を常に許可」も出す（シェル・インタプリタ・つなぎの入ったコマンドは出さない）。
         """
+        from .permissions import program_of
+
         policy = self.ctx.run_cmd_policy
         secret = secret_guard.command_mentions_secret(command)
+        inside_ws = args_inside(command, self.ctx.workspace, self._roots())
         if secret:
             errors.minor("M303", "tools", "run_cmd", command[:120], f"secret:{secret}")
-        elif policy == "allow_all":
+        elif self.ctx.developer_mode or policy == "allow_all":
             return True
-        elif self._in_allowlist(command):
+        elif self._in_allowlist(command) and inside_ws:
             return True
-        elif policy == "ask" and self.ctx.run_cmd_read_only_auto and self.is_read_only(command, self.ctx.workspace):
+        elif policy == "ask" and self.ctx.run_cmd_read_only_auto and self.is_read_only(
+                command, self.ctx.workspace, self._roots()):
             return True
-        if (policy == "ask" or secret) and self.ctx.request_approval is not None:
-            payload = {
-                "tool": "run_cmd", "command": command, "cwd": cwd,
-                "character_id": self.ctx.character.character_id,
-                "speaker_name": self.ctx.character.display_name, "room_id": self.ctx.room_id,
-            }
+        if (policy == "ask" or secret or not inside_ws) and self.ctx.request_approval is not None:
+            payload = self._ask_payload("run_cmd", command=command, cwd=cwd)
             if secret:
                 payload["secret"] = secret
+            else:
+                prog = program_of(command)
+                if prog and inside_ws:
+                    payload["always"] = {"kind": "program", "value": prog}
             return await self.ctx.request_approval(payload)
         return False
 
     async def _t_run_cmd(self, command: str, cwd: str | None = None, timeout_sec: int | None = None) -> str:
-        wd = tool_path(self.ctx.workspace, cwd or ".")
+        wd = self._p(cwd or ".")
         if not await self._cmd_allowed(command, _rel(self.ctx.workspace, wd) or "."):
             if self.ctx.run_cmd_policy == "ask" or secret_guard.command_mentions_secret(command):
                 raise ToolError(f"ユーザーが実行を断った（または返事がなかった）: {command}")

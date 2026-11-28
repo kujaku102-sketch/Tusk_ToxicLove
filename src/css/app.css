@@ -804,3 +804,16 @@ dialog.merge-dlg[open] { display: flex; flex-direction: column; }
 .rail-btn.browser.on { color: #fff; }
 .rail-btn.browser.on::after { content: ""; position: absolute; right: 7px; bottom: 7px; width: 7px; height: 7px; border-radius: 50%; background: var(--talk-accent); }
 .rail-btn.browser.hands-off::after { background: var(--ui-danger); }
+
+/* 許可：「〜を常に許可」・白リスト・開発者モード */
+#dlg-approval .always { display: inline-flex; align-items: center; gap: 6px; }
+#dlg-approval .always .ic { width: 14px; height: 14px; }
+#dlg-approval.outside .cmd { font-size: 12px; word-break: break-all; white-space: pre-wrap; }
+.allow-list li { padding: 5px 6px; }
+.allow-list li .mono { color: var(--ui-text, inherit); }
+[data-pane="cmd"] > .switch.dev { float: right; }
+html[data-dev] [data-pane="cmd"] > .switch.dev input:checked + span { background: var(--ui-danger); color: #fff; }
+.rail-btn .dev-mark { display: none; }
+html[data-dev] #btn-settings { position: relative; color: var(--ui-danger); }
+html[data-dev] .rail-btn .dev-mark { display: block; position: absolute; right: 2px; bottom: 2px; padding: 0 3px; border-radius: 4px;
+  font-size: 8px; line-height: 12px; font-weight: 700; letter-spacing: .3px; background: var(--ui-danger); color: #fff; pointer-events: none; }

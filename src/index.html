@@ -100,7 +100,7 @@
     <button id="btn-palette" class="rail-btn" title="コマンド（Ctrl+Shift+P）"><svg class="ic"><use href="#i-command"/></svg></button>
     <button id="btn-sync" class="rail-btn sync" title="同期先"><svg class="ic"><use href="#i-cloud"/></svg><b id="sync-count"></b></button>
     <button id="btn-chars" class="rail-btn" title="キャラ"><svg class="ic"><use href="#i-users"/></svg></button>
-    <button id="btn-settings" class="rail-btn" title="設定"><svg class="ic"><use href="#i-gear"/></svg></button>
+    <button id="btn-settings" class="rail-btn" title="設定"><svg class="ic"><use href="#i-gear"/></svg><b class="dev-mark" title="開発者モード">DEV</b></button>
   </nav>
 
   <aside class="roomlist">
@@ -415,12 +415,15 @@
         </div>
       </div>
       <div data-pane="cmd" hidden>
+        <label class="switch dev" title="開発者モード（全部許可。鍵・.env だけは守る）"><input type="checkbox" id="c-dev"><span><svg class="ic"><use href="#i-code"/></svg></span></label>
         <div class="seg" title="run_cmd">
           <label title="全部実行"><input type="radio" name="c-policy" value="allow_all"><span><svg class="ic"><use href="#i-unlock"/></svg></span></label>
           <label title="毎回聞く（allowlist は聞かない）"><input type="radio" name="c-policy" value="ask"><span><svg class="ic"><use href="#i-help"/></svg></span></label>
           <label title="allowlist だけ"><input type="radio" name="c-policy" value="allowlist"><span><svg class="ic"><use href="#i-lock"/></svg></span></label>
         </div>
-        <textarea id="c-allow" class="mono" rows="5" placeholder="git status&#10;npm test" title="allowlist（1行1つ、* が使える）"></textarea>
+        <textarea id="c-allow" class="mono" rows="5" placeholder="git status&#10;npm test" title="常に許可するプログラム（1行1つ、* が使える）"></textarea>
+        <ul id="c-sites" class="kv-list allow-list" title="常に許可するサイト"></ul>
+        <ul id="c-dirs" class="kv-list allow-list" title="常に許可するフォルダ（ワークスペースの外）"></ul>
         <div class="row">
           <label class="num wide" title="コマンドの時間切れ（秒）"><svg class="ic"><use href="#i-terminal"/></svg><input type="number" id="c-timeout" min="5" max="3600"><small>s</small></label>
           <label class="num wide" title="確認の時間切れ（秒）"><svg class="ic"><use href="#i-clock"/></svg><input type="number" id="c-ask" min="10" max="3600"><small>s</small></label>
@@ -477,7 +480,7 @@
   </div>
 </dialog>
 
-<!-- run_cmd の実行前確認（tools.run_cmd.policy = ask の時） -->
+<!-- 実行前確認（run_cmd・ブラウザで押す/入れる・ワークスペースの外）。「〜を常に許可」で白リストへ -->
 <dialog id="dlg-approval">
   <h3 id="ap-title">コマンド実行する？</h3>
   <div id="ap-who" class="ap-who"></div>
@@ -487,6 +490,7 @@
   <div class="ap-bar"><i id="ap-bar"></i></div>
   <div class="dlg-btns">
     <button id="ap-no" class="plain">キャンセル</button>
+    <button id="ap-always" class="plain always" hidden></button>
     <button id="ap-yes" class="primary">実行</button>
   </div>
 </dialog>
