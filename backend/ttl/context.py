@@ -297,7 +297,9 @@ class SessionStore:
                 out.append(SessionTurn(user_text="\n".join(pending), assistant_text=text, meta={"hydrated": "room"}))
                 pending = []
             else:
-                pending.append(f"{m.get('name') or m.get('speaker')}: {text}" if group else text)
+                from .split_reply import one_line  # 他のキャラの連投は「名前: 発言」の1行に
+
+                pending.append(f"{m.get('name') or m.get('speaker')}: {one_line(text)}" if group else text)
         if pending:
             out.append(SessionTurn(user_text="\n".join(pending), assistant_text="", meta={"hydrated": "room"}))
         return out
@@ -526,7 +528,9 @@ class ContextAssembler:
                 parts.append(note.strip())
         # SessionStore がまだ空（起動直後・蒸留直後）の時だけ、ルーム履歴の直近スナップショットを補う
         if recent and not has_store_history:
-            lines = [f"{m.get('name', m.get('speaker'))}: {m.get('text', '')}" for m in recent]
+            from .split_reply import one_line  # 連投の吹き出しは1行に
+
+            lines = [f"{m.get('name', m.get('speaker'))}: {one_line(m.get('text', ''))}" for m in recent]
             parts.append("# このルームの直近の会話\n" + "\n".join(lines))
         return _join(parts)
 

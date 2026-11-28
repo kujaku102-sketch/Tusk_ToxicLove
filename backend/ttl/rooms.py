@@ -25,7 +25,8 @@ PURPOSES = ("chat", "work", "custom")
 MODELS = ("chat", "work", "auto")
 ORDERS = ("member_order", "random", "mentioned_first")
 # room.update で変えられる項目。個チャは名前とメンバーを変えない（キャラの個室なので）
-GROUP_FIELDS = ("display_name", "members", "purpose", "model", "order", "a2a", "talk_screen", "workspace", "icon")
+GROUP_FIELDS = ("display_name", "members", "purpose", "model", "order", "a2a", "talk_screen", "workspace", "icon",
+                "split_reply")
 PRIVATE_FIELDS = ("purpose", "model", "order", "talk_screen", "workspace")
 HISTORY_KEEP = 500
 
@@ -43,6 +44,7 @@ class Room:
     talk_screen: Optional[str] = None
     workspace: str = "default"
     icon: Optional[str] = None
+    split_reply: Optional[bool] = None  # 返事を吹き出しに分けるか（グループだけ。None はキャラ・全体の設定のまま）
 
     def to_json(self) -> dict[str, Any]:
         return {
@@ -58,6 +60,7 @@ class Room:
             **({"a2a": self.a2a} if self.a2a else {}),
             "talk_screen": self.talk_screen or "vanilla",
             "workspace": self.workspace,
+            **({"split_reply": self.split_reply} if self.split_reply is not None else {}),
         }
 
 
@@ -94,6 +97,8 @@ def _apply(room: Room, changes: dict[str, Any], known: Optional[set[str]]) -> No
             v = str(v) if v else None
         elif k == "workspace":
             v = str(v or "default")
+        elif k == "split_reply":
+            v = None if v is None else bool(v)
         setattr(room, k, v)
     if room.purpose != "custom":
         room.model = "chat"
@@ -152,6 +157,7 @@ class RoomStore:
                     talk_screen=data.get("talk_screen", "vanilla"),
                     workspace=data.get("workspace", "default"),
                     icon=data.get("icon"),
+                    split_reply=None if data.get("split_reply") is None else bool(data.get("split_reply")),
                 )
                 if room.purpose not in PURPOSES:
                     raise ValueError(f"purpose={room.purpose}")

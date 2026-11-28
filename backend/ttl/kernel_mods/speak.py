@@ -8,7 +8,7 @@ import time
 import uuid
 from typing import TYPE_CHECKING, Any, Optional
 
-from .. import affection, context, errors, memory, turn_meta
+from .. import affection, context, errors, memory, split_reply, turn_meta
 from .. import reminders as reminders_mod
 from ..adapters import ToolResult
 from ..characters import Character
@@ -119,6 +119,10 @@ class SpeakOps:
             who = memory.target_person(char) if room.kind == "private" else f"グループ「{room.display_name}」"
             note = turn_meta.state_note(pre, scope="PRIVATE_CORE" if private else "PUBLIC_SAFE", target=who)
             tone = "\n".join(p for p in (tone, note) if p)
+        # 吹き出しの連投（TTL だけ。人格には書かない）：毎ターン発言の直前に一言添えて、表面ログの整形で分ける
+        split_on = split_reply.enabled(self.settings, char.character_id, room, kind)
+        if split_on:
+            tone = "\n".join(p for p in (tone, split_reply.note(self.settings)) if p)
         prompt = "\n\n".join(p for p in (hint_block, tone, *ext_before_notes, heard, sound_note) if p)
         images = (turn.images if fresh else []) + sound + ext_before_images or None
         ext_ctx = {"room_id": room.room_id, "speaker": char.character_id}
@@ -182,6 +186,9 @@ class SpeakOps:
             on_emotion=lambda e: memory.save_voice_emotion(char, e),
             on_state_delta=lambda d: memory.apply_state_deltas(char, d),
             affection_tags=affection.enabled(char.meta, self._template_meta(char.character_id)),
+            split_reply=split_on,
+            max_bubbles=split_reply.limits(self.settings)[0],
+            bubble_sentences=split_reply.limits(self.settings)[1],
         )
         self.surface.write({"type": "turn_start", "room_id": room.room_id, "turn_id": turn_id,
                             "speaker": char.character_id, "speaker_name": char.display_name})
@@ -232,6 +239,8 @@ class SpeakOps:
                     results = [await toolbox.run(c) for c in calls]
                     if toolbox.used_write_tool and room.purpose == "custom" and room.model == "auto":
                         self.work_sticky[room.room_id] = True
+                if split_on:
+                    put(tmf.feed("\n\n"))  # ツールの前後で言ったことは別の吹き出しに
                 turn_tool_rounds.append((
                     [{"call_id": c.call_id, "name": c.name, "args": dict(c.args or {})} for c in calls],
                     [{"call_id": r.call_id, "name": r.name, "content": r.content, "is_error": r.is_error} for r in results],

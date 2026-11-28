@@ -86,6 +86,7 @@ async function openRoomSettings() {
   try { defaults = (await Core.call("settings.get", { key: "router.a2a" })) || {}; } catch (_) { /* 既定値で */ }
   f.elements.a2a.checked = a2a.enabled != null ? a2a.enabled : defaults.enabled !== false;
   f.elements.max_hops.value = a2a.max_hops != null ? a2a.max_hops : (defaults.max_hops != null ? defaults.max_hops : 4);
+  f.elements.split_reply.value = r.split_reply == null ? "" : (r.split_reply ? "on" : "off");
   // トーク画面
   rs.screen = talkScreenName(r.talk_screen);
   const sw = $("rs-screens");
@@ -130,6 +131,7 @@ async function saveRoomSettings(ev) {
     changes.members = [...$("rs-members").querySelectorAll(".mtoggle.on")].map((b) => b.dataset.id);
     changes.order = f.order.value || null;
     changes.a2a = { enabled: f.a2a.checked, max_hops: Number(f.max_hops.value) || 0 };
+    changes.split_reply = f.split_reply.value === "" ? null : f.split_reply.value === "on";
   } else if (talkScreenName(r.talk_screen) === rs.screen) {
     delete changes.talk_screen;
   }
@@ -353,7 +355,8 @@ function syncPills() {
   const c = ceChar();
   if (!c) return;
   const hb = c.heartbeat || { enabled: false, preset: "normal" };
-  const on = { memory_git: !!c.memory_git, heartbeat: !!hb.enabled, affection: !!c.affection };
+  const on = { memory_git: !!c.memory_git, heartbeat: !!hb.enabled, affection: !!c.affection,
+               split_reply: c.split_reply !== false };
   for (const p of document.querySelectorAll("#form-char-edit .ce-pill")) {
     p.classList.toggle("on", on[p.dataset.k]);
     p.classList.remove("busy");
@@ -372,6 +375,7 @@ async function togglePill(p, ev) {
   try {
     if (k === "memory_git") await Core.call("character.memory_git", { character_id: c.character_id, on: !c.memory_git });
     if (k === "affection") await Core.call("character.affection", { character_id: c.character_id, on: !c.affection });
+    if (k === "split_reply") await Core.call("character.split_reply", { character_id: c.character_id, on: c.split_reply === false });
     if (k === "heartbeat") {
       const hb = c.heartbeat || { enabled: false, preset: "normal" };
       const args = ev && ev.type === "contextmenu"

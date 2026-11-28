@@ -27,6 +27,9 @@ DEFAULTS: dict[str, Any] = {
         "tool_compress_age": 2,
         "debug_dump": False,
     },
+    # 返事を短い吹き出しに分けて連投する（split_reply.py、TTL だけ）。max_bubbles：1発言の吹き出しの上限、
+    # sentences：空行が無くてもこの数の文で次の吹き出しへ。off_characters：分けないキャラ。グループは部屋の設定が勝つ
+    "chat": {"split_reply": {"enabled": True, "max_bubbles": 4, "sentences": 2, "off_characters": []}},
     # 1回の発言でツールを呼べる往復の数。雑談も作業も同じ（違いはモデルの強さだけ）
     "agent": {"max_steps": {"chat": 24, "work": 24}},
     "tools": {
