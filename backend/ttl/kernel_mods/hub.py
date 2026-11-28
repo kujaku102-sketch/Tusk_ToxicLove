@@ -1,7 +1,10 @@
-"""カーネルのモジュール：中立ハブとサバスちゃん（neutral_hub.py、docs/spec/13_neutral_hub.md）。self は Kernel。
+"""カーネルのモジュール：中立ハブとサバスちゃん v2（neutral_hub.py、docs/spec/13_neutral_hub.md）。self は Kernel。
 
-時計（kernel._clock_loop）から neutral_hub.interval_min ごとに hub_crawl を呼ぶ。Heartbeat が鳴る時は
-hub_seed_for でまだ使っていないシードを1枚もらう。画面には sabbath.status（絵の種類と20字の吹き出し）を送る。
+* 専用クロック（kernel._sabbath_loop）から neutral_hub.interval_min ごとに hub_crawl を呼ぶ。
+* 収集ソース：chat / inbox / trend(RSS) / browser（内蔵ブラウザ流し読み）/ github（認証済みリポ流し見）。
+* 性能解放モード（powerup）：キャラ用ツール（sabbath_sticky / sabbath_research）や
+  サバスちゃん命令ハブ（hub.command）の実行中だけ本物の powerup 演出＋実況を発火する。
+* シード注入：Heartbeat に加え、久々の会話（コールドスタート）でも未消費シードを1枚添える。
 """
 
 from __future__ import annotations
@@ -17,6 +20,7 @@ from .. import errors
 class HubOps:
     _hub_lock: Optional[asyncio.Lock] = None
     _hub_last: dict[str, Any] = {}
+    _hub_log: Optional[list[dict[str, Any]]] = None
 
     @property
     def hub(self) -> Any:
@@ -28,6 +32,17 @@ class HubOps:
             store.ensure()
         return store
 
+    def _log_list(self) -> list[dict[str, Any]]:
+        if self._hub_log is None:
+            self._hub_log = []
+        return self._hub_log
+
+    def _push_hub_log(self, user_text: str, reply: str, action: str) -> None:
+        rows = self._log_list()
+        rows.append({"ts": int(time.time()), "action": action, "input": user_text[:120], "reply": reply[:400]})
+        if len(rows) > 12:
+            del rows[:-12]
+
     def hub_enabled(self) -> bool:
         return bool(self.settings.get("neutral_hub.enabled", True))
 
@@ -37,19 +52,58 @@ class HubOps:
         self._hub_last = {"state": state, "text": text or LINES.get(state, ""), "at": int(time.time()), **extra}
         self.emit("sabbath.status", dict(self._hub_last))
 
+    def _github_repos(self) -> list[str]:
+        """設定の github_repos ＋（ON なら）memory_sync.json に登録済みの GitHub リポ。"""
+        from .. import memtargets
+
+        repos: list[str] = []
+        for raw in (self.settings.get("neutral_hub.github_repos") or []):
+            p = memtargets.parse_repo(str(raw))
+            if p:
+                slug = f"{p[0]}/{p[1]}"
+                if slug not in repos:
+                    repos.append(slug)
+        if self.settings.get("neutral_hub.github_from_memory_sync", True):
+            try:
+                cfg = memtargets.load_config(self.paths.user_data)
+                for sec in ("characters", "groups"):
+                    for t in (cfg.get(sec) or {}).values():
+                        if isinstance(t, dict) and t.get("provider") == "github" and t.get("enabled", True) is not False:
+                            p = memtargets.parse_repo(str(t.get("repo") or ""))
+                            if p:
+                                slug = f"{p[0]}/{p[1]}"
+                                if slug not in repos:
+                                    repos.append(slug)
+            except Exception:
+                pass
+        return repos
+
     def hub_status(self) -> dict[str, Any]:
         from ..neutral_hub import pick_adapter
 
         seeds = self.hub.seeds()
+        stickies = self.hub.stickies()
         st = self.hub.state()
         adapter = pick_adapter(str(self.settings.get("neutral_hub.adapter", "auto") or "auto"))
         last = dict(self._hub_last) or {"state": "sleep" if not self.hub_enabled() else "idle", "text": ""}
         if not self.hub_enabled():
             last = {"state": "sleep", "text": ""}
-        return {"enabled": self.hub_enabled(), "adapter": adapter, "model": self._hub_model(adapter),
-                "count": len(seeds), "last_crawl": st.get("last_crawl"), "sabbath": last,
-                "inbox": str(self.hub.inbox), "feeds": list(self.settings.get("neutral_hub.feeds", []) or []),
-                "seeds": list(reversed(seeds[-20:]))}
+        return {
+            "enabled": self.hub_enabled(),
+            "adapter": adapter,
+            "model": self._hub_model(adapter),
+            "count": len(seeds),
+            "last_crawl": st.get("last_crawl"),
+            "sabbath": last,
+            "inbox": str(self.hub.inbox),
+            "feeds": list(self.settings.get("neutral_hub.feeds", []) or []),
+            "browser_urls": list(self.settings.get("neutral_hub.browser_urls", []) or []),
+            "github_repos": list(self.settings.get("neutral_hub.github_repos", []) or []),
+            "effective_github_repos": self._github_repos(),
+            "seeds": list(reversed(seeds[-20:])),
+            "stickies": list(reversed(stickies[-20:])),
+            "log": list(self._log_list()[-10:]),
+        }
 
     def _hub_model(self, adapter: Optional[str]) -> Optional[str]:
         from ..neutral_hub import DEFAULT_MODELS
@@ -59,7 +113,7 @@ class HubOps:
         return self.settings.get("neutral_hub.model") or DEFAULT_MODELS.get(adapter, "mock")
 
     async def hub_tick(self, now: Optional[float] = None) -> int:
-        """時計から：neutral_hub.interval_min ごとに巡回。止まっている時・自動の上限を超えた時はしない。"""
+        """サバスちゃん専用クロックから：neutral_hub.interval_min ごとに巡回。"""
         if not self.hub_enabled() or self.auto_over_limit("neutral_hub"):
             return 0
         now = now or time.time()
@@ -71,8 +125,14 @@ class HubOps:
         res = await self.hub_crawl(reason="timer", now=now)
         return len(res.get("added") or [])
 
-    async def hub_crawl(self, *, reason: str = "manual", now: Optional[float] = None) -> dict[str, Any]:
-        """材料を集めて、新しい物があればモデルに1回だけ頼んでシードにする。"""
+    async def hub_crawl(
+        self,
+        *,
+        reason: str = "manual",
+        now: Optional[float] = None,
+        github_api: Optional[Any] = None,
+    ) -> dict[str, Any]:
+        """材料（chat / inbox / trend / browser / github）を集めて、新着があれば軽量モデルに1回だけ頼んでシード化する。"""
         from .. import neutral_hub as nh
         from ..adapters import SessionSpec, one_shot
 
@@ -86,11 +146,12 @@ class HubOps:
             sources = {k: bool(v) for k, v in (self.settings.get("neutral_hub.sources") or {}).items()}
             self._sabbath("peek")
             blocks: list[tuple[str, str]] = []
+            chat_origin: Optional[str] = None
             next_chat = float(st.get("chat_since") or 0)
             if not next_chat:
                 next_chat = now - 24 * 3600  # 初めては直近1日だけ
             if sources.get("chat", True):
-                body, next_chat = nh.gather_chat(self.rooms, next_chat, now=now)
+                body, next_chat, chat_origin = nh.gather_chat_with_origin(self.rooms, next_chat, now=now)
                 if body:
                     blocks.append(("chat", nh.mask(body)))
             inbox_files = []
@@ -99,15 +160,37 @@ class HubOps:
                     inbox_files.append(p)
                     if body:
                         blocks.append(("inbox", nh.mask(body)))
-            seen = dict(st.get("feeds_seen") or {})
+            seen_feeds = dict(st.get("feeds_seen") or {})
             feeds = [str(u) for u in (self.settings.get("neutral_hub.feeds") or []) if str(u).strip()]
             if sources.get("trend", True) and feeds:
-                body, seen = await asyncio.to_thread(nh.gather_trend, feeds, seen)
+                body, seen_feeds = await asyncio.to_thread(nh.gather_trend, feeds, seen_feeds)
                 if body:
                     blocks.append(("trend", nh.mask(body)))
 
+            seen_gh = dict(st.get("github_seen") or {})
+            gh_repos = self._github_repos()
+            if sources.get("github", True) and gh_repos:
+                body, seen_gh = await asyncio.to_thread(nh.gather_github, gh_repos, seen_gh, api=github_api)
+                if body:
+                    blocks.append(("github", nh.mask(body)))
+
+            seen_br = dict(st.get("browser_seen") or {})
+            br_urls = list(self.settings.get("neutral_hub.browser_urls") or [])
+            if sources.get("browser", True) and br_urls and getattr(self, "browser", None) is not None:
+                pub_b, priv_b, seen_br = await nh.gather_browser(self.browser, br_urls, seen_br)
+                if pub_b:
+                    blocks.append(("browser", nh.mask(pub_b)))
+                if priv_b:
+                    blocks.append(("browser_private", nh.mask(priv_b)))
+
             def advance() -> None:
-                st.update({"last_crawl": int(now), "chat_since": next_chat, "feeds_seen": seen})
+                st.update({
+                    "last_crawl": int(now),
+                    "chat_since": next_chat,
+                    "feeds_seen": seen_feeds,
+                    "github_seen": seen_gh,
+                    "browser_seen": seen_br,
+                })
                 self.hub.save_state(st)
                 done = self.hub.inbox / "done"
                 for p in inbox_files:
@@ -135,6 +218,10 @@ class HubOps:
                                    cache_key="neutral_hub")
                 raw = await one_shot(adapter, spec, nh.build_prompt(blocks))
                 cards, report = nh.parse_cards(raw, {s for s, _ in blocks}, limit)
+                if chat_origin:
+                    for c in cards:
+                        if c.get("source") == "chat":
+                            c["origin_room"] = chat_origin
             except errors.TTLError as exc:
                 errors.minor("M370", "neutral_hub", "crawl", adapter_id, f"{exc.code}:{exc.reason}"[:200])
                 self._sabbath("sleep", nh.LINES["fail"])
@@ -152,8 +239,212 @@ class HubOps:
                 self._sabbath("idle", report or nh.LINES["idle"])
             return {"added": added, "report": report}
 
+    # ------------------------------------------------------------------ 性能解放モード（タスク付箋・下調べ・命令ハブ）
+
+    def hub_sticky_add(self, text: str, *, owner: str = "user") -> dict[str, Any]:
+        from ..neutral_hub import LINES
+
+        self._sabbath("powerup", LINES["sticky"])
+        item = self.hub.add_sticky(text, owner=owner)
+        self.emit("hub.stickies", {"stickies": list(reversed(self.hub.stickies()[-20:]))})
+        self._sabbath("happy", LINES["sticky"])
+        return item
+
+    def hub_sticky_done(self, target: str) -> Optional[dict[str, Any]]:
+        from ..neutral_hub import LINES
+
+        hit = self.hub.complete_sticky(target)
+        if hit is not None:
+            self.emit("hub.stickies", {"stickies": list(reversed(self.hub.stickies()[-20:]))})
+            self._sabbath("happy", LINES["done"])
+        return hit
+
+    def hub_sticky_remove(self, sticky_id: str) -> bool:
+        ok = self.hub.remove_sticky(sticky_id)
+        if ok:
+            self.emit("hub.stickies", {"stickies": list(reversed(self.hub.stickies()[-20:]))})
+        return ok
+
+    def hub_sticky_tool(self, action: str, *, text: str = "", target: str = "", owner: str = "char") -> str:
+        act = str(action or "list").strip().lower()
+        if act == "add":
+            item = self.hub_sticky_add(text, owner=owner)
+            return f"タスク付箋を貼った: [{item['id']}] {item['text']}"
+        if act in ("done", "complete", "remove"):
+            hit = self.hub_sticky_done(target or text)
+            if hit is None:
+                return f"該当する未完了の付箋が見つからなかった: {target or text}"
+            return f"付箋を完了にした: [{hit['id']}] {hit['text']}"
+        rows = self.hub.stickies()
+        if not rows:
+            return "いま貼ってあるタスク付箋はないよ。"
+        return "\n".join(f"- [{x['id']}] {x['text']} (by {x.get('owner', 'user')})" for x in rows)
+
+    async def hub_research(
+        self,
+        query: str,
+        *,
+        url: str = "",
+        save_seed: bool = False,
+        owner: str = "user",
+    ) -> dict[str, Any]:
+        """性能解放モード：サバスちゃんが内蔵ブラウザまたは Web 検索／取得で下調べし、要点レポートを返す。"""
+        from .. import neutral_hub as nh
+        from .. import web as web_mod
+        from ..adapters import SessionSpec, one_shot
+
+        q = " ".join(str(query or "").split()).strip()
+        u = str(url or "").strip()
+        if not q and not u:
+            raise ValueError("調べる内容か URL を指定して")
+
+        self._sabbath("powerup", nh.LINES["research"])
+        gathered: list[str] = []
+        source_url = u
+
+        # 1) URL 指定がある時：内蔵ブラウザが使えればブラウザ、無ければ web_fetch
+        if u.startswith(("http://", "https://")):
+            if getattr(self, "browser", None) is not None and self.browser.available:
+                try:
+                    await self.browser.call("open", {"url": u}, who=nh.SABBATH_WHO, timeout=25.0)
+                    page = await self.browser.call("read", {"scope": "view"}, who=nh.SABBATH_WHO, timeout=20.0)
+                    gathered.append(f"URL: {page.get('url', u)}\nタイトル: {page.get('title', '')}\n{str(page.get('text') or '')[:3500]}")
+                except Exception:
+                    pass
+            if not gathered:
+                try:
+                    fetched = await asyncio.to_thread(web_mod.fetch, u, max_chars=4000)
+                    gathered.append(f"URL: {u}\n{fetched}")
+                except Exception as exc:
+                    gathered.append(f"URL 取得失敗 ({u}): {exc}")
+
+        # 2) クエリ検索（Web が有効な時）
+        if q and not gathered and self.settings.get("tools.web.enabled", True):
+            try:
+                backend = str(self.settings.get("tools.web.search", "auto"))
+                model = self.settings.get("tools.web.search_model")
+                text = await web_mod.search(q, backend=backend, model=model)
+                gathered.append(f"検索結果:\n{text[:3500]}".strip())
+            except Exception as exc:
+                gathered.append(f"Web 検索できず: {exc}")
+
+        material = nh.mask("\n\n".join(gathered)) if gathered else f"質問: {q}"
+        adapter_id = nh.pick_adapter(str(self.settings.get("neutral_hub.adapter", "auto") or "auto"))
+        summary = material[:600]
+        if adapter_id is not None:
+            try:
+                adapter = self.adapters.get(adapter_id)
+                spec = SessionSpec(
+                    model=self._hub_model(adapter_id) or "",
+                    model_kind="work",
+                    system_context=nh.RESEARCH_SYSTEM,
+                    cache_key="neutral_hub_research",
+                )
+                prompt = f"依頼: {q or u}\n\n収集データ:\n{material[:6000]}"
+                summary = (await one_shot(adapter, spec, prompt)).strip() or summary
+            except Exception as exc:
+                errors.minor("M371", "neutral_hub", "research", adapter_id, repr(exc)[:160])
+
+        seed = None
+        if save_seed and summary:
+            src = "browser" if u else "trend"
+            added = self.hub.add([{
+                "source": src,
+                "topic": (q or u)[:40],
+                "summary": nh.mask(summary)[:380],
+                "tags": ["下調べ", owner],
+            }])
+            if added:
+                seed = added[0]
+                self.emit("hub.seeds", {"added": [seed["id"]]})
+
+        self._sabbath("happy", nh.LINES["done"])
+        return {"query": q, "url": source_url, "summary": summary, "seed": seed}
+
+    async def hub_command(self, text: str) -> dict[str, Any]:
+        """サバスちゃん命令ハブ UI からの直接命令を解釈・実行する。"""
+        from .. import memtargets
+        from .. import neutral_hub as nh
+        from ..adapters import SessionSpec, one_shot
+
+        raw_in = str(text or "").strip()
+        if not raw_in:
+            return {"ok": False, "action": "reply", "reply": "命令を入力してね！"}
+
+        cmd = nh.parse_command_fast(raw_in)
+        if cmd is None:
+            adapter_id = nh.pick_adapter(str(self.settings.get("neutral_hub.adapter", "auto") or "auto"))
+            if adapter_id is None:
+                cmd = {"action": "reply", "reply": "API キーが無いから自由文は読めないよ。定型コマンド（巡回 / 付箋: ... / 調べて ...）を使ってね。"}
+            else:
+                self._sabbath("powerup", nh.LINES["powerup"])
+                try:
+                    adapter = self.adapters.get(adapter_id)
+                    spec = SessionSpec(model=self._hub_model(adapter_id) or "", model_kind="work",
+                                       system_context=nh.COMMAND_SYSTEM, cache_key="neutral_hub_cmd")
+                    out = await one_shot(adapter, spec, raw_in)
+                    cmd = nh.parse_command_json(out)
+                except Exception as exc:
+                    errors.minor("M371", "neutral_hub", "command", adapter_id, repr(exc)[:160])
+                    cmd = {"action": "reply", "reply": f"うまく解釈できなかった: {exc}"}
+
+        action = str(cmd.get("action") or "reply").strip().lower()
+        reply = ""
+        extra: dict[str, Any] = {}
+
+        if action == "crawl":
+            res = await self.hub_crawl(reason="command")
+            n = len(res.get("added") or [])
+            reply = f"巡回したよ！新しいシード {n} 枚。" if n else f"巡回したけど新着はなかったよ（{res.get('skipped') or 'up_to_date'}）。"
+            extra["crawl"] = res
+        elif action == "sticky_add":
+            body = str(cmd.get("text") or raw_in).strip()
+            item = self.hub_sticky_add(body, owner="user")
+            reply = f"付箋を貼ったよ: {item['text']}"
+            extra["sticky"] = item
+        elif action == "sticky_done":
+            target = str(cmd.get("target") or cmd.get("text") or "").strip()
+            hit = self.hub_sticky_done(target)
+            reply = f"付箋を完了にしたよ: {hit['text']}" if hit else f"一致する付箋が見つからなかったよ: {target}"
+            extra["sticky"] = hit
+        elif action == "add_repo":
+            parsed = memtargets.parse_repo(str(cmd.get("repo") or ""))
+            if not parsed:
+                reply = "リポ名の形式は owner/repo にしてね。"
+            else:
+                slug = f"{parsed[0]}/{parsed[1]}"
+                repos = list(self.settings.get("neutral_hub.github_repos") or [])
+                if slug not in repos:
+                    repos.append(slug)
+                    self.settings.set("neutral_hub.github_repos", repos)
+                self._sabbath("happy", nh.LINES["done"])
+                reply = f"GitHub 流し見対象に {slug} を追加したよ。"
+        elif action == "add_url":
+            u = str(cmd.get("url") or "").strip()
+            if not u.startswith(("http://", "https://")):
+                reply = "URL は http:// か https:// で始めてね。"
+            else:
+                urls = list(self.settings.get("neutral_hub.browser_urls") or [])
+                entry: Any = {"url": u, "private": True} if cmd.get("private") else u
+                urls.append(entry)
+                self.settings.set("neutral_hub.browser_urls", urls)
+                self._sabbath("happy", nh.LINES["done"])
+                reply = f"ブラウザ巡回リストに追加したよ: {u}"
+        elif action == "research":
+            res = await self.hub_research(str(cmd.get("query") or raw_in), url=str(cmd.get("url") or ""), save_seed=True, owner="user")
+            reply = res["summary"]
+            extra["research"] = res
+        else:
+            reply = str(cmd.get("reply") or "了解！").strip()
+            self._sabbath("happy", str(cmd.get("report") or nh.LINES["done"])[:20])
+
+        self._push_hub_log(raw_in, reply, action)
+        return {"ok": True, "action": action, "reply": reply, **extra}
+
+    # ------------------------------------------------------------------ シード供給（Heartbeat ＋ 久々の会話）
+
     def hub_seed_for(self, char: Any, state: dict[str, Any], rng: Optional[random.Random] = None,
-                     mode: Optional[str] = None) -> Optional[dict[str, str]]:
+                     mode: Optional[str] = None, *, exclude_recent_room: Optional[str] = None) -> Optional[dict[str, str]]:
         """Heartbeat が鳴る時：まだ使っていないシードを inject_prob の確率で1枚。使ったら consumed_by に書く。"""
         if not self.hub_enabled() or mode == "panic_cling":
             return None
@@ -161,9 +452,39 @@ class HubOps:
         prob = float(self.settings.get("neutral_hub.inject_prob", 0.6))
         if prob <= 0:
             return None
-        # シードが無い時は乱数を使わない（思い出を選ぶ側の出目をずらさない）
-        seed = self.hub.pick(char.character_id, private_ok=bool(state.get("private_mode_unlocked")), rng=rng)
+        seed = self.hub.pick(
+            char.character_id,
+            private_ok=bool(state.get("private_mode_unlocked")),
+            rng=rng,
+            exclude_recent_room=exclude_recent_room,
+        )
         if seed is None or rng.random() > prob:
+            return None
+        self.hub.consume(seed["id"], char.character_id)
+        self._sabbath("happy", char=char.character_id)
+        return {"id": seed["id"], "kind": "seed", "title": seed.get("topic", ""),
+                "excerpt": seed.get("summary", ""), "source": seed.get("source", "")}
+
+    def hub_seed_for_chat(
+        self,
+        char: Any,
+        room: Any,
+        state: dict[str, Any],
+        elapsed_min: float,
+    ) -> Optional[dict[str, str]]:
+        """久々の会話（コールドスタート）で Heartbeat OFF のキャラにも未消費シードを1枚だけ裏から添える。"""
+        if not self.hub_enabled() or not self.settings.get("neutral_hub.inject_on_chat", True):
+            return None
+        idle_min = float(self.settings.get("neutral_hub.chat_idle_min", 30))
+        if elapsed_min < idle_min:
+            return None
+        private_ok = getattr(room, "kind", "") == "private" and bool(state.get("private_mode_unlocked"))
+        seed = self.hub.pick(
+            char.character_id,
+            private_ok=private_ok,
+            exclude_recent_room=getattr(room, "room_id", None),
+        )
+        if seed is None:
             return None
         self.hub.consume(seed["id"], char.character_id)
         self._sabbath("happy", char=char.character_id)

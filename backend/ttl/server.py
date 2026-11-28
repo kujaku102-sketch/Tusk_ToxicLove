@@ -174,13 +174,22 @@ async def dispatch(kernel: Kernel, cmd: str, args: dict[str, Any]) -> Any:
             raise ValueError(f"not_found:{cid}")
         return await asyncio.to_thread(bond.portraits_catalog, char)
     if cmd == "hub.status":
-        # 中立ハブ（サバスちゃん）：ON/OFF・使うモデル・シードの数と新しい20枚・吹き出しの今
+        # 中立ハブ（サバスちゃん）：ON/OFF・使うモデル・シード・付箋・命令ログ・吹き出しの今
         return await asyncio.to_thread(kernel.hub_status)
     if cmd == "hub.crawl":
         res = await kernel.hub_crawl(reason="manual")
         return {"added": len(res.get("added") or []), "skipped": res.get("skipped"), "report": res.get("report")}
     if cmd == "hub.remove":
         return {"removed": await asyncio.to_thread(kernel.hub.remove, args["seed_id"])}
+    if cmd == "hub.command":
+        return await kernel.hub_command(str(args.get("text") or ""))
+    if cmd == "hub.sticky_add":
+        return kernel.hub_sticky_add(str(args.get("text") or ""), owner=str(args.get("owner") or "user"))
+    if cmd == "hub.sticky_done":
+        hit = kernel.hub_sticky_done(str(args.get("sticky_id") or args.get("target") or ""))
+        return {"done": hit is not None, "sticky": hit}
+    if cmd == "hub.sticky_rm":
+        return {"removed": kernel.hub_sticky_remove(str(args.get("sticky_id") or ""))}
     if cmd == "reminder.list":
         from dataclasses import asdict
 

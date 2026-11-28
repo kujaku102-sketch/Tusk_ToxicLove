@@ -288,7 +288,36 @@ BROWSER_SPECS: list[ToolSpec] = [
     ),
 ]
 BROWSER_TOOLS = {s.name for s in BROWSER_SPECS}
-SPEC_BY_NAME = {s.name: s for s in SPECS + NICKNAME_SPECS + BROWSER_SPECS}
+SABBATH_SPECS: list[ToolSpec] = [
+    ToolSpec(
+        "sabbath_sticky",
+        "使い魔サブエージェント「サバスちゃん」を性能解放して、画面上のタスク付箋を貼る・完了にする・一覧する。"
+        "「これが終わるまで画面に出しといて」と頼まれた時に使う。",
+        {
+            "type": "object",
+            "properties": {
+                "action": {"type": "string", "enum": ["add", "done", "list"]},
+                "text": {"type": "string", "description": "add の時の付箋の内容（短く具体的に）"},
+                "target": {"type": "string", "description": "done の時の付箋 ID またはキーワード"},
+            },
+            "required": ["action"],
+        },
+    ),
+    ToolSpec(
+        "sabbath_research",
+        "使い魔サブエージェント「サバスちゃん」を性能解放して、指定した話題や URL を内蔵ブラウザ／Web で下調べさせ、要点レポートを受け取る。",
+        {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "調べる内容やキーワード"},
+                "url": {"type": "string", "description": "直接見に行かせたい URL（任意）"},
+                "save_seed": {"type": "boolean", "description": "結果を中立ハブのシードにも残すか（既定 false）"},
+            },
+            "required": ["query"],
+        },
+    ),
+]
+SPEC_BY_NAME = {s.name: s for s in SPECS + NICKNAME_SPECS + BROWSER_SPECS + SABBATH_SPECS}
 
 
 @dataclass
@@ -324,6 +353,8 @@ class ToolContext:
     allow_dirs: list[str] = field(default_factory=list)  # 聞かずに触っていいワークスペースの外のフォルダ
     developer_mode: bool = False  # 聞かずに全部通す（秘密の場所だけは守る）
     core_port: int = 0  # 開発者モードでも browser_open で開かない ttl-core 自身のポート
+    hub_sticky: Optional[Callable[..., str]] = None  # サバスちゃんタスク付箋ツール
+    hub_research: Optional[Callable[..., Awaitable[dict[str, Any]]]] = None  # サバスちゃん下調べサブエージェント
 
 
 # 外のパスを聞く時の、ツールごとのパス引数と「何をするか」
@@ -519,6 +550,8 @@ class Toolbox:
             specs = specs + NICKNAME_SPECS
         if self.ctx.browser is not None and self.ctx.browser.available:
             specs = specs + BROWSER_SPECS
+        if self.ctx.hub_sticky is not None or self.ctx.hub_research is not None:
+            specs = specs + SABBATH_SPECS
         return specs
 
     def _tracked(self, name: str, fn: Callable[..., Any]) -> Callable[..., Any]:
@@ -1178,6 +1211,30 @@ class Toolbox:
             pass
         tail = f"\n…続きは start_line={res['next_start_line']}" if res.get("has_more") else ""
         return f"{head}\n{res['content']}{tail}"
+
+    # ---- サバスちゃん（性能解放モードのサブエージェント）
+
+    def _t_sabbath_sticky(self, action: str, text: str = "", target: str = "") -> str:
+        if self.ctx.hub_sticky is None:
+            raise ToolError("サバスちゃん（中立ハブ）が OFF になってるよ")
+        try:
+            return self.ctx.hub_sticky(action, text=text, target=target, owner=self.ctx.character.character_id)
+        except ValueError as exc:
+            raise ToolError(str(exc))
+
+    async def _t_sabbath_research(self, query: str, url: str = "", save_seed: bool = False) -> str:
+        if self.ctx.hub_research is None:
+            raise ToolError("サバスちゃん（中立ハブ）が OFF になってるよ")
+        try:
+            res = await self.ctx.hub_research(
+                query, url=url, save_seed=bool(save_seed), owner=self.ctx.character.character_id
+            )
+        except ValueError as exc:
+            raise ToolError(str(exc))
+        out = str(res.get("summary") or "調べたけど情報が取れなかった")
+        if res.get("url"):
+            out += f"\nソース: {res['url']}"
+        return _truncate(out, 4000)
 
 
 def _kill_tree(proc: subprocess.Popen) -> None:

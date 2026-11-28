@@ -64,13 +64,16 @@ DEFAULTS: dict[str, Any] = {
                   "os_notify": True,
                   # 全キャラ共通の上限・間隔。null は性格（preset）のまま。max_pings 0 は上限なし
                   "limits": {"max_pings": None, "min_gap_min": None, "min_idle_min": None}},
-    # 中立ハブ（neutral_hub.py）：サバスちゃんが interval_min ごとに材料を見回って、話のタネ（seeds.json）を作る。
-    # 新しい材料が無ければモデルは呼ばない。adapter：auto（Anthropic のキーがあれば claude-haiku-5-5、無ければ Gemini の
-    # Flash-Lite）/ anthropic / gemini / off。model は null ならアダプタの既定。sources：chat（せんせーが打った文だけ）・
-    # inbox（neutral_hub/inbox/ に置いたファイル）・trend（feeds の RSS / Atom）。inject_prob：Heartbeat が鳴る時にシードを渡す確率
-    "neutral_hub": {"enabled": True, "interval_min": 60, "adapter": "auto", "model": None,
-                    "sources": {"chat": True, "inbox": True, "trend": True}, "feeds": [],
-                    "inject_prob": 0.6, "max_per_crawl": 5, "max_seeds": 500},
+    # 中立ハブ（neutral_hub.py）：サバスちゃんが専用クロック（clock_sec / interval_min）で材料を見回って、
+    # 話のタネ（seeds.json）とタスク付箋（stickies.json）を管理する。新しい材料が無ければモデルは呼ばない。
+    # adapter：auto（Anthropic のキーがあれば claude-haiku-5-5、無ければ Gemini の Flash-Lite）/ anthropic / gemini / off。
+    # sources：chat（ユーザー発言）・inbox（inbox/ のファイル）・trend（feeds の RSS）・browser（browser_urls）・github（github_repos）。
+    # inject_on_chat：久々の会話（chat_idle_min 分以上空き）にも未消費シードを1枚添える（Heartbeat OFF キャラにも届く）
+    "neutral_hub": {"enabled": True, "clock_sec": 60, "interval_min": 60, "adapter": "auto", "model": None,
+                    "sources": {"chat": True, "inbox": True, "trend": True, "browser": True, "github": True},
+                    "feeds": [], "browser_urls": [], "github_repos": [], "github_from_memory_sync": True,
+                    "inject_prob": 0.6, "inject_on_chat": True, "chat_idle_min": 30,
+                    "max_per_crawl": 5, "max_seeds": 500},
     # 同期先はキャラ・グループごと（ユーザーデータの memory_sync.json、memtargets.py）。ここには持たない
     "memory": {"git_interval_sec": 600,
                # 同期先からの取り込み：起動時・文脈を組む前・見回りで、キャラごとに pull_interval_sec に1回まで（0 で止める）。

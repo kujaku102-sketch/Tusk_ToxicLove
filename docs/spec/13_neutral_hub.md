@@ -1,43 +1,43 @@
-# 13. 中立ハブとサバスちゃん
+# 13. 中立ハブとサバスちゃん（v2）
 
-たすこの設計書（Nanakiba-Tasko `long_term_memory/projects/Tusk_ToxicLove_設計書.md` §3.8）の第1段。
+たすこの設計書（Nanakiba-Tasko `long_term_memory/projects/Tusk_ToxicLove_設計書.md` §3.8）および 2026-11-29 改定仕様。
 
 ## 何をするか
 
 サバスちゃん（安いモデル。既定は `claude-haiku-5-5`、Anthropic のキーが無ければ `gemini-3.5-flash-lite`）が
-`neutral_hub.interval_min`（60分）ごとに材料を見回って、キャラの解釈を混ぜない「事実と1〜3行の要点カード（シード）」を
-ユーザーデータの `neutral_hub/seeds.json` に貯める。新しい材料が無ければモデルは呼ばない。
+**専用の独立クロック（`_sabbath_loop` / `neutral_hub.clock_sec`）** で `neutral_hub.interval_min`（既定60分）ごとに材料を見回り、
+キャラの解釈・呼称を一切混ぜない完全中立（「ユーザー」表記）の「事実と1〜3行の要点カード（シード）」を
+`neutral_hub/seeds.json` に貯める。新しい材料が無ければモデルは呼ばない（0円）。
 
-Heartbeat でキャラが鳴る時、そのキャラがまだ使っていないシードを `neutral_hub.inject_prob`（0.6）の確率で1枚だけ
-ping に添える（無ければ今までどおり自分の思い出）。使ったら `consumed_by` にキャラ ID を書く。
+シードは **Heartbeat 発火時** に加え、**久々の会話（コールドスタート：`chat_idle_min` 分以上空き）** にも裏から1枚添えるため、
+Heartbeat が OFF のキャラにも自然にネタが届く。直前の同室オウム返しは `origin_room` で回避する。
 
-## 材料（第1段）
+## 材料（クローラー）
 
 | source | 中身 | scope |
 | :--- | :--- | :--- |
-| `chat` | TTL の会話のうち、せんせーが打った文だけ。部屋・相手のキャラ・@宛先は渡さない | PRIVATE_CORE |
-| `inbox` | `neutral_hub/inbox/` に置いた .txt / .md / .json / .eml。読んだら `inbox/done/` へ。メールは件名と本文だけ（From / To / Cc は渡さない） | PRIVATE_CORE |
-| `trend` | `neutral_hub.feeds` の RSS / Atom の新しい記事（初めてのフィードは5本だけ） | PUBLIC_SAFE |
+| `browser` | `neutral_hub.browser_urls` の公開ページ（X 話題・検索ランキング・明示ログイン済みページ）。内蔵ブラウザが接続中かつ `hands_off` でない時だけ読み取り専用で流し読み | 公開 URL は `PUBLIC_SAFE` / `private: true` 指定は `PRIVATE_CORE` |
+| `github` | `neutral_hub.github_repos`（＋`github_from_memory_sync: true` なら `memory_sync.json` 登録済みリポ）の直近コミット・PR 変更を `gh api` で流し見 | `PRIVATE_CORE` |
+| `chat` | TTL の会話のうち、ユーザーが打った文だけ。部屋・相手・@宛先は渡さない | `PRIVATE_CORE` |
+| `inbox` | `neutral_hub/inbox/` に置いた `.txt` / `.md` / `.json` / `.eml`。読んだら `inbox/done/` へ | `PRIVATE_CORE` |
+| `trend` | `neutral_hub.feeds` の RSS / Atom の新着記事 | `PUBLIC_SAFE` |
 
-scope はコードが決める。PRIVATE_CORE のシードは個チャ解禁済み（`private_mode_unlocked`）のキャラにだけ渡す。
+scope はコードが決める。`PRIVATE_CORE` のシードは個チャ解禁済み（`private_mode_unlocked`）のキャラにだけ渡す。
+送信前・生成後の二重マスキング（`mask()`）で連絡先・番号・@宛先・URL クエリ・API キーを伏せる。
 
-モデルに渡す前に `mask()` でメール・電話・郵便番号・長い番号・@宛先・宛先ヘッダ・URL のクエリ・API キーを伏せる。
-モデルの返事のカードにも同じ伏せをもう一度かける。
+## 性能解放モード（`powerup`）＆ 命令ハブ
 
-## 画面
+`powerup` はダミーのクリック演出ではなく、**実際のサブエージェント任務の稼働中** だけ発光する：
 
-トーク画面の右下にサバスちゃん（`src/img/sabbath/` の6種）。`sabbath.status` イベント（state と20字の text）で絵と吹き出しが変わる。
-peek＝巡回中、sparkle＝シードができた、happy＝キャラにネタを渡した、sleep＝OFF・キーなし、powerup＝押した時。
-押すとシードの一覧（✕で消す、↻でいま見回る）。設定の「部屋の既定」に ON/OFF・間隔・RSS。
+- **メインキャラ用ツール**：
+  - `sabbath_sticky`：画面上のタスク付箋（`neutral_hub/stickies.json`）を追加・完了・一覧
+  - `sabbath_research`：内蔵ブラウザ／Web で下調べし、軽量モデルで要点レポートを返す
+- **サバスちゃん命令ハブ（UI）**：
+  - 右下のサバスちゃんを押すと命令ハブ（直接命令バー＋返答ログ＋アクティブ付箋＋シード一覧）が開く。
+  - 「`付箋: ○○`」「`調べて ○○`」「`巡回`」「`リポ追加 owner/repo`」「`URL追加 https://...`」や自由文で直接命令できる（`hub.command`）。
 
 ## 口
 
-- WS：`hub.status` / `hub.crawl` / `hub.remove {seed_id}`。イベント `sabbath.status` / `hub.seeds`
+- WS：`hub.status` / `hub.crawl` / `hub.remove` / `hub.command` / `hub.sticky_add` / `hub.sticky_done` / `hub.sticky_rm`
+- イベント：`sabbath.status` / `hub.seeds` / `hub.stickies`
 - CUI：`ttl hub [status|crawl|seeds|rm ID|on|off|feed add URL|feed rm URL]`
-
-## まだ（第2段以降）
-
-- メール・買い物・クラウドを直接取りに行く口（いまは inbox に書き出して置く）、デスクトップ活動ログ
-- 性能解放モード（キャラ直属のサブエージェント：内蔵ブラウザでデータ集め・タスク付箋）
-- 会話が一段落したタイミングでの注入（いまは Heartbeat だけ）
-- キャラ別スキン（ブラック・サバス／白いモサモササバス）・ToxicWaifu の撫で

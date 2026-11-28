@@ -1,23 +1,25 @@
 """中立ハブとサバスちゃん（たすこの設計書 §3.8、docs/spec/13_neutral_hub.md）。
 
-せんせーの日常と世の中の話題を、キャラの解釈を混ぜずに「事実と1〜3行の要点カード（シード）」にして
-ユーザーデータの neutral_hub/seeds.json に貯める。キャラは Heartbeat で鳴る時に、まだ使っていないシードを
-1枚だけ裏から受け取って「そういえばさー」と自分から話を広げる。
+ユーザーの日常と世の中の話題を、キャラの解釈・呼称を一切混ぜずに「事実と1〜3行の要点カード（シード）」にして
+ユーザーデータの neutral_hub/seeds.json に貯める。さらに性能解放モード（powerup）では、キャラやユーザーから
+直接依頼を受けてタスク付箋（stickies.json）の管理や内蔵ブラウザ／Web の下調べを行う。
 
 * 巡回するのはサバスちゃん（安いモデル。既定は claude-haiku-5-5、Anthropic のキーが無ければ Gemini の Flash-Lite）。
   新しい材料が無ければモデルは呼ばない（0円）。
-* 材料（第1段）：
-  - chat：TTL の会話のうち、せんせーが打った文だけ。部屋の名前・相手のキャラ名・@宛先は渡さない
-  - inbox：neutral_hub/inbox/ に置かれた .txt / .md / .json / .eml（メール・買い物・クラウドの書き出しを置く口）。
-    読んだら inbox/done/ へ移す
+* 材料：
+  - chat：TTL の会話のうち、ユーザーが打った文だけ。部屋の名前・相手のキャラ名・@宛先は渡さない
+  - inbox：neutral_hub/inbox/ に置かれた .txt / .md / .json / .eml。読んだら inbox/done/ へ移す
   - trend：設定の neutral_hub.feeds（RSS / Atom）の新しい記事
+  - browser：設定の neutral_hub.browser_urls を内蔵ブラウザで流し読み（接続中かつ hands_off でない時のみ）
+  - github：設定の neutral_hub.github_repos（＋memory_sync 登録リポ）の直近コミット・PR・Issue を gh api で流し見
 * モデルに渡す前に、メール・電話・長い番号・@宛先・URL のクエリ・API キーを伏せる（mask）。
-* scope はコードが決める（モデルには決めさせない）：chat / inbox は PRIVATE_CORE、trend は PUBLIC_SAFE。
-  PRIVATE_CORE のシードは個チャ解禁済み（private_mode_unlocked）のキャラにしか渡さない。
+* scope はコードが決める（モデルには決めさせない）：chat / inbox / github / browser_private は PRIVATE_CORE、
+  trend / browser は PUBLIC_SAFE。PRIVATE_CORE のシードは個チャ解禁済み（private_mode_unlocked）のキャラにしか渡さない。
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import random
@@ -35,10 +37,18 @@ from typing import Any, Callable, Optional
 
 from . import errors, secret_guard
 
-SOURCES = ("chat", "inbox", "trend")
-SCOPE_OF = {"chat": "PRIVATE_CORE", "inbox": "PRIVATE_CORE", "trend": "PUBLIC_SAFE"}
+SOURCES = ("chat", "inbox", "trend", "browser", "browser_private", "github")
+SCOPE_OF = {
+    "chat": "PRIVATE_CORE",
+    "inbox": "PRIVATE_CORE",
+    "trend": "PUBLIC_SAFE",
+    "browser": "PUBLIC_SAFE",
+    "browser_private": "PRIVATE_CORE",
+    "github": "PRIVATE_CORE",
+}
 DEFAULT_MODELS = {"anthropic": "claude-haiku-5-5", "gemini": "gemini-3.5-flash-lite"}
 INBOX_SUFFIXES = (".txt", ".md", ".json", ".eml")
+SABBATH_WHO = {"name": "サバスちゃん", "color": "#ff4da6"}
 
 MAX_CHAT_LINES = 60
 MAX_BLOCK_CHARS = 3000
@@ -55,25 +65,50 @@ LINES = {
     "idle": "ﾈﾀ ﾅｲﾖ…",
     "sleep": "ｽﾔｧ…",
     "happy": "ﾈﾀ ﾜﾀｼﾀﾖ！",
+    "powerup": "ｾｲﾉｳ ｶｲﾎｳ！",
+    "research": "ｼﾗﾍﾞﾃﾙﾖ！",
+    "sticky": "ﾌｾﾝ ﾊｯﾀﾖ！",
+    "done": "ｶﾝﾘｮｳ ｼﾀﾖ！",
     "fail": "ﾐﾏﾜﾚﾅｶｯﾀ…",
     "nokey": "ｷｰ ｶﾞ ﾅｲﾖ…",
 }
 
 CRAWL_SYSTEM = """\
-あなたは中立の記録係「サバスちゃん」。せんせー（ユーザー）の日常と世の中の話題を、あとで複数のキャラが
+あなたは中立の記録係「サバスちゃん」。ユーザーの日常と世の中の話題を、あとで複数のキャラが
 話のきっかけに使えるよう、短い要点カード（シード）にする。
 
 守ること：
 - キャラの解釈・感想・口調は混ぜない。書いてある事実と、そこから読める1〜3行の要点だけ
+- キャラ固有の呼び名・あだ名・敬称は一切使わず、主語が必要なら必ず中立に「ユーザー」と書く
 - [メール] [電話] [番号] [@相手] のように伏せてある所は、伏せたまま。推測で埋めない
-- 誰に送った・誰と話したかは書かない（送り手がせんせーであることと中身だけ）
+- 誰に送った・誰と話したかは書かない（送り手がユーザーであることと中身だけ）
 - 話のきっかけにならない物（定型の通知・広告・パスワードや認証コード・ただの挨拶）はカードにしない
 - 1つの材料から作るカードは多くても2枚。全部で {max_seeds} 枚まで。無ければ 0 枚でいい
 
 出力は JSON だけ。前置きもコードブロックも付けない。形はこれ：
-{{"seeds": [{{"source": "chat | inbox | trend", "topic": "20字くらいの見出し", "summary": "1〜3文の要点",
+{{"seeds": [{{"source": "chat | inbox | trend | browser | browser_private | github", "topic": "20字くらいの見出し", "summary": "1〜3文の要点",
   "tags": ["短いタグ", "..."]}}],
-  "report": "いま見た物を半角カナ20字以内で実況（例：ｱﾘｴｸ ﾐﾃﾙﾖ…）"}}
+  "report": "いま見た物を半角カナ20字以内で実況（例：ﾄﾚﾝﾄﾞ ﾐﾃﾙﾖ…）"}}
+"""
+
+COMMAND_SYSTEM = """\
+あなたは使い魔サブエージェント「サバスちゃん」。ユーザーからの短い命令を解釈し、実行すべきアクションを JSON だけで返す。
+使える action：
+- "crawl": いま巡回してネタを集める
+- "sticky_add": タスク付箋を貼る（"text": 付箋の内容）
+- "sticky_done": 付箋を完了にする（"target": 付箋IDまたはキーワード）
+- "research": 話題やURLを調べる（"query": 調べる内容, "url": URLがあれば）
+- "add_url": 巡回URLリストに足す（"url": "https://...", "private": false）
+- "add_repo": GitHub流し見リポを足す（"repo": "owner/repo"）
+- "reply": ツール操作が不要な短い返答（"reply": 1〜2文の簡潔な返答）
+
+出力は JSON だけ（コードブロックなし）：
+{{"action": "...", "text": "", "target": "", "query": "", "url": "", "repo": "", "private": false, "reply": "", "report": "半角カナ20字以内"}}
+"""
+
+RESEARCH_SYSTEM = """\
+あなたは中立の下調べ係「サバスちゃん」。渡された検索結果やページ本文から、質問に対する事実と要点を
+3〜6行で簡潔にまとめる。キャラ固有の口調や呼び名は混ぜず、主語が必要なら「ユーザー」と書く。根拠となる URL があれば末尾に添える。
 """
 
 
@@ -112,6 +147,7 @@ class HubStore:
         self.root = Path(root)
         self.seeds_file = self.root / "seeds.json"
         self.state_file = self.root / "state.json"
+        self.stickies_file = self.root / "stickies.json"
         self.inbox = self.root / "inbox"
 
     def ensure(self) -> None:
@@ -161,9 +197,13 @@ class HubStore:
             if not key or key in known:
                 continue
             known.add(key)
-            seed = {"id": f"seed_{stamp}_{uuid.uuid4().hex[:6]}", "created_at": created, "source": c["source"],
-                    "scope": SCOPE_OF[c["source"]], "topic": c["topic"], "summary": c["summary"],
+            src_raw = str(c["source"])
+            norm_src = "browser" if src_raw == "browser_private" else src_raw
+            seed = {"id": f"seed_{stamp}_{uuid.uuid4().hex[:6]}", "created_at": created, "source": norm_src,
+                    "scope": SCOPE_OF[src_raw], "topic": c["topic"], "summary": c["summary"],
                     "tags": c.get("tags") or [], "consumed_by": []}
+            if c.get("origin_room"):
+                seed["origin_room"] = str(c["origin_room"])
             seeds.append(seed)
             added.append(seed)
         if added:
@@ -171,7 +211,8 @@ class HubStore:
         return added
 
     def pick(self, char_id: str, *, private_ok: bool, rng: Optional[random.Random] = None,
-             max_age_days: float = 14.0, now: Optional[float] = None) -> Optional[dict[str, Any]]:
+             max_age_days: float = 14.0, now: Optional[float] = None,
+             exclude_recent_room: Optional[str] = None, recent_room_window_sec: float = 7200.0) -> Optional[dict[str, Any]]:
         """そのキャラがまだ使っていないシードを1枚（新しいものほど出やすい）。PRIVATE_CORE は private_ok の時だけ。"""
         rng = rng or random.Random()
         now = now or time.time()
@@ -183,11 +224,70 @@ class HubStore:
                 continue
             if max_age_days and _age_days(s, now) > max_age_days:
                 continue
+            if exclude_recent_room and s.get("origin_room") == exclude_recent_room:
+                if _age_days(s, now) * 86400.0 < recent_room_window_sec:
+                    continue
             pool.append(s)
         if not pool:
             return None
         recent = pool[-5:]  # 新しい5枚から選ぶ（古いネタばかり振らないように）
         return rng.choice(recent)
+
+    # ---- タスク付箋（stickies.json：性能解放モードの監視メモ）
+
+    def stickies(self, *, include_done: bool = False) -> list[dict[str, Any]]:
+        data = self._read(self.stickies_file, [])
+        if not isinstance(data, list):
+            return []
+        rows = [x for x in data if isinstance(x, dict) and x.get("id")]
+        return rows if include_done else [x for x in rows if not x.get("done")]
+
+    def save_stickies(self, rows: list[dict[str, Any]]) -> None:
+        self._write(self.stickies_file, rows[-60:])
+
+    def add_sticky(self, text: str, *, owner: str = "user", now: Optional[float] = None) -> dict[str, Any]:
+        body = " ".join(str(text or "").split())[:200]
+        if not body:
+            raise ValueError("付箋の内容が空だよ")
+        now = now or time.time()
+        rows = self.stickies(include_done=True)
+        item = {
+            "id": f"st_{uuid.uuid4().hex[:6]}",
+            "text": body,
+            "owner": str(owner or "user"),
+            "created_at": int(now),
+            "done": False,
+        }
+        rows.append(item)
+        self.save_stickies(rows)
+        return item
+
+    def complete_sticky(self, target: str, *, now: Optional[float] = None) -> Optional[dict[str, Any]]:
+        q = str(target or "").strip().lower()
+        if not q:
+            return None
+        now = now or time.time()
+        rows = self.stickies(include_done=True)
+        hit = None
+        for x in rows:
+            if x.get("done"):
+                continue
+            if str(x.get("id", "")).lower() == q or q in str(x.get("text", "")).lower():
+                x["done"] = True
+                x["done_at"] = int(now)
+                hit = x
+                break
+        if hit is not None:
+            self.save_stickies(rows)
+        return hit
+
+    def remove_sticky(self, sticky_id: str) -> bool:
+        rows = self.stickies(include_done=True)
+        rest = [x for x in rows if x.get("id") != sticky_id]
+        if len(rest) == len(rows):
+            return False
+        self.save_stickies(rest)
+        return True
 
     def consume(self, seed_id: str, char_id: str) -> None:
         seeds = self.seeds()
@@ -225,8 +325,14 @@ def _age_days(seed: dict[str, Any], now: float) -> float:
 # ---------------------------------------------------------------------- 材料
 
 def gather_chat(rooms: Any, since: float, *, now: Optional[float] = None) -> tuple[str, float]:
-    """since より後に、せんせーが打った文だけ（部屋・相手は渡さない）。(材料, 次の since)"""
-    lines: list[tuple[float, str]] = []
+    """since より後に、ユーザーが打った文だけ（部屋・相手は渡さない）。(材料, 次の since)"""
+    body, newest, _ = gather_chat_with_origin(rooms, since, now=now)
+    return body, newest
+
+
+def gather_chat_with_origin(rooms: Any, since: float, *, now: Optional[float] = None) -> tuple[str, float, Optional[str]]:
+    """since より後にユーザーが打った文を集める。1ルームだけの発言なら origin_room も返す（直後の同室オウム返し回避用）。"""
+    lines: list[tuple[float, str, str]] = []
     newest = since
     for r in rooms.list():
         for m in rooms.history(r.room_id):
@@ -237,13 +343,16 @@ def gather_chat(rooms: Any, since: float, *, now: Optional[float] = None) -> tup
             # 画面から付いた添付の札（[選択範囲] など）や、Heartbeat の札は材料にしない
             if not text or text.startswith("[HEARTBEAT_PING]"):
                 continue
-            lines.append((ts, text[:300]))
+            lines.append((ts, text[:300], r.room_id))
             newest = max(newest, ts)
     if not lines:
-        return "", newest
+        return "", newest, None
     lines.sort()
-    body = "\n".join(f"- {t}" for _, t in lines[-MAX_CHAT_LINES:])
-    return body[-MAX_BLOCK_CHARS:], newest
+    tail = lines[-MAX_CHAT_LINES:]
+    room_set = {rid for _, _, rid in tail}
+    origin = next(iter(room_set)) if len(room_set) == 1 else None
+    body = "\n".join(f"- {t}" for _, t, _ in tail)
+    return body[-MAX_BLOCK_CHARS:], newest, origin
 
 
 def _read_inbox_file(p: Path) -> str:
@@ -407,3 +516,187 @@ def build_prompt(blocks: list[tuple[str, str]]) -> str:
         parts.append(chunk)
         used += len(chunk)
     return "\n".join(parts)
+
+
+# ---------------------------------------------------------------------- GitHub 流し見 ＆ 内蔵ブラウザ巡回
+
+
+def gather_github(
+    repos: list[str],
+    seen: dict[str, str],
+    *,
+    api: Optional[Callable[..., Any]] = None,
+) -> tuple[str, dict[str, str]]:
+    """認証済み GitHub リポの直近コミット・PR 変更を gh api で流し見する（前回 SHA 以降の新着だけ）。"""
+    from . import memtargets
+
+    runner = api or memtargets.gh_api
+    new_seen = {k: str(v) for k, v in (seen or {}).items()}
+    lines: list[str] = []
+    cleaned = []
+    for r in repos or []:
+        parsed = memtargets.parse_repo(str(r))
+        if parsed:
+            slug = f"{parsed[0]}/{parsed[1]}"
+            if slug not in cleaned:
+                cleaned.append(slug)
+
+    for slug in cleaned[:8]:
+        last_sha = new_seen.get(slug, "")
+        try:
+            commits = runner(f"repos/{slug}/commits?per_page=5")
+        except Exception as exc:
+            errors.minor("M371", "neutral_hub", "github", slug, f"{type(exc).__name__}:{str(exc)[:120]}")
+            continue
+        if isinstance(commits, list) and commits:
+            head_sha = str(commits[0].get("sha") or "")[:12]
+            fresh_commits = []
+            for cm in commits:
+                sha = str(cm.get("sha") or "")[:12]
+                if not sha or sha == last_sha:
+                    break
+                msg = str(((cm.get("commit") or {}).get("message") or "")).splitlines()[0].strip()
+                if msg:
+                    fresh_commits.append(f"{sha}: {msg[:100]}")
+                if not last_sha and len(fresh_commits) >= 3:
+                    break  # 初回は直近3件だけ
+            if head_sha:
+                new_seen[slug] = head_sha
+            if fresh_commits:
+                lines.append(f"[{slug}] 新着コミット: " + " / ".join(fresh_commits))
+
+        # 直近の PR（あれば上位3件の更新だけ）
+        try:
+            pulls = runner(f"repos/{slug}/pulls?state=all&sort=updated&direction=desc&per_page=3")
+        except Exception:
+            pulls = None
+        if isinstance(pulls, list) and pulls:
+            pr_key = f"{slug}#pr"
+            last_pr = new_seen.get(pr_key, "")
+            top_stamp = f"{pulls[0].get('number')}:{pulls[0].get('updated_at')}"
+            if top_stamp != last_pr:
+                new_seen[pr_key] = top_stamp
+                titles = [f"#{p.get('number')}({p.get('state')}) {str(p.get('title') or '')[:80]}" for p in pulls[:3]]
+                if last_pr or not lines:
+                    lines.append(f"[{slug}] PR動向: " + " / ".join(titles))
+
+    return "\n".join(lines)[:MAX_BLOCK_CHARS], new_seen
+
+
+def _normalize_browser_entries(entries: list[Any]) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    seen_u: set[str] = set()
+    for item in entries or []:
+        if isinstance(item, str):
+            u = item.strip()
+            priv, label = False, ""
+        elif isinstance(item, dict):
+            u = str(item.get("url") or "").strip()
+            priv = bool(item.get("private", False))
+            label = str(item.get("label") or "").strip()
+        else:
+            continue
+        if not u.startswith(("http://", "https://")) or u in seen_u:
+            continue
+        seen_u.add(u)
+        out.append({"url": u, "private": priv, "label": label})
+    return out
+
+
+async def gather_browser(
+    browser_hub: Any,
+    entries: list[Any],
+    seen_hashes: dict[str, str],
+) -> tuple[str, str, dict[str, str]]:
+    """内蔵ブラウザが接続中かつ hands_off でない時だけ巡回 URL を読み取る。(public_body, private_body, new_hashes)"""
+    new_hashes = {k: str(v) for k, v in (seen_hashes or {}).items()}
+    if browser_hub is None or not getattr(browser_hub, "available", False):
+        return "", "", new_hashes
+    targets = _normalize_browser_entries(entries)
+    if not targets:
+        return "", "", new_hashes
+
+    pub_parts: list[str] = []
+    priv_parts: list[str] = []
+    for item in targets[:5]:
+        u = item["url"]
+        try:
+            await browser_hub.call("open", {"url": u}, who=SABBATH_WHO, timeout=25.0)
+            page = await browser_hub.call("read", {"scope": "view"}, who=SABBATH_WHO, timeout=20.0)
+        except Exception as exc:
+            msg = str(exc)
+            # ユーザーがブラウザ操作中（hands_off）や閉じている時は邪魔せず静かに撤退
+            if "触らないで" in msg or "hands_off" in msg or "開いてない" in msg or "closed" in msg:
+                break
+            errors.minor("M371", "neutral_hub", "browser", u[:80], msg[:140])
+            continue
+        title = str(page.get("title") or item["label"] or u).strip()[:100]
+        text = " ".join(str(page.get("text") or "").split())[:900]
+        if not text:
+            continue
+        digest = hashlib.sha256(f"{title}\n{text[:400]}".encode("utf-8")).hexdigest()[:12]
+        if new_hashes.get(u) == digest:
+            continue
+        new_hashes[u] = digest
+        block = f"- [{title}] ({u.split('?', 1)[0]}): {text[:500]}"
+        if item["private"]:
+            priv_parts.append(block)
+        else:
+            pub_parts.append(block)
+    return "\n".join(pub_parts)[:MAX_BLOCK_CHARS], "\n".join(priv_parts)[:MAX_BLOCK_CHARS], new_hashes
+
+
+# ---------------------------------------------------------------------- 直接命令ハブ（決定論ショートカット + LLM 解析）
+
+_URL_IN_TEXT = re.compile(r"https?://[^\s<>\"')\]]+")
+_REPO_IN_TEXT = re.compile(r"\b([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)\b")
+
+
+def parse_command_fast(text: str) -> Optional[dict[str, Any]]:
+    """API コスト 0 円で確実に解釈できる定型命令のショートカット。自由文は None（LLM へ）。"""
+    s = " ".join(str(text or "").split()).strip()
+    if not s:
+        return {"action": "reply", "reply": "何か命令してね！"}
+    low = s.lower()
+    if low in ("crawl", "巡回", "見回り", "いま巡回", "いま巡回して", "見回って"):
+        return {"action": "crawl"}
+    m = re.match(r"^(?:付箋|タスク|sticky)\s*[:： ]\s*(.+)$", s, re.I)
+    if m:
+        return {"action": "sticky_add", "text": m.group(1).strip()}
+    m = re.match(r"^(?:完了|付箋完了|付箋消し|done)\s*[:： ]\s*(.+)$", s, re.I)
+    if m:
+        return {"action": "sticky_done", "target": m.group(1).strip()}
+    m = re.match(r"^(?:リポ追加|repo追加|github追加|add\s+repo)\s*[:： ]?\s*(.+)$", s, re.I)
+    if m:
+        rm = _REPO_IN_TEXT.search(m.group(1))
+        if rm:
+            return {"action": "add_repo", "repo": rm.group(1)}
+    m = re.match(r"^(?:巡回(?:URL)?追加|URL追加|add\s+url)\s*[:： ]?\s*(.+)$", s, re.I)
+    if m:
+        um = _URL_IN_TEXT.search(m.group(1))
+        if um:
+            priv = any(k in s for k in ("ログイン", "非公開", "private"))
+            return {"action": "add_url", "url": um.group(0), "private": priv}
+    m = re.match(r"^(?:調べて|調査|検索|research)\s*[:： ]?\s*(.+)$", s, re.I)
+    if m:
+        rest = m.group(1).strip()
+        um = _URL_IN_TEXT.search(rest)
+        return {"action": "research", "query": rest, "url": um.group(0) if um else ""}
+    if s.endswith(("調べて", "調べてきて", "を調査して", "検索して")):
+        um = _URL_IN_TEXT.search(s)
+        return {"action": "research", "query": s, "url": um.group(0) if um else ""}
+    return None
+
+
+def parse_command_json(raw: str) -> dict[str, Any]:
+    s = (raw or "").strip()
+    fence = re.search(r"```(?:json)?\s*(.*?)```", s, re.S)
+    if fence:
+        s = fence.group(1).strip()
+    start, end = s.find("{"), s.rfind("}")
+    if start < 0 or end <= start:
+        return {"action": "reply", "reply": s[:160] or "了解！", "report": LINES["done"]}
+    data = json.loads(s[start : end + 1])
+    if not isinstance(data, dict):
+        return {"action": "reply", "reply": "うまく読めなかった…"}
+    return data

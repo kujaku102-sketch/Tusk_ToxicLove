@@ -119,6 +119,17 @@ class SpeakOps:
             who = memory.target_person(char) if room.kind == "private" else f"グループ「{room.display_name}」"
             note = turn_meta.state_note(pre, scope="PRIVATE_CORE" if private else "PUBLIC_SAFE", target=who)
             tone = "\n".join(p for p in (tone, note) if p)
+        # 久々の会話（コールドスタート）：Heartbeat OFF のキャラにもサバスちゃんの未消費シードを1枚だけ裏から渡す
+        if not is_heartbeat:
+            pre_el = turn.pre_states.get(char.character_id) or turn_meta.compute_elapsed_pre_state(state)
+            elapsed_m = float(pre_el.get("_elapsed_min") or 0.0)
+            chat_seed = self.hub_seed_for_chat(char, room, state, elapsed_m)
+            if chat_seed:
+                seed_note = (
+                    f"[サバスちゃんが集めた最近のネタ（話のきっかけに使いたければ自然に拾っていい。無理に触れなくてよい）]\n"
+                    f"- {chat_seed['title']}: {chat_seed['excerpt']}"
+                )
+                tone = "\n".join(p for p in (tone, seed_note) if p)
         # 吹き出しの連投（TTL だけ。人格には書かない）：毎ターン発言の直前に一言添えて、表面ログの整形で分ける
         split_on = split_reply.enabled(self.settings, char.character_id, room, kind)
         if split_on:
@@ -564,6 +575,8 @@ class SpeakOps:
             allow_dirs=list(self.settings.get("tools.files.allow_dirs") or []),
             developer_mode=bool(self.settings.get("permissions.developer_mode", False)),
             core_port=int(getattr(self, "core_port", 0) or self.settings.get("server.port", 8765) or 0),
+            hub_sticky=self.hub_sticky_tool if self.hub_enabled() else None,
+            hub_research=self.hub_research if self.hub_enabled() else None,
         )
         return Toolbox(ctx)
 

@@ -619,6 +619,20 @@ async function loadGeneral() {
     const feeds = $("g-hub-feeds").value.split(/\s+/).map((u) => u.trim()).filter((u) => /^https?:\/\//.test(u));
     setKey("neutral_hub.feeds", feeds, $("g-hub-feeds"));
   };
+  if ($("g-hub-urls")) {
+    $("g-hub-urls").value = (hub.browser_urls || []).map((x) => (typeof x === "string" ? x : (x && x.url) || "")).filter(Boolean).join("\n");
+    $("g-hub-urls").onchange = () => {
+      const urls = $("g-hub-urls").value.split(/\s+/).map((u) => u.trim()).filter((u) => /^https?:\/\//.test(u));
+      setKey("neutral_hub.browser_urls", urls, $("g-hub-urls"));
+    };
+  }
+  if ($("g-hub-repos")) {
+    $("g-hub-repos").value = (hub.github_repos || []).join("\n");
+    $("g-hub-repos").onchange = () => {
+      const repos = $("g-hub-repos").value.split(/\s+/).map((x) => x.trim()).filter(Boolean);
+      setKey("neutral_hub.github_repos", repos, $("g-hub-repos"));
+    };
+  }
 }
 
 // --- コマンド実行（run_cmd）

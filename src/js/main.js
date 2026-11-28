@@ -163,7 +163,7 @@ Core.onEvent = (ev, d) => {
   } else if (ev === "browser.cmd") {
     onBrowserCmd(d);
     return;
-  } else if (ev === "sabbath.status" || ev === "hub.seeds") {
+  } else if (ev === "sabbath.status" || ev === "hub.seeds" || ev === "hub.stickies") {
     onSabbathEvent(ev, d);
     return;
   } else if (ev === "approval.request") {

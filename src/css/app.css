@@ -876,6 +876,22 @@ dialog.merge-dlg[open] { display: flex; flex-direction: column; }
 .sabbath-pop .used:not(:empty)::before { content: "✓"; margin-right: 2px; }
 .sb-ic { width: 18px; height: 18px; image-rendering: pixelated; }
 textarea.feeds { min-height: 32px; resize: vertical; font: 12px var(--ui-mono); }
+/* サバスちゃん命令ハブ＆タスク付箋 */
+.sabbath-stickies { position: absolute; right: 14px; bottom: 158px; z-index: 4; display: flex; flex-direction: column; gap: 5px; max-width: 240px; pointer-events: auto; }
+.sabbath-stickies[hidden] { display: none; }
+.sb-sticky-pill { display: flex; align-items: center; gap: 6px; padding: 5px 8px; border-radius: 9px; background: color-mix(in srgb, var(--ui-panel) 92%, #ff6aa9 8%); border: 1px solid color-mix(in srgb, #ff6aa9 45%, var(--ui-line)); box-shadow: 0 3px 10px rgba(0, 0, 0, .14); font-size: 11px; color: var(--ui-text); }
+.sb-sticky-ok { width: 18px; height: 18px; border: 0; border-radius: 5px; background: transparent; color: var(--ui-dim); display: grid; place-items: center; flex: none; cursor: pointer; padding: 0; }
+.sb-sticky-ok:hover { background: var(--ui-ok); color: #fff; }
+.sb-sticky-ok .ic { width: 12px; height: 12px; }
+.sb-sticky-txt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sb-cmd-form { display: flex; gap: 5px; padding: 4px 6px 8px; border-bottom: 1px solid var(--ui-line); }
+.sb-cmd-in { flex: 1; min-width: 0; height: 28px; padding: 0 8px; border: 1px solid var(--ui-line); border-radius: 7px; background: var(--ui-bg); color: var(--ui-text); font-size: 12px; }
+.sb-log { display: flex; flex-direction: column; gap: 4px; padding: 6px 8px; border-bottom: 1px solid var(--ui-line); background: color-mix(in srgb, var(--ui-bg) 65%, transparent); }
+.sb-log-row { font-size: 11px; line-height: 1.4; }
+.sb-log-q { color: var(--ui-dim); display: block; }
+.sb-log-a { color: var(--ui-text); white-space: pre-wrap; }
+.sb-sec-label { font-size: 10px; font-weight: 600; color: var(--ui-dim); padding: 6px 8px 2px; }
+.sb-sticky-row { align-items: center; }
 /* 許可：「〜を常に許可」・白リスト・開発者モード */
 #dlg-approval .always { display: inline-flex; align-items: center; gap: 6px; }
 #dlg-approval .always .ic { width: 14px; height: 14px; }

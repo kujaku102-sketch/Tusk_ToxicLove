@@ -111,6 +111,7 @@ class Kernel(RoomOps, CharOps, AttachOps, SpeakOps, MemorySyncOps, AutoOps, HubO
         self._semantic_cfg: Any = object()
         self._embedder: Any = None
         self._clock: Optional[asyncio.Task] = None
+        self._sabbath_clock: Optional[asyncio.Task] = None
         self._startup_pull: Optional[asyncio.Task] = None
         self.last_user_input = 0.0  # どこかの部屋でユーザーが最後に打った時刻（Heartbeat の割り込み禁止に使う）
         self._last_ping_at = 0.0    # どのキャラでも、最後に Heartbeat が鳴った時刻
@@ -167,6 +168,7 @@ class Kernel(RoomOps, CharOps, AttachOps, SpeakOps, MemorySyncOps, AutoOps, HubO
                 except Exception as exc:
                     errors.minor("M321", "kernel", "reminder_sync", "-", repr(exc))
             self._clock = asyncio.create_task(self._clock_loop())
+            self._sabbath_clock = asyncio.create_task(self._sabbath_loop())
             # 別の端末で育った記憶を先に取り込む（会話は待たせない。文脈を組む時に間に合っていなければ少しだけ待つ）
             self._startup_pull = asyncio.create_task(self.memory_pull_startup())
 
@@ -174,6 +176,9 @@ class Kernel(RoomOps, CharOps, AttachOps, SpeakOps, MemorySyncOps, AutoOps, HubO
         if self._clock:
             self._clock.cancel()
             self._clock = None
+        if self._sabbath_clock:
+            self._sabbath_clock.cancel()
+            self._sabbath_clock = None
         if self._startup_pull and not self._startup_pull.done():
             self._startup_pull.cancel()
         for rid in list(self.runs):
@@ -611,10 +616,9 @@ class Kernel(RoomOps, CharOps, AttachOps, SpeakOps, MemorySyncOps, AutoOps, HubO
     # ------------------------------------------------------------------ 時計（見回りは kernel_mods/auto.py・mem_sync.py）
 
     async def _clock_loop(self) -> None:
-        """常駐の時計は1本だけ。リマインダーは毎 Tick、蒸留チェック・裏の git・Heartbeat はそれぞれの間隔で配る。"""
+        """メイン時計：リマインダー・蒸留チェック・裏の git・Heartbeat（サバスちゃんは専用クロック _sabbath_loop）。"""
         last_distill = 0.0
         last_hb = last_git = time.time()
-        last_hub = 0.0
         while True:
             now = time.time()
             jobs = []
@@ -630,15 +634,22 @@ class Kernel(RoomOps, CharOps, AttachOps, SpeakOps, MemorySyncOps, AutoOps, HubO
             if now - last_hb >= float(self.settings.get("heartbeat.tick_sec", 60)):
                 dt, last_hb = now - last_hb, now
                 jobs.append(("heartbeat", lambda dt=dt: self.heartbeat_tick(dt=dt)))
-            if now - last_hub >= 60:  # 巡回の間隔は hub_tick が neutral_hub.interval_min で見る
-                last_hub = now
-                jobs.append(("neutral_hub", self.hub_tick))
             for name, job in jobs:
                 try:
                     await job()
                 except Exception as exc:  # 時計は止めない
                     errors.minor("M000", "kernel", name, "-", repr(exc))
             await asyncio.sleep(float(self.settings.get("reminders.check_interval_sec", 20)))
+
+    async def _sabbath_loop(self) -> None:
+        """サバスちゃん専用の独立クロック（Heartbeat / リマインダーとは別系統で自律巡回する）。"""
+        while True:
+            step = max(10.0, float(self.settings.get("neutral_hub.clock_sec", 60) or 60))
+            await asyncio.sleep(step)
+            try:
+                await self.hub_tick()
+            except Exception as exc:
+                errors.minor("M371", "neutral_hub", "clock", "-", repr(exc)[:160])
 
     # ------------------------------------------------------------------ 配布テンプレート
 

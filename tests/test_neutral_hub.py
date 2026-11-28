@@ -232,3 +232,239 @@ def test_server_and_cli_status(paths, capsys):
     assert "https://example.com/rss" in out and "中立ハブ: ON" in out
     assert cli.main(["hub", "off"]) == 0
     assert "OFF" in capsys.readouterr().out
+
+
+# ---------------------------------------------------------------- v2 機能群
+
+
+def test_prompts_are_strictly_neutral():
+    assert "ユーザー" in nh.CRAWL_SYSTEM
+    assert "せんせー" not in nh.CRAWL_SYSTEM
+    assert "せんせー" not in nh.RESEARCH_SYSTEM
+    assert "せんせー" not in nh.COMMAND_SYSTEM
+
+
+def test_stickies_store_and_real_powerup_events(kernel):
+    events = []
+    kernel.subscribe(lambda ev, d: events.append((ev, d)))
+    item = kernel.hub_sticky_add("ビルド確認", owner="nanakiba_tasko")
+    assert item["text"] == "ビルド確認" and item["owner"] == "nanakiba_tasko"
+    st = [d["state"] for ev, d in events if ev == "sabbath.status"]
+    assert st[:2] == ["powerup", "happy"]
+    assert any(ev == "hub.stickies" and len(d["stickies"]) == 1 for ev, d in events)
+
+    hit = kernel.hub_sticky_done("ビルド")
+    assert hit is not None and hit["done"] is True
+    assert kernel.hub.stickies() == []
+    assert len(kernel.hub.stickies(include_done=True)) == 1
+
+
+def test_gather_github_collects_commits_and_prs_without_duplicates():
+    commits_v1 = [
+        {"sha": "aaa111222333", "commit": {"message": "feat: sabbath v2\ndetails"}},
+        {"sha": "bbb444555666", "commit": {"message": "fix: typo"}},
+    ]
+    pulls_v1 = [
+        {"number": 55, "state": "open", "title": "Sabbath v2", "updated_at": "2026-11-29T00:00:00Z"},
+    ]
+
+    def fake_api_v1(ep):
+        if "/commits" in ep:
+            return commits_v1
+        if "/pulls" in ep:
+            return pulls_v1
+        return []
+
+    body1, seen1 = nh.gather_github(["wkz/Tusk_ToxicLove"], {}, api=fake_api_v1)
+    assert "feat: sabbath v2" in body1 and "aaa111222333" in body1
+    assert seen1["wkz/Tusk_ToxicLove"] == "aaa111222333"
+
+    body2, seen2 = nh.gather_github(["wkz/Tusk_ToxicLove"], seen1, api=fake_api_v1)
+    assert body2 == ""
+
+    commits_v2 = [{"sha": "ccc777888999", "commit": {"message": "feat: stickies"}}] + commits_v1
+    body3, seen3 = nh.gather_github(
+        ["wkz/Tusk_ToxicLove"],
+        seen2,
+        api=lambda ep: commits_v2 if "/commits" in ep else pulls_v1,
+    )
+    assert "feat: stickies" in body3 and "feat: sabbath v2" not in body3
+    assert seen3["wkz/Tusk_ToxicLove"] == "ccc777888999"
+
+
+async def test_gather_browser_public_private_dedup_and_hands_off():
+    class FakeBrowser:
+        available = True
+
+        def __init__(self, pages, fail_on=None):
+            self.pages = pages
+            self.fail_on = fail_on
+            self.calls = []
+            self._cur = ""
+
+        async def call(self, action, args=None, *, who=None, timeout=20.0):
+            self.calls.append((action, args, who))
+            if self.fail_on and action == "open" and args.get("url") == self.fail_on:
+                raise RuntimeError("いまユーザーが触らないで（hands_off）状態だよ")
+            if action == "open":
+                self._cur = args["url"]
+                return {"ok": True}
+            if action == "read":
+                return self.pages[self._cur]
+            return {}
+
+    pages = {
+        "https://trends.example.com": {"title": "急上昇ワード", "text": "新作ゲームが話題になっている"},
+        "https://x.com/home": {"title": "タイムライン", "text": "フォロワーが基板設計の話をしている"},
+    }
+    br = FakeBrowser(pages)
+    entries = ["https://trends.example.com", {"url": "https://x.com/home", "private": True}]
+    pub, priv, hashes = await nh.gather_browser(br, entries, {})
+    assert "急上昇ワード" in pub and "タイムライン" not in pub
+    assert "タイムライン" in priv and "急上昇ワード" not in priv
+    assert all(who == nh.SABBATH_WHO for _, _, who in br.calls)
+
+    # 変化がなければ2回目は空
+    pub2, priv2, _ = await nh.gather_browser(br, entries, hashes)
+    assert pub2 == "" and priv2 == ""
+
+    # hands_off なら静かに中断して後続URLへ進まない
+    br_off = FakeBrowser(pages, fail_on="https://trends.example.com")
+    pub3, priv3, _ = await nh.gather_browser(br_off, entries, {})
+    assert pub3 == "" and priv3 == ""
+    assert len(br_off.calls) == 1
+
+
+async def test_crawl_github_browser_and_origin_room(kernel):
+    _use_mock(kernel)
+    kernel.settings.set("neutral_hub.github_repos", ["wkz/Tusk_ToxicLove"])
+    kernel.settings.set("neutral_hub.github_from_memory_sync", False)
+    kernel.settings.set("neutral_hub.browser_urls", [
+        "https://trends.example.com",
+        {"url": "https://x.com/home", "private": True},
+    ])
+
+    class FakeBrowser:
+        available = True
+
+        async def call(self, action, args=None, *, who=None, timeout=20.0):
+            if action == "open":
+                self._u = args["url"]
+                return {"ok": True}
+            if self._u == "https://trends.example.com":
+                return {"title": "検索ランキング", "text": "今日は新作アニメが1位"}
+            return {"title": "TL", "text": "知り合いがイベント準備中"}
+
+    kernel.browser = FakeBrowser()
+    mock.SCRIPT.append("うん")
+    await kernel.post("dm:nanakiba_iroha", "今日はサバスちゃんの改造してるよ")
+    await kernel.wait("dm:nanakiba_iroha")
+
+    def fake_gh(ep):
+        if "/commits" in ep:
+            return [{"sha": "deadbeef1234", "commit": {"message": "feat: add sabbath hub"}}]
+        return []
+
+    mock.SCRIPT.append(_reply([
+        {"source": "chat", "topic": "サバスちゃん改造中", "summary": "ユーザーはサバスちゃんを改造している。"},
+        {"source": "github", "topic": "TTLにサバスハブ追加", "summary": "Tusk_ToxicLove に新コミットが入った。"},
+        {"source": "browser", "topic": "新作アニメが検索1位", "summary": "検索ランキングで新作アニメが1位だった。"},
+        {"source": "browser_private", "topic": "TLでイベント準備", "summary": "タイムラインでイベント準備の話題が出ていた。"},
+    ], report="ｲﾛｲﾛ ﾐﾂｹﾀﾖ！"))
+
+    res = await kernel.hub_crawl(github_api=fake_gh)
+    by_topic = {s["topic"]: s for s in res["added"]}
+    assert by_topic["サバスちゃん改造中"]["scope"] == "PRIVATE_CORE"
+    assert by_topic["サバスちゃん改造中"]["origin_room"] == "dm:nanakiba_iroha"
+    assert by_topic["TTLにサバスハブ追加"]["scope"] == "PRIVATE_CORE"
+    assert by_topic["新作アニメが検索1位"]["scope"] == "PUBLIC_SAFE"
+    assert by_topic["TLでイベント準備"]["scope"] == "PRIVATE_CORE"
+    assert by_topic["TLでイベント準備"]["source"] == "browser"
+
+
+async def test_cold_start_chat_seed_and_same_room_echo_avoidance(kernel):
+    kernel.hub.add([
+        {"source": "trend", "topic": "新作プリン", "summary": "固めプリンが発売。"},
+        {"source": "chat", "topic": "さっきの作業", "summary": "ユーザーはビルドしていた。", "origin_room": "dm:nanakiba_iroha"},
+    ])
+    iroha = _make_idle(kernel, "nanakiba_iroha", 60, private_mode_unlocked=True)
+    iroha_room = kernel.rooms.get("dm:nanakiba_iroha")
+    iroha_state = memory.load_state(iroha)
+
+    # 30分未満なら注入しない
+    assert kernel.hub_seed_for_chat(iroha, iroha_room, iroha_state, elapsed_min=5.0) is None
+
+    # 60分経過：同じ部屋発の直近シードは避け、trend の方を渡す
+    picked = kernel.hub_seed_for_chat(iroha, iroha_room, iroha_state, elapsed_min=60.0)
+    assert picked is not None and picked["title"] == "新作プリン"
+    # trend 消費後、同室発の直近シードしか残らないので iroha にはもう渡さない
+    assert kernel.hub_seed_for_chat(iroha, iroha_room, iroha_state, elapsed_min=60.0) is None
+
+    # 別ルームのキャラ（個チャ解禁済み）なら dm:nanakiba_iroha 発のシードも受け取れる
+    other_id = next(c.character_id for c in list(kernel.registry) if c.character_id != "nanakiba_iroha")
+    other = _make_idle(kernel, other_id, 60, private_mode_unlocked=True)
+    other_room = kernel.rooms.get(f"dm:{other_id}")
+    other_state = memory.load_state(other)
+    got_titles = set()
+    for _ in range(2):
+        p = kernel.hub_seed_for_chat(other, other_room, other_state, elapsed_min=60.0)
+        if p:
+            got_titles.add(p["title"])
+    assert "さっきの作業" in got_titles
+
+
+async def test_hub_command_fast_paths_research_and_tools(kernel, monkeypatch):
+    from ttl import web as web_mod
+    from ttl.tools import ToolCall
+
+    _use_mock(kernel)
+    r1 = await kernel.hub_command("付箋: サーバー確認")
+    assert r1["ok"] and r1["action"] == "sticky_add"
+    assert len(kernel.hub.stickies()) == 1
+
+    r2 = await kernel.hub_command("完了 サーバー確認")
+    assert r2["ok"] and r2["action"] == "sticky_done"
+    assert kernel.hub.stickies() == []
+
+    r3 = await kernel.hub_command("リポ追加 wkz/Tusk_ToxicLove")
+    assert r3["ok"] and "wkz/Tusk_ToxicLove" in kernel.settings.get("neutral_hub.github_repos")
+
+    r4 = await kernel.hub_command("URL追加 https://x.com/home ログイン")
+    assert r4["ok"]
+    urls = kernel.settings.get("neutral_hub.browser_urls")
+    assert any(isinstance(u, dict) and u.get("url") == "https://x.com/home" and u.get("private") for u in urls)
+
+    async def fake_search(q, *, backend="auto", model=None):
+        return "Python 3.12 の要点まとめ\n\n出典：\n- Python Docs https://docs.python.org/3.12/"
+
+    monkeypatch.setattr(web_mod, "search", fake_search)
+    mock.SCRIPT.append("Python 3.12 は型パラメータ構文などが追加された。")
+    events = []
+    kernel.subscribe(lambda ev, d: events.append((ev, d)))
+    r5 = await kernel.hub_command("調べて Python 3.12")
+    assert r5["ok"] and r5["action"] == "research"
+    assert "Python 3.12" in r5["reply"]
+    assert any(ev == "sabbath.status" and d["state"] == "powerup" for ev, d in events)
+    assert len(kernel.hub_status()["log"]) >= 5
+
+    # キャラ用ツール sabbath_sticky / sabbath_research も使える
+    from ttl.kernel import Turn
+    iroha = kernel.registry.get("nanakiba_iroha")
+    room = kernel.rooms.get("dm:nanakiba_iroha")
+    tb = kernel._toolbox(Turn(room=room, start_index=0), iroha)
+    names = {s.name for s in tb.specs_for("chat")}
+    assert "sabbath_sticky" in names and "sabbath_research" in names
+    res_add = await tb.run(ToolCall(call_id="c1", name="sabbath_sticky", args={"action": "add", "text": "原稿チェック"}))
+    assert not res_add.is_error and "原稿チェック" in res_add.content
+    mock.SCRIPT.append("要点：テスト成功。")
+    res_rs = await tb.run(ToolCall(call_id="c2", name="sabbath_research", args={"query": "テスト"}))
+    assert not res_rs.is_error and "要点" in res_rs.content
+
+
+async def test_dedicated_sabbath_clock_lifecycle(kernel):
+    await kernel.start()
+    try:
+        assert kernel._sabbath_clock is not None and not kernel._sabbath_clock.done()
+    finally:
+        await kernel.stop()
+    assert kernel._sabbath_clock is None
