@@ -18,9 +18,11 @@ TTL 全体で1つの送り先を持つのはやめた。キャラは自分の家
             手元メモ（focus_cache/sessions/）は送らない
   グループ ：room.json（部屋の設定）と history.jsonl（会話）。送り先の中では ttl_rooms/<room_id>/ に置く
 
-消さない：片方にしか無いファイルは向こうへ足す。両方にあって違えば合わせる（memmerge）
+消さない：片方にしか無いファイルは向こうへ足す。
+前回そろえた版の印（runtime/memory_sync_base.json、端末ごと）と比べて、片方だけ変わっていればその側を採る。
+両方で変わっていた時（と、印がまだ無くて違う時）だけ合わせて（memmerge）、ぶつかり画面（memgit の記録）に載せる
   diary_log*.md → 見出しごとの和集合 / state.json → 新しい方＋累積の印は残す / *.jsonl → id ごとの和集合 /
-  *.json → キーの和集合（ぶつかったキーは手元）/ ほか → 長い方（同じ長さで中身が違えば手元のまま、M232）
+  *.json → キーの和集合（ぶつかったキーは手元）/ ほか → 長い方（同じ長さで中身が違えば手元を送る、M232）
 手元を書き換える前に .sync_backups/<日時>/ に控えを取る。
 """
 
@@ -381,7 +383,7 @@ class FolderStore:
         p = self.root / rel
         p.parent.mkdir(parents=True, exist_ok=True)
         tmp = p.with_name(p.name + ".tmp")
-        tmp.write_text(text, encoding="utf-8")
+        tmp.write_text(text, encoding="utf-8", newline="")
         os.replace(tmp, p)
 
     def flush(self, message: str) -> None:
@@ -471,65 +473,144 @@ def merge_file(rel: str, local: str, remote: str) -> tuple[str, bool]:
     return local, False
 
 
+def text_hash(text: str) -> str:
+    """前回そろえた版の印。改行の違い・前後の空白では変わらない。"""
+    return hashlib.sha1(_norm(text).encode("utf-8")).hexdigest()
+
+
 def sync_files(local: dict[str, Path], store: Any, *, ok: Callable[[str], bool], backup: Path,
-               message: str, who: str = "-", place: Optional[Callable[[str], Path]] = None) -> dict[str, Any]:
+               message: str, who: str = "-", place: Optional[Callable[[str], Path]] = None,
+               base: Optional[dict[str, str]] = None) -> dict[str, Any]:
     """手元のファイル（rel → Path）と送り先を合わせる。消さない。
 
     place：向こうにしか無いファイルを手元のどこに置くか（無ければ local に載っている物だけ）。
+    base ：前回そろえた時の中身の印（rel → text_hash）。片方だけ変わっていればその側を採る。
+           両方変わっていた（か、前回の印が無くて違う）時だけ merge_file で合わせて conflicts に載せる。
+    戻り値の base は今回そろえた印（呼ぶ側が保存する）。
     """
     stamp = time.strftime("%Y%m%d-%H%M%S")
-    pulled: list[str] = []
-    pushed: list[str] = []
-    kept: list[str] = []
+    old = dict(base or {})
+    out: dict[str, Any] = {}
     for attempt in range(2):
-        pulled, pushed, kept = [], [], []
+        pulled: list[str] = []
+        pushed: list[str] = []
+        kept: list[str] = []
+        conflicts: list[dict[str, Any]] = []
+        new_base = dict(old)
         remote = {k: v for k, v in store.list().items() if ok(k)}
         for rel in sorted(set(local) | set(remote)):
             lp = local.get(rel) or (place(rel) if place else None)
             lb = lp.read_bytes() if lp is not None and lp.is_file() else None
             rsha = remote.get(rel)
-            if lb is not None and rsha is not None and blob_sha(lb) == rsha:
-                continue
             if lb is None and rsha is None:
+                continue
+            if lb is not None and rsha is not None and blob_sha(lb) == rsha:
+                new_base[rel] = text_hash(_text(lb))
                 continue
             rb = store.read(rel) if rsha is not None else None
             lt, rt = _text(lb), _text(rb)
             if lb is not None and rb is not None and _norm(lt) == _norm(rt):
+                new_base[rel] = text_hash(lt)
                 continue
             if lb is None:
-                merged, decided = rt, True
+                merged = rt
             elif rb is None:
-                merged, decided = lt, True
+                merged = lt
             else:
-                merged, decided = merge_file(rel, lt, rt)
-            if not decided:
-                kept.append(rel)
-                errors.minor("M232", "memtargets", "merge", who, f"kept_local:{rel}")
-                continue
+                b = old.get(rel)
+                if b is not None and b == text_hash(rt):
+                    merged = lt  # 向こうは前回のまま → 手元で変えた分を送る
+                elif b is not None and b == text_hash(lt):
+                    merged = rt  # 手元は前回のまま → 向こうで変わった分を取り込む
+                else:
+                    merged, decided = merge_file(rel, lt, rt)
+                    if not decided:  # 決められない：手元を残して送る。向こうの版はぶつかりに残る
+                        kept.append(rel)
+                        errors.minor("M232", "memtargets", "merge", who, f"kept_local:{rel}")
+                    conflicts.append({"path": rel, "ours": lt, "theirs": rt, "merged": merged,
+                                      "how": _how(rel), "first": b is None})
             if (lb is None or _norm(merged) != _norm(lt)) and lp is not None:
                 if lb is not None:
-                    b = backup / stamp / rel
-                    b.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copy2(lp, b)
+                    bk = backup / stamp / rel
+                    bk.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(lp, bk)
                 lp.parent.mkdir(parents=True, exist_ok=True)
-                lp.write_text(merged, encoding="utf-8")
+                lp.write_text(merged, encoding="utf-8", newline="")
                 pulled.append(rel)
             if rb is None or _norm(merged) != _norm(rt):
                 store.write(rel, merged)
                 pushed.append(rel)
+            new_base[rel] = text_hash(merged)
         try:
             store.flush(message)
-            break
         except Retry:
             if attempt:
                 raise _sync_fail("push", "remote_moved")
-    return {"pulled": pulled, "pushed": pushed, "kept": kept}
+            continue
+        out = {"pulled": pulled, "pushed": pushed, "kept": kept, "conflicts": conflicts, "base": new_base}
+        break
+    return out
+
+
+def _how(rel: str) -> str:
+    name = rel.rsplit("/", 1)[-1].lower()
+    if "diary_log" in name and name.endswith(".md"):
+        return "union"
+    if name.endswith(".jsonl"):
+        return "union"
+    if name.endswith(".json"):
+        return "json"
+    return "longer"
+
+
+# ---------------------------------------------------------------- 前回そろえた版の印（端末ごと、runtime/）
+
+BASE_NAME = "memory_sync_base.json"
+
+
+def _base_file(runtime: Path) -> Path:
+    return runtime / BASE_NAME
+
+
+def load_base(runtime: Path, scope: str, key: str, t: dict[str, Any]) -> dict[str, str]:
+    """その送り先と前回そろえた印。送り先が変わっていたら使わない（空から）。"""
+    try:
+        d = json.loads(_base_file(runtime).read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+    row = d.get(f"{scope}:{key}") if isinstance(d, dict) else None
+    if not isinstance(row, dict) or row.get("target") != _target_id(t) or not isinstance(row.get("files"), dict):
+        return {}
+    return {str(k): str(v) for k, v in row["files"].items()}
+
+
+def save_base(runtime: Path, scope: str, key: str, t: Optional[dict[str, Any]], files: Optional[dict[str, str]]) -> None:
+    f = _base_file(runtime)
+    try:
+        d = json.loads(f.read_text(encoding="utf-8"))
+        d = d if isinstance(d, dict) else {}
+    except (OSError, json.JSONDecodeError):
+        d = {}
+    k = f"{scope}:{key}"
+    if t is None or files is None:
+        d.pop(k, None)
+    else:
+        d[k] = {"target": _target_id(t), "files": files}
+    runtime.mkdir(parents=True, exist_ok=True)
+    tmp = f.with_suffix(".tmp")
+    tmp.write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")
+    os.replace(tmp, f)
+
+
+def _target_id(t: dict[str, Any]) -> str:
+    return f"{t.get('provider')}|{label(t)}|{t.get('dir') or ''}"
 
 
 # ---------------------------------------------------------------- 1件ずつ
 
 def sync_character(user_data: Path, char_root: Path, *, api: GhRunner = gh_api,
-                   target: Optional[dict[str, Any]] = None, message: Optional[str] = None) -> dict[str, Any]:
+                   target: Optional[dict[str, Any]] = None, message: Optional[str] = None,
+                   runtime: Optional[Path] = None) -> dict[str, Any]:
     cid = char_root.name
     t = target or get_target(user_data, "character", cid)
     if not t:
@@ -541,13 +622,31 @@ def sync_character(user_data: Path, char_root: Path, *, api: GhRunner = gh_api,
     store = make_store(t, default_dir, api=api, who=cid)
     store.check()
     ok = char_scope(t)
+    rt = runtime if runtime is not None else Path(user_data) / "runtime"
     res = sync_files(char_files(char_root, ok), store, ok=ok, backup=char_root / ".sync_backups",
-                     message=message or f"memory(ttl): {cid}", who=cid, place=lambda rel: char_root / rel)
+                     message=message or f"memory(ttl): {cid}", who=cid, place=lambda rel: char_root / rel,
+                     base=load_base(rt, "character", cid, t))
+    save_base(rt, "character", cid, t, res.pop("base"))
+    _keep_conflicts(char_root, res)
     return _done(res)
 
 
+def _keep_conflicts(char_root: Path, res: dict[str, Any]) -> None:
+    """両方で変わっていたファイルを、ぶつかり画面（memgit の記録）へ。中身は画面で見るだけで、送るのは合流の版。"""
+    from . import memgit
+
+    items = res.get("conflicts") or []
+    res["conflicts"] = [x["path"] for x in items]
+    if items:
+        try:
+            memgit.add_conflicts(char_root, items)
+        except OSError as exc:
+            errors.minor("M000", "memtargets", "conflicts", char_root.name, repr(exc)[:120])
+
+
 def sync_group(user_data: Path, rooms_dir: Path, room_id: str, *, api: GhRunner = gh_api,
-               target: Optional[dict[str, Any]] = None, message: Optional[str] = None) -> dict[str, Any]:
+               target: Optional[dict[str, Any]] = None, message: Optional[str] = None,
+               runtime: Optional[Path] = None) -> dict[str, Any]:
     t = target or get_target(user_data, "group", room_id)
     if not t:
         return {"result": "local"}
@@ -557,9 +656,13 @@ def sync_group(user_data: Path, rooms_dir: Path, room_id: str, *, api: GhRunner 
     store = make_store(t, f"{GROUP_DIR}/{room_id}", api=api, who=room_id)
     store.check()
     files = group_files(rooms_dir, room_id)
+    rt = runtime if runtime is not None else Path(user_data) / "runtime"
     res = sync_files(files, store, ok=lambda rel: rel in files,
                      backup=rooms_dir / ".sync_backups" / room_id,
-                     message=message or f"memory(ttl): room {room_id}", who=room_id)
+                     message=message or f"memory(ttl): room {room_id}", who=room_id,
+                     base=load_base(rt, "group", room_id, t))
+    save_base(rt, "group", room_id, t, res.pop("base"))
+    res["conflicts"] = [x["path"] for x in res.get("conflicts") or []]  # グループは画面で直さない（会話は和集合）
     return _done(res)
 
 
@@ -576,7 +679,8 @@ def record(runtime: Path, scope: str, key: str, res: Optional[dict[str, Any]], e
         row["error"] = err
     elif res:
         row.update({"result": res.get("result"), "pulled": len(res.get("pulled") or []),
-                    "pushed": len(res.get("pushed") or []), "kept": len(res.get("kept") or [])})
+                    "pushed": len(res.get("pushed") or []), "kept": len(res.get("kept") or []),
+                    "conflicts": len(res.get("conflicts") or [])})
     _save_state(runtime, scope, key, row)
 
 

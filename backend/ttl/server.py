@@ -362,6 +362,7 @@ async def _memory_target(kernel: Kernel, args: dict[str, Any]) -> dict[str, Any]
     if not target:
         await asyncio.to_thread(memtargets.set_target, kernel.paths.user_data, scope, key, None)
         memtargets.forget_state(kernel.paths.runtime, scope, key)
+        memtargets.save_base(kernel.paths.runtime, scope, key, None, None)
         kernel.emit("memory.targets", {"scope": scope, "id": key})
         return {"target": None, "result": "local"}
     t = memtargets.normalize(dict(target), kernel.paths.user_data)

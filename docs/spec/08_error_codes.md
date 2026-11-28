@@ -54,7 +54,8 @@ Tusk_core `ERROR_POLICY.md` / `ERROR_CODES.md` に従う `[A5]`。共通コー�
 | `M229` | memory_git_unavailable | git が入っていないので、裏の git が ON のキャラも git 無しで続ける |
 | `M230` | pipe_semantic_unavailable | ToxicPipes: しおりの意味検索を名指しで選んだのに使えない（`gemini` で GEMINI_API_KEY が無い・`local` で fastembed が入っていない）。辞書と全文検索だけで続ける |
 | `M231` | pipe_semantic_failed | ToxicPipes: 埋め込みの呼び出しに失敗した（タイムアウト・API エラー・モデルが落とせない）。その回は意味検索なしで続ける。落ちっぱなしの間は 1 回だけ記録 |
-| `M232` | memory_sync_skipped | 記憶の同期先：両方で同じ長さの別の中身になっていたので手元のまま残した、または外部ツール（gdrive）の担当なので本体では送らなかった |
+| `M232` | memory_sync_skipped | 記憶の同期先：両方で同じ長さの別の中身になっていたので手元を送った（向こうの版はぶつかり画面に残る）、または外部ツール（gdrive）の担当なので本体では送らなかった |
+| `M233` | memory_pull_slow | 記憶の同期先からの取り込みが、文脈を組む前の待ち時間（`memory.pull_wait_sec`）に間に合わなかった。会話は先に進み、取り込みは裏で続く |
 | `M240` | filtered_text | 整形でキャラっぽくない文字を捨てた |
 | `M241` | forced_split | 句読点がなく25文字で強制分割した |
 | `M242` | turn_meta_missing | `<turn_meta>` が ON のキャラが meta を出さずに話した。言葉はそのまま流し、状態値はいまのまま |

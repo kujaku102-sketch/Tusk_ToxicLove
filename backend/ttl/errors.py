@@ -54,6 +54,7 @@ CODES: dict[str, str] = {
     "M230": "pipe_semantic_unavailable",
     "M231": "pipe_semantic_failed",
     "M232": "memory_sync_skipped",
+    "M233": "memory_pull_slow",
     "M240": "filtered_text",
     "M241": "forced_split",
     "M242": "turn_meta_missing",

@@ -118,26 +118,26 @@ def test_two_pcs_keep_both_diaries_and_newer_state(tmp_path):
     gh = FakeGitHub()
     pc1 = make_char(tmp_path / "pc1")
     pc2 = make_char(tmp_path / "pc2")
-    memtargets.sync_character(tmp_path, pc1, api=gh, target=GH)
-    memtargets.sync_character(tmp_path, pc2, api=gh, target=GH)
+    memtargets.sync_character(tmp_path, pc1, api=gh, target=GH, runtime=pc1.parent / "rt")
+    memtargets.sync_character(tmp_path, pc2, api=gh, target=GH, runtime=pc2.parent / "rt")
     (pc1 / "long_term_memory" / "diary_log.md").write_text(
         "# 日記\n\n## 11/26\n最初の日\n\n## 11/27 PC1\nPC1で話した\n", encoding="utf-8")
     (pc2 / "long_term_memory" / "diary_log.md").write_text(
         "# 日記\n\n## 11/26\n最初の日\n\n## 11/27 PC2\nPC2で話した\n", encoding="utf-8")
     (pc2 / "focus_cache" / "state.json").write_text(json.dumps(
         {"affection": 0.6, "last_updated_iso": "2026-11-27T10:00:00+09:00"}), encoding="utf-8")
-    memtargets.sync_character(tmp_path, pc1, api=gh, target=GH)
-    res = memtargets.sync_character(tmp_path, pc2, api=gh, target=GH)
+    memtargets.sync_character(tmp_path, pc1, api=gh, target=GH, runtime=pc1.parent / "rt")
+    res = memtargets.sync_character(tmp_path, pc2, api=gh, target=GH, runtime=pc2.parent / "rt")
     assert res["result"] == "merged"
     d2 = (pc2 / "long_term_memory" / "diary_log.md").read_text(encoding="utf-8")
     assert "PC1で話した" in d2 and "PC2で話した" in d2
     assert list((pc2 / ".sync_backups").rglob("diary_log.md"))  # 書き換える前の控え
-    assert memtargets.sync_character(tmp_path, pc1, api=gh, target=GH)["result"] == "pulled"
+    assert memtargets.sync_character(tmp_path, pc1, api=gh, target=GH, runtime=pc1.parent / "rt")["result"] == "pulled"
     d1 = (pc1 / "long_term_memory" / "diary_log.md").read_text(encoding="utf-8")
     assert "PC2で話した" in d1
     assert json.loads((pc1 / "focus_cache" / "state.json").read_text(encoding="utf-8"))["affection"] == 0.6
     for pc in (pc1, pc2):  # 落ち着く（行ったり来たりしない）
-        assert memtargets.sync_character(tmp_path, pc, api=gh, target=GH)["result"] == "up_to_date"
+        assert memtargets.sync_character(tmp_path, pc, api=gh, target=GH, runtime=pc.parent / "rt")["result"] == "up_to_date"
 
 
 def test_remote_moved_while_sending_retries(tmp_path):
@@ -212,10 +212,10 @@ def test_drive_folder_two_pcs_for_a_group(tmp_path):
         homes.append(rooms)
     (homes[0] / "history" / "lab.jsonl").write_text('{"id": "a", "ts": 1, "text": "1台目"}\n', encoding="utf-8")
     (homes[1] / "history" / "lab.jsonl").write_text('{"id": "b", "ts": 2, "text": "2台目"}\n', encoding="utf-8")
-    assert memtargets.sync_group(tmp_path, homes[0], "lab", target=t)["result"] == "pushed"
+    assert memtargets.sync_group(tmp_path, homes[0], "lab", target=t, runtime=homes[0].parent / "rt")["result"] == "pushed"
     assert (drive / "ttl_rooms" / "lab" / "history.jsonl").is_file()
-    assert memtargets.sync_group(tmp_path, homes[1], "lab", target=t)["result"] == "merged"
-    memtargets.sync_group(tmp_path, homes[0], "lab", target=t)
+    assert memtargets.sync_group(tmp_path, homes[1], "lab", target=t, runtime=homes[1].parent / "rt")["result"] == "merged"
+    memtargets.sync_group(tmp_path, homes[0], "lab", target=t, runtime=homes[0].parent / "rt")
     for h in homes:
         lines = (h / "history" / "lab.jsonl").read_text(encoding="utf-8").splitlines()
         assert [json.loads(x)["id"] for x in lines] == ["a", "b"]
@@ -272,3 +272,125 @@ async def test_api_target_status_and_group_sync(kernel, tmp_path):
     await dispatch(kernel, "memory.target", {"scope": "character", "id": "nanakiba_iroha", "target": None})
     st = await dispatch(kernel, "memory.status", {})
     assert {c["character_id"]: c["target"] for c in st["chars"]}["nanakiba_iroha"] is None
+
+
+# ---------------------------------------------------------------- 前回そろえた版（片方だけ変わった側を採る）
+
+def _drive_pc(tmp_path, name):
+    c = make_char(tmp_path / name)
+    return c, c.parent / "rt"
+
+
+def test_newer_shorter_edit_on_other_pc_wins(tmp_path):
+    drive = tmp_path / "Drive"
+    drive.mkdir()
+    t = {"provider": "drive", "path": str(drive)}
+    c, rt = _drive_pc(tmp_path, "pc1")
+    focus = c / "focus_cache" / "current_focus.md"
+    focus.write_text("# 今の焦点\n古い話題A\n古い話題B\n古い話題C\n", encoding="utf-8")
+    memtargets.sync_character(tmp_path, c, target=t, runtime=rt)
+    remote = drive / "nanakiba_tasko" / "focus_cache" / "current_focus.md"
+    remote.write_text("# 今の焦点\n新しい話題X\n", encoding="utf-8")  # 別の端末（AG）が短く書き直した
+    res = memtargets.sync_character(tmp_path, c, target=t, runtime=rt)
+    assert res["pulled"] == ["focus_cache/current_focus.md"] and not res["pushed"] and not res["conflicts"]
+    assert "新しい話題X" in focus.read_text(encoding="utf-8")
+    assert "古い話題A" not in remote.read_text(encoding="utf-8")
+
+
+def test_local_line_removal_is_sent_not_undone(tmp_path):
+    drive = tmp_path / "Drive"
+    drive.mkdir()
+    t = {"provider": "drive", "path": str(drive)}
+    c, rt = _drive_pc(tmp_path, "pc1")
+    mine = c / "focus_cache" / "landmine.md"
+    mine.write_text("地雷1\n地雷2\n", encoding="utf-8")
+    memtargets.sync_character(tmp_path, c, target=t, runtime=rt)
+    mine.write_text("地雷1\n", encoding="utf-8")
+    res = memtargets.sync_character(tmp_path, c, target=t, runtime=rt)
+    assert res["pushed"] == ["focus_cache/landmine.md"] and not res["pulled"]
+    assert mine.read_text(encoding="utf-8") == "地雷1\n"
+    assert (drive / "nanakiba_tasko" / "focus_cache" / "landmine.md").read_text(encoding="utf-8") == "地雷1\n"
+    # json も：向こうでだけ変えたキーは向こうの値を採る（前はキーがぶつかると手元が勝っていた）
+    routes = c / "focus_cache" / "associative_routes.json"
+    routes.write_text(json.dumps({"ゲーム": "a"}), encoding="utf-8")
+    memtargets.sync_character(tmp_path, c, target=t, runtime=rt)
+    (drive / "nanakiba_tasko" / "focus_cache" / "associative_routes.json").write_text(
+        json.dumps({"ゲーム": "b"}), encoding="utf-8")
+    memtargets.sync_character(tmp_path, c, target=t, runtime=rt)
+    assert json.loads(routes.read_text(encoding="utf-8")) == {"ゲーム": "b"}
+
+
+def test_both_changed_goes_to_conflict_screen_and_resolve_is_sent(tmp_path):
+    from ttl import memgit
+
+    drive = tmp_path / "Drive"
+    drive.mkdir()
+    t = {"provider": "drive", "path": str(drive)}
+    c, rt = _drive_pc(tmp_path, "pc1")
+    note = c / "long_term_memory" / "note.md"
+    note.write_text("はじめ\n", encoding="utf-8")
+    memtargets.sync_character(tmp_path, c, target=t, runtime=rt)
+    remote = drive / "nanakiba_tasko" / "long_term_memory" / "note.md"
+    note.write_text("手元で書いた長いほう\n", encoding="utf-8")
+    remote.write_text("向こうで書いた\n", encoding="utf-8")
+    res = memtargets.sync_character(tmp_path, c, target=t, runtime=rt)
+    assert res["conflicts"] == ["long_term_memory/note.md"]
+    rows = memgit.conflicts(c)  # 裏の git が無くても記録は残る
+    assert [r["path"] for r in rows] == ["long_term_memory/note.md"]
+    one = memgit.conflict(c, "long_term_memory/note.md")
+    assert one["ours"] == "手元で書いた長いほう\n" and one["theirs"] == "向こうで書いた\n"
+    with pytest.raises(ValueError):
+        memgit.resolve(c, "long_term_memory/note.md", pick="base")  # 前の版は無い：消さない
+    assert note.is_file()
+    memgit.resolve(c, "long_term_memory/note.md", pick="theirs")
+    assert memgit.conflicts(c) == []
+    res = memtargets.sync_character(tmp_path, c, target=t, runtime=rt)
+    assert res["pushed"] == ["long_term_memory/note.md"] and not res["conflicts"]
+    assert remote.read_text(encoding="utf-8") == "向こうで書いた\n"
+
+
+def test_changing_target_forgets_base(tmp_path):
+    d1, d2 = tmp_path / "D1", tmp_path / "D2"
+    d1.mkdir(), d2.mkdir()
+    c, rt = _drive_pc(tmp_path, "pc1")
+    memtargets.sync_character(tmp_path, c, target={"provider": "drive", "path": str(d1)}, runtime=rt)
+    assert memtargets.load_base(rt, "character", "nanakiba_tasko", {"provider": "drive", "path": str(d1)})
+    assert memtargets.load_base(rt, "character", "nanakiba_tasko", {"provider": "drive", "path": str(d2)}) == {}
+
+
+# ---------------------------------------------------------------- 取り込み（起動時・文脈を組む前）
+
+async def test_pull_before_building_context(kernel, tmp_path):
+    from ttl.adapters import mock
+    from ttl.server import dispatch
+
+    drive = tmp_path / "Drive"
+    drive.mkdir()
+    await dispatch(kernel, "memory.target", {"scope": "character", "id": "nanakiba_iroha",
+                                             "target": {"provider": "drive", "path": str(drive)}})
+    far = drive / "nanakiba_iroha" / "long_term_memory" / "from_other_pc.md"
+    far.parent.mkdir(parents=True, exist_ok=True)
+    far.write_text("別の端末で覚えた\n", encoding="utf-8")
+    mock.SCRIPT.append("うん")
+    await kernel.post("dm:nanakiba_iroha", "やあ")
+    await kernel.wait("dm:nanakiba_iroha")
+    got = kernel.paths.characters / "nanakiba_iroha" / "long_term_memory" / "from_other_pc.md"
+    assert got.read_text(encoding="utf-8") == "別の端末で覚えた\n"
+    # 間隔の中では取り込まない
+    assert await kernel.memory_pull("nanakiba_iroha") is None
+    kernel.settings.set("memory.pull_interval_sec", 0)
+    assert await kernel.memory_pull("claude", force=False) is None  # 0 は止める
+
+
+async def test_pull_on_startup(kernel, tmp_path):
+    drive = tmp_path / "Drive"
+    (drive / "nanakiba_iroha" / "long_term_memory").mkdir(parents=True)
+    (drive / "nanakiba_iroha" / "long_term_memory" / "x.md").write_text("起動時\n", encoding="utf-8")
+    memtargets.set_target(kernel.paths.user_data, "character", "nanakiba_iroha",
+                          {"provider": "drive", "path": str(drive)})
+    await kernel.start()
+    try:
+        await kernel._startup_pull
+    finally:
+        await kernel.stop()
+    assert (kernel.paths.characters / "nanakiba_iroha" / "long_term_memory" / "x.md").is_file()

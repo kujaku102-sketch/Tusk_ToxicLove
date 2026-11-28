@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import os
 import subprocess
 from datetime import datetime
 from pathlib import Path
@@ -35,6 +36,7 @@ GITIGNORE = """\
 focus_cache/sessions/
 focus_cache/session_scratchpad.md
 .sync_backups/
+.sync_conflicts.json
 *.tmp
 .DS_Store
 Thumbs.db
@@ -321,8 +323,40 @@ TEXT_MAX = 400_000                # これより大きいファイルは記録�
 PICKS = ("ours", "theirs", "merged", "base", "current")  # current：今のファイルのまま
 
 
+LOOSE_CONFLICTS = ".sync_conflicts.json"  # 裏の git が OFF のキャラはキャラフォルダ直下（同期の対象外）
+
+
 def _conflicts_file(char_root: Path) -> Path:
-    return char_root / ".git" / CONFLICTS
+    if is_repo(char_root):
+        loose = char_root / LOOSE_CONFLICTS
+        if loose.is_file():  # 後から git を ON にした：直下の記録を .git の中へ寄せる
+            try:
+                os.replace(loose, char_root / ".git" / CONFLICTS)
+            except OSError:
+                pass
+        return char_root / ".git" / CONFLICTS
+    return char_root / LOOSE_CONFLICTS
+
+
+def add_conflicts(char_root: Path, rows: list[dict[str, Any]]) -> list[str]:
+    """同期先との合わせ（memtargets）で両方変わっていたファイルを記録する。rows は path / ours / theirs / merged / how。
+
+    同じパスがまだ直されずに残っていれば、新しい方で置き換える。大きすぎる物は記録しない。
+    """
+    if not rows:
+        return []
+    items = {x["path"]: x for x in _load(char_root)}
+    at = datetime.now().astimezone().isoformat(timespec="seconds")
+    got = []
+    for r in rows:
+        texts = {k: r.get(k) for k in ("ours", "theirs", "merged")}
+        if any(isinstance(v, str) and len(v.encode("utf-8")) > TEXT_MAX for v in texts.values()):
+            continue
+        items[r["path"]] = {"path": r["path"], "at": at, "how": r.get("how") or "lines", "base": None,
+                             "origin": "target", **texts}
+        got.append(r["path"])
+    _save(char_root, list(items.values()))
+    return got
 
 
 def _load(char_root: Path) -> list[dict[str, Any]]:
@@ -434,6 +468,8 @@ def resolve(char_root: Path, path: str, *, pick: Optional[str] = None, text: Opt
         raise ValueError(f"conflict_not_found:{path}")
     if text is None and pick not in PICKS:
         raise ValueError(f"bad_pick:{pick}")
+    if text is None and pick == "base" and hit.get("origin") == "target":
+        raise ValueError("no_base")  # 前の版を持っていない記録（同期先との合わせ）。消してしまわないように
     target = char_root / path
     if char_root.resolve() not in target.resolve().parents:
         raise ValueError(f"bad_path:{path}")
@@ -446,6 +482,7 @@ def resolve(char_root: Path, path: str, *, pick: Optional[str] = None, text: Opt
         cur = target.read_text(encoding="utf-8", errors="replace") if target.is_file() else None
         if cur != body:
             target.write_text(body, encoding="utf-8", newline="")
-    committed = commit(char_root, f"memory(fix): ぶつかりを直した {path} ({'text' if text is not None else pick})", git)
+    committed = is_repo(char_root) and \
+        commit(char_root, f"memory(fix): ぶつかりを直した {path} ({'text' if text is not None else pick})", git)
     _save(char_root, [x for x in items if x["path"] != path])
     return {"path": path, "committed": committed, "left": len(items) - 1}
