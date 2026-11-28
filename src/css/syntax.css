@@ -1,0 +1,56 @@
+/* 文字の配色（src/js/syntax.js）。色は --syn-* だけ。形（吹き出し・枠）はトーク画面のまま */
+:root {
+  --syn-bg: #ffffff; --syn-fg: #000000; --syn-comment: #008000; --syn-keyword: #0000ff; --syn-string: #a31515;
+  --syn-number: #098658; --syn-func: #795e26; --syn-type: #267f99; --syn-code: #a31515; --syn-link: #006ab1;
+  --syn-strong: #000080;
+  --syn-link-char: inherit; --syn-link-user: inherit; --syn-strong-char: inherit; --syn-strong-user: inherit;
+  --syn-link-panel: var(--syn-link);
+}
+
+/* 吹き出し */
+.bubble .syn-code, .md-body code {
+  font-family: var(--ui-mono); font-size: .9em; padding: 1px 5px; border-radius: 4px;
+  background: var(--syn-bg); color: var(--syn-code); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--syn-fg) 14%, transparent);
+}
+.bubble .syn-link { text-decoration: underline; text-underline-offset: 2px; word-break: break-all; cursor: copy; }
+.msg.char .bubble .syn-link { color: var(--syn-link-char); }
+.msg.user .bubble .syn-link { color: var(--syn-link-user); }
+.msg.char .bubble .syn-strong { color: var(--syn-strong-char); }
+.msg.user .bubble .syn-strong { color: var(--syn-strong-user); }
+.syn-link.copied { animation: syn-copied .8s; }
+@keyframes syn-copied { 30% { opacity: .35; } }
+
+/* コードのカード（```ブロック```・キャラが話したコード） */
+.syn-card { max-width: 100%; width: fit-content; min-width: 120px; border-radius: 8px; background: var(--syn-bg); color: var(--syn-fg); overflow: hidden; box-shadow: 0 0 0 1px color-mix(in srgb, var(--syn-fg) 14%, transparent); white-space: normal; }
+.bubble .syn-card { margin: 4px 0; }
+.syn-card pre { margin: 0; padding: 8px 12px; font-family: var(--ui-mono); font-size: 12.5px; line-height: 1.5; white-space: pre; overflow: auto; max-height: 50vh; tab-size: 4; }
+.syn-card[data-lang]::before { content: attr(data-lang); display: block; padding: 3px 12px 0; font-size: 10px; color: var(--syn-comment); font-family: var(--ui-mono); }
+.t-c { color: var(--syn-comment); font-style: italic; }
+.t-k { color: var(--syn-keyword); }
+.t-s { color: var(--syn-string); }
+.t-n { color: var(--syn-number); }
+.t-f { color: var(--syn-func); }
+.t-t { color: var(--syn-type); }
+.syn-chip a { color: var(--syn-link-panel); text-decoration: underline; word-break: break-all; cursor: copy; }
+
+/* Markdown プレビュー（右画面） */
+.md-body pre { background: var(--syn-bg); color: var(--syn-fg); }
+.md-body pre code { box-shadow: none; color: inherit; }
+.md-body a { color: var(--syn-link-panel); }
+
+/* 設定：配色の見本 */
+.syn-sw i { width: 46px; height: 32px; border-radius: 9px; background:
+  linear-gradient(var(--s1) 0 0) 7px 7px / 14px 3px no-repeat,
+  linear-gradient(var(--s2) 0 0) 24px 7px / 15px 3px no-repeat,
+  linear-gradient(var(--s3) 0 0) 7px 14px / 22px 3px no-repeat,
+  linear-gradient(var(--s1) 0 0) 7px 21px / 9px 3px no-repeat,
+  linear-gradient(var(--s2) 0 0) 19px 21px / 18px 3px no-repeat, var(--sw-bg); }
+.syn-sw i { box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .14); }
+.syn-sw i.auto { background: linear-gradient(135deg, #ffffff 0 50%, #1e1e1e 50%); }
+.syn-sw.on i { box-shadow: 0 0 0 2px var(--ui-panel), 0 0 0 4px var(--ui-focus); }
+.syn-sample { position: relative; padding: 8px 12px; border-radius: 8px; font-family: var(--ui-mono); font-size: 12.5px; line-height: 1.6; cursor: pointer; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .12); white-space: pre; overflow: hidden; }
+.syn-sample.over-bg { box-shadow: inset 0 0 0 1px rgba(0, 0, 0, .12), inset 3px 0 0 var(--ui-focus); }
+.syn-tok { border-radius: 3px; }
+.syn-tok:hover { outline: 1px dashed currentColor; outline-offset: 1px; }
+.syn-tok.over { box-shadow: 0 2px 0 -1px currentColor; }
+.syn-color { position: absolute; width: 0; height: 0; opacity: 0; pointer-events: none; border: 0; padding: 0; }

@@ -206,7 +206,17 @@ function historyRow(m) {
   if (m.kind === "char") {
     const { row, col } = msgRow(m.speaker, m.name || charName(m.speaker), "char" + (m.interrupted ? " cut" : ""));
     if (m.turn_id) row.dataset.turn = m.turn_id;  // 書き換えた発言なら、あとで差分の小札を付ける（changes.js）
-    for (const part of replyParts(m.text)) col.append(bubble(part));  // 短く連投：空行ごとに吹き出しを分ける
+    // 短く連投：空行ごとに吹き出しを分ける。話したコード・URL（atts）は話した位置に差し込む
+    const atts = Array.isArray(m.atts) ? m.atts.slice() : [];
+    const text = String(m.text || "").trim();
+    let at = 0;
+    for (const part of replyParts(text)) {
+      const start = Math.max(at, text.indexOf(part, at));
+      while (atts.length && (atts[0].at || 0) <= start) col.append(speechAttachment(atts.shift()));
+      col.append(bubble(part));
+      at = start + part.length;
+    }
+    for (const a of atts) col.append(speechAttachment(a));
     if (m.interrupted) col.append(cutMark());
     stamp(col, m.ts);
     return row;

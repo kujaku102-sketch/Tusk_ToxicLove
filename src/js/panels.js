@@ -953,6 +953,7 @@ function renderGlobalTheme() {
     c.checked = fx[k] !== false;
     c.onchange = () => setGui("fx." + k, c.checked, c.parentNode);
   }
+  renderSyntaxPanel();
 }
 
 function editScreen(name, creating) {

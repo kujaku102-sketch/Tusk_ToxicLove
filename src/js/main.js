@@ -129,9 +129,7 @@ Core.onEvent = (ev, d) => {
   } else if (ev === "surface.attachment") {
     const t = state.live.get(d.turn_id);
     if (t) {
-      const chip = el("div", "chip");
-      chip.append(icon("clip"), el("span", null, `${d.kind}: ${d.preview}`));
-      t.dots.before(chip);
+      t.dots.before(speechAttachment(d));
     }
   } else if (ev === "turn.end") {
     const t = state.live.get(d.turn_id);

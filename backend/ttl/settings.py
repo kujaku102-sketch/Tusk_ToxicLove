@@ -77,8 +77,11 @@ DEFAULTS: dict[str, Any] = {
     # AI が書き換えたファイルの控え（changes.py）。keep_turns：何発言分残すか。max_file_kb より大きいファイルは控えない
     "changes": {"enabled": True, "keep_turns": 300, "max_file_kb": 2048},
     # 画面だけの設定。theme：全体のトーク画面（null なら部屋ごとのまま。部屋で別のを選んだらそっちが勝つ）。
-    # danmaku：チャットを見ていない時（右画面を触っている時）、キャラの発言を画面に流す。fx：toxic の画面効果
-    "gui": {"theme": None, "danmaku": True, "fx": {"crt": True, "tint": True, "bubbles": True}},
+    # danmaku：チャットを見ていない時（右画面を触っている時）、キャラの発言を画面に流す。fx：toxic の画面効果。
+    # syntax：文字の配色（src/js/syntax.js）。preset は dark_plus / monokai など（null はトーク画面の形に合わせる）、
+    # colors は役ごとの上書き {"link": "#rrggbb", …}
+    "gui": {"theme": None, "danmaku": True, "fx": {"crt": True, "tint": True, "bubbles": True},
+            "syntax": {"preset": None, "colors": {}}},
     "server": {"host": "127.0.0.1", "port": 8765, "allowed_origins": []},
     # 使いすぎの上限（1日のトークン数、0 で無し）。auto_daily_tokens を超えたら Heartbeat と放っておいた時の蒸留を止める。
     # daily_tokens を超えたら発言も受けない（F204）。数えるのは会話の応答だけ（埋め込み・検索・画像は入らない）
