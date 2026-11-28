@@ -37,6 +37,17 @@ OPEN = "<turn_meta>"
 CLOSE = "</turn_meta>"
 MAX_META_CHARS = 1200
 
+# モデルはタグを崩して出すことがある（`[turn_meta>`・`＜turn_meta＞`・`【turn_meta】`・`<turn meta>` など）。
+# 開き・閉じとも括弧の種類と全角半角、間の空白、大小文字を問わずに受ける。
+_LB = "<\\[＜〈《【「(（{｛"
+_RB = ">\\]＞〉》】」)）}｝"
+_OPEN_RE = re.compile(rf"[{_LB}][ \t　]*turn[ \t　_＿-]?meta[ \t　]*[{_RB}]", re.I)
+_CLOSE_RE = re.compile(rf"[{_LB}][ \t　]*[/／][ \t　]*turn[ \t　_＿-]?meta[ \t　]*[{_RB}]", re.I)
+# タグごと落としてJSONだけ出した時：先頭なら meta のキーどれか、途中なら "inner" で始まる {…} を meta とみなす
+_BARE_HEAD_RE = re.compile(r'\{[ \t\r\n]*"(?:inner|gate|mode|delta|voice|t13|tone_note)"[ \t]*:')
+_BARE_MID_RE = re.compile(r'\{[ \t\r\n]*"inner"[ \t]*:')
+_BARE_PROBES = ('{"inner":', '{"gate":', '{"mode":', '{"delta":', '{"voice":', '{"t13":', '{"tone_note":')
+
 DEFAULT_PRIVATE_ONLY = ("toxic_jealous", "rebel_care", "deep_resonance", "raw_spillover")
 DEFAULT_PUBLIC_FALLBACK = "pamper_tease_stream"
 VOICE_KEYS = ("joy", "anger", "sorrow", "fun")
@@ -125,7 +136,7 @@ def _truthy(val: Any) -> bool:
 INSTRUCTION = """\
 【出力の順番：`<turn_meta>` 先行思考（v4.1）】
 話す言葉の前に、必ず先頭で `<turn_meta>{{1行のJSON}}</turn_meta>` を出してから、閉じタグの直後に改行して話す言葉だけを書く。
-`<turn_meta>` の中身は画面にも声にも出ない。コードブロックで囲まない。閉じタグ `</turn_meta>` を忘れない。
+`<turn_meta>` の中身は画面にも声にも出ない。コードブロックで囲まない。閉じタグ `</turn_meta>` を忘れない、タグは半角の `<` `>` のまま（`[` や全角に変えない）。グループでも同じ。
 キーはこの順に、左から順に考えて、そのまま言葉に熱を乗せる：
 1. "inner"：フィルターなしの本心（嬉しい・面白い・ヤキモチ・心細さも検閲せず1〜2文）
 2. "gate"：いまの状態・話の流れ・スコープからどう表に出すか（PASS_RAW / PLAY_TEASE / HOLD_DARK / PUBLIC_MASK / RAW_SPILLOVER ＋ 短い理由）
@@ -241,14 +252,37 @@ def _could_be_fence_open(tail: str) -> bool:
     else:
         return False
     rest = rest.lstrip(" \t")
-    return len(rest) < len(OPEN) and OPEN.startswith(rest)
+    return not rest or _tag_prefix(rest, close=False)
+
+
+def _tag_prefix(t: str, close: bool) -> bool:
+    """t が（崩れた形も含む）開き／閉じタグの書きかけかもしれないか。"""
+    if not t or t[0] not in _LB.replace("\\", ""):
+        return False
+    r = t[1:].lstrip(" \t　")
+    if close:
+        if not r:
+            return True
+        if r[0] not in "/／":
+            return False
+        r = r[1:].lstrip(" \t　")
+    r = r.lower().replace(" ", "_").replace("　", "_").replace("＿", "_").replace("-", "_")
+    r = r.rstrip("_") if r.startswith("turn_meta") else r
+    return len(r) <= len("turn_meta") and "turn_meta".startswith(r)
+
+
+def _bare_prefix(t: str) -> bool:
+    """t が `{"inner":` など、タグ無し meta の書き出しの書きかけかもしれないか。"""
+    c = re.sub(r"[ \t\r\n]+", "", t)
+    return bool(c) and len(c) < 14 and any(p.startswith(c) for p in _BARE_PROBES)
 
 
 def _holdback(s: str) -> int:
-    """s の末尾のうち、`<turn_meta>`（前に ``` 囲みが付く形も含む）の書きかけかもしれない長さ。その分だけ待つ。"""
+    """s の末尾のうち、`<turn_meta>`（崩れた括弧・前に ``` 囲みが付く形・タグ無しの `{"inner":` も含む）の
+    書きかけかもしれない長さ。その分だけ待つ。"""
     best = 0
-    for k in range(1, min(len(s), len(OPEN) - 1) + 1):
-        if OPEN.startswith(s[-k:]):
+    for k in range(1, min(len(s), 16) + 1):
+        if _tag_prefix(s[-k:], close=False) or _bare_prefix(s[-k:]):
             best = k
     idx = s.rfind("```")
     if idx >= 0 and _could_be_fence_open(s[idx:]):
@@ -263,7 +297,7 @@ def _holdback(s: str) -> int:
 def salvage_speech(broken: str) -> str:
     """JSON が読めないまま閉じタグも来なかった中身から、話した言葉だけを拾う（meta らしい行は全部捨てる）。"""
     keep = []
-    for line in broken.replace(CLOSE, "\n").splitlines():
+    for line in _CLOSE_RE.sub("\n", broken).splitlines():
         s = line.strip()
         if not s or s.startswith(("{", "}", '"', "```")) or _META_LINE_RE.search(s):
             continue
@@ -286,6 +320,8 @@ class TurnMetaFilter:
         self.in_meta = False
         self.after_close = False
         self.fenced = False
+        self.open_tag = ""
+        self.bare = False          # タグ無しで {…} だけ出した meta を読んでいる
         self.started = False       # 言葉を1文字でも出したか（先頭の空白・改行は捨てる）
         self.meta: Optional[dict[str, Any]] = None  # 最初に読めた meta
         self.metas = 0             # 見つけた <turn_meta> の数
@@ -331,6 +367,15 @@ class TurnMetaFilter:
             if self.in_meta:
                 self.meta_buf += self.buf
                 self.buf = ""
+                body = self.meta_buf.lstrip(" \t\r\n")
+                if body and not self.bare and not self.fenced and not body.startswith(("{", "`")):
+                    # タグの後が {…} じゃない：タグの話をしているだけ。タグごと言葉に戻す
+                    self.in_meta = False
+                    self.metas -= 1
+                    out += self._text(self.open_tag)
+                    self.buf = self.meta_buf
+                    self.meta_buf = ""
+                    continue
                 got = self._consume_meta(final)
                 if got is None:
                     return out
@@ -338,19 +383,24 @@ class TurnMetaFilter:
                 continue
             if self.after_close and not self._strip_after_close(final):
                 return out
-            i = self.buf.find(OPEN)
-            if i >= 0:
+            found = self._find_open()
+            if found is not None:
+                i, j, bare = found
                 head = self.buf[:i]
                 m = _FENCE_BEFORE_RE.search(head)
                 self.fenced = bool(m)
                 if m:
                     head = head[: m.start()]
                 out += self._text(head)
-                self.buf = self.buf[i + len(OPEN):]
+                self.open_tag = self.buf[i:j]
+                self.buf = self.buf[j:]
                 self.in_meta = True
+                self.bare = bare
                 self.meta_buf = ""
                 self.metas += 1
                 continue
+            if not self.started and not final and _bare_prefix(self.buf):
+                return out  # 先頭が `{"in` まで：タグ無し meta の書き出しかもしれないので待つ
             keep = 0 if final else _holdback(self.buf)
             if not self.started and not final:
                 # 先頭の空白だけなら、まだ何も出さない（```\n<turn_meta> の前の改行など）
@@ -360,11 +410,27 @@ class TurnMetaFilter:
             out += self._text(emit)
             return out
 
+    def _find_open(self) -> Optional[tuple[int, int, bool]]:
+        """meta の始まり（タグの位置, 中身の始まり, タグ無しか）。崩れた開きタグ・タグ無しの {…} も拾う。"""
+        hits = []
+        m = _OPEN_RE.search(self.buf)
+        if m:
+            hits.append((m.start(), m.end(), False))
+        lead = len(self.buf) - len(self.buf.lstrip(" \t\r\n"))
+        if not self.started and _BARE_HEAD_RE.match(self.buf, lead):
+            hits.append((lead, lead, True))
+        b = _BARE_MID_RE.search(self.buf)
+        if b:
+            hits.append((b.start(), b.start(), True))
+        return min(hits) if hits else None
+
     def _consume_meta(self, final: bool) -> Optional[list[tuple[str, Any]]]:
         """meta の中身を読む。読み切ったら出すもの（[] もあり）、まだ足りなければ None。"""
-        j = self.meta_buf.find(CLOSE)
-        if j >= 0:
-            blob, rest = self.meta_buf[:j], self.meta_buf[j + len(CLOSE):]
+        c = _CLOSE_RE.search(self.meta_buf)
+        if c:
+            blob, rest = self.meta_buf[: c.start()], self.meta_buf[c.end():]
+            if self.bare:
+                self.broken.append("no_tag")
             meta = _load_meta(_FENCE_OPEN_RE.sub("", blob) if blob.strip().startswith("```") else blob)
             if meta is None:
                 self.broken.append("bad_json")
@@ -381,10 +447,10 @@ class TurnMetaFilter:
                 t = tail.lstrip()
                 if not t and not final:
                     return None  # 閉じタグを待つ
-                if t and len(t) < len(CLOSE) and CLOSE.startswith(t) and not final:
+                if t and _tag_prefix(t[:16], close=True) and not final:
                     return None  # 閉じタグの書きかけ
                 # 閉じタグ抜け：JSON の終わりで meta を閉じて、続きは言葉として扱う
-                self.broken.append("no_close")
+                self.broken.append("no_tag" if self.bare else "no_close")
                 self._end_meta(tail)
                 return self._meta(obj if isinstance(obj, dict) else None)
         if final or len(self.meta_buf) > self.max_meta_chars:
@@ -395,6 +461,7 @@ class TurnMetaFilter:
         self.broken.append("overflow" if not final else "bad_json")
         speech = salvage_speech(self.meta_buf)
         self.in_meta = False
+        self.bare = False
         self.meta_buf = ""
         self.fenced = False
         self.after_close = False
@@ -402,6 +469,7 @@ class TurnMetaFilter:
 
     def _end_meta(self, rest: str) -> None:
         self.in_meta = False
+        self.bare = False
         self.meta_buf = ""
         self.buf = rest + self.buf
         self.after_close = True
@@ -421,6 +489,70 @@ class TurnMetaFilter:
         self.after_close = False
         self.fenced = False
         return True
+
+
+def _skip_ws(text: str, k: int) -> int:
+    while k < len(text) and text[k] in " \t\r\n":
+        k += 1
+    return k
+
+
+def scrub(text: str, *, strip: bool = True) -> str:
+    """もう保存してある文（ルーム履歴・手元メモ）から、漏れた meta を剥がす。前の版で画面に出てしまった分の掃除用。
+
+    タグ（崩れた形も）の直後が `{` の時だけ剥がす。タグの話をしているだけの文はそのまま。"""
+    if not text or ("meta" not in text.lower() and '"inner"' not in text):
+        return text
+    dec = json.JSONDecoder()
+    out: list[str] = []
+    pos = 0
+    changed = False
+    while pos < len(text):
+        m = _OPEN_RE.search(text, pos)
+        b = _BARE_MID_RE.search(text, pos)
+        cands = [x for x in ((m.start(), m.end()) if m else None, (b.start(), b.start()) if b else None) if x]
+        if not cands:
+            break
+        i, j = min(cands)
+        k = _skip_ws(text, j)
+        fenced_in = text.startswith("```", k)
+        if fenced_in:
+            fm = _FENCE_OPEN_RE.match(text, k)
+            k = _skip_ws(text, fm.end())
+        end = -1
+        if text.startswith("{", k):
+            try:
+                _, end = dec.raw_decode(text, k)
+            except (json.JSONDecodeError, ValueError):
+                c = _CLOSE_RE.search(text, k, k + MAX_META_CHARS * 2)
+                end = c.start() if c else -1
+        if end < 0:  # meta ではない（タグの話をしているだけ等）：そのまま残して先へ
+            nxt = max(j, i + 1)
+            out.append(text[pos:nxt])
+            pos = nxt
+            continue
+        c = _CLOSE_RE.match(text, _skip_ws(text, end))
+        if c:
+            end = c.end()
+        if fenced_in:
+            e2 = _skip_ws(text, end)
+            if text.startswith("```", e2):
+                end = e2 + 3
+        head = text[pos:i]
+        f = _FENCE_BEFORE_RE.search(head)
+        if f:
+            head = head[: f.start()]
+            e2 = _skip_ws(text, end)
+            if text.startswith("```", e2):
+                end = e2 + 3
+        out.append(head)
+        pos = _skip_ws(text, end)
+        changed = True
+    if not changed:
+        return text
+    out.append(text[pos:])
+    joined = "".join(out)
+    return joined.strip() if strip else joined
 
 
 def split(raw: str) -> tuple[Optional[dict[str, Any]], str]:

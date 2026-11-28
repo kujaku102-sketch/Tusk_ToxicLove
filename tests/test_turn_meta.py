@@ -42,6 +42,18 @@ LEAK_CASES = {
                     '"boredom":Infinity},"voice":"大きい声"}</turn_meta>\n' + SPEECH),
     "twice": f"<turn_meta>{J}</turn_meta>\nまず読むね。<turn_meta>{J}</turn_meta>\n{SPEECH}",
     "leading_blank": f"\n\n  <turn_meta>{J}</turn_meta>\n\n{SPEECH}",
+    # 崩れた開きタグ（グループのたすこで実際に出た形：[turn_meta>…</turn_meta>）
+    "square_open": f"[turn_meta>{J}</turn_meta> @いろは {SPEECH}",
+    "square_both": f"[turn_meta]{J}[/turn_meta]\n{SPEECH}",
+    "zenkaku": f"＜turn_meta＞{J}＜／turn_meta＞\n{SPEECH}",
+    "lenticular": f"【turn_meta】{J}【/turn_meta】\n{SPEECH}",
+    "spaced_upper": f"< Turn Meta >{J}</ turn_meta >\n{SPEECH}",
+    "broken_close": f"<turn_meta>{J}</turn_meta]\n{SPEECH}",
+    # タグ無しで JSON だけ／開きタグだけ抜けた
+    "bare_json": f"{J}\n{SPEECH}",
+    "bare_json_close": f"{J}</turn_meta>\n{SPEECH}",
+    "mid_text_square": f"もーっ。[turn_meta>{J}</turn_meta>\n{SPEECH}",
+    "mid_text_bare": f"うんうん。{J}\n{SPEECH}",
 }
 
 
@@ -97,6 +109,33 @@ def test_filter_leaves_plain_text_and_code_alone():
     for raw in ("a<b は真、<3 だよ", "こう書くよ\n```python\nprint(1)\n```\nおわり", "タグ無しの返事"):
         f, text, _ = _run_filter(raw, 3)
         assert text == raw and f.meta is None and not f.broken
+
+
+def test_filter_reads_meta_from_broken_tags():
+    for name in ("square_open", "square_both", "zenkaku", "lenticular", "spaced_upper", "broken_close",
+                 "mid_text_square"):
+        f, _, _ = _run_filter(LEAK_CASES[name], 5)
+        assert f.meta and f.meta["inner"] == SECRET, name
+    for name in ("bare_json", "bare_json_close", "mid_text_bare"):
+        f, _, _ = _run_filter(LEAK_CASES[name], 5)
+        assert f.meta and f.meta["inner"] == SECRET and "no_tag" in f.broken, name
+
+
+def test_filter_leaves_brackets_and_json_talk_alone():
+    for raw in ("[メモ] これ見て（turn は3回目）", '設定は {"mode": "x"} みたいに書く', "【告知】あした配信",
+                "[turn_meta] っていうタグの話だよ"):
+        f, text, _ = _run_filter(raw, 2)
+        assert text == raw and f.meta is None, raw
+
+
+def test_scrub_cleans_saved_leaks():
+    for name in sorted(LEAK_CASES):
+        if name in ("broken_json", "truncated_no_close", "no_close_multiline"):
+            continue
+        got = turn_meta.scrub(LEAK_CASES[name])
+        assert not _leaks(got) and SPEECH in got, (name, got)
+    for raw in ("<turn_meta> タグの話だけ", "ふつうの返事", '設定は {"mode": "x"} で'):
+        assert turn_meta.scrub(raw) == raw
 
 
 def test_split_for_non_stream():
@@ -368,3 +407,39 @@ def test_reset_keeps_recent_setting_zero(kernel):
                  encoding="utf-8")
     memory.reset_scratchpad(iroha, DM, keep_recent=0)
     assert memory._kept_sections(memory.read_scratchpad(iroha, DM))[2] == []
+
+
+# ------------------------------------------------------------------ グループ・前の版の漏れ
+
+
+async def test_group_hides_broken_tag_meta(kernel, paths):
+    """グループでも同じパーサを通る：[turn_meta>…</turn_meta> も、turn_meta OFF のキャラ（claude）でも剥がす。"""
+    kernel.rooms.create_group("dev", "開発会議", ["nanakiba_iroha", "claude"])
+    mock.SCRIPT.clear()
+    mock.SCRIPT.extend([LEAK_CASES["square_open"], LEAK_CASES["mid_text_square"]])
+    await kernel.post("dev", "ふたりとも見てる？")
+    await kernel.wait("dev")
+    mock.SCRIPT.clear()
+    recs = surface_records(paths)
+    assert any(r["type"] == "speech" and r.get("text") for r in recs)
+    assert not _leaks(json.dumps(recs, ensure_ascii=False))
+    hist = kernel.rooms.history("dev")
+    assert any(m["kind"] == "char" for m in hist)
+    assert not _leaks(json.dumps(hist, ensure_ascii=False))
+    assert not _leaks(memory.read_scratchpad(_iroha(kernel), "dev"))
+
+
+def test_saved_leaks_are_scrubbed_on_load(kernel):
+    """前の版で履歴・手元メモ③に残った meta は、読み込む時に剥がす（画面にも文脈にも戻さない）。"""
+    kernel.rooms.create_group("old", "前の版", ["nanakiba_iroha"])
+    kernel.rooms.append("old", speaker="nanakiba_iroha", name="いろは", text=LEAK_CASES["square_open"], kind="char")
+    kernel.rooms._history.pop("old")
+    hist = kernel.rooms.history("old")
+    assert not _leaks(hist[-1]["text"]) and hist[-1]["text"].startswith("@いろは")
+    iroha = _iroha(kernel)
+    path = memory.ensure_scratchpad(iroha, "old")
+    path.write_text(path.read_text(encoding="utf-8")
+                    + f"\n### [2026-11-28 15:37] turn=1 id=x\n- **いろは**: {LEAK_CASES['square_open']}\n",
+                    encoding="utf-8")
+    pad = memory.read_scratchpad(iroha, "old")
+    assert not _leaks(pad) and "- **いろは**: @いろは" in pad

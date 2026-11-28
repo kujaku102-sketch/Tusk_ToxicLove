@@ -71,7 +71,9 @@ def ensure_scratchpad(char: Character, room_id: str) -> Path:
 
 
 def read_scratchpad(char: Character, room_id: str) -> str:
-    return ensure_scratchpad(char, room_id).read_text(encoding="utf-8")
+    from . import turn_meta  # 前の版で剥がし損ねて③に残った <turn_meta> を、文脈・蒸留へ戻さない
+
+    return turn_meta.scrub(ensure_scratchpad(char, room_id).read_text(encoding="utf-8"), strip=False)
 
 
 def scratchpad_buffer(char: Character, room_id: str) -> str:
@@ -96,7 +98,9 @@ def scratchpad_turn_blocks(char: Character, room_id: str) -> list[tuple[str, lis
     path = scratchpad_path(char, room_id)
     if not path.exists():
         return []
-    text = path.read_text(encoding="utf-8", errors="replace")
+    from . import turn_meta
+
+    text = turn_meta.scrub(path.read_text(encoding="utf-8", errors="replace"), strip=False)
     if BUFFER_MARK in text:
         text = text.split(BUFFER_MARK, 1)[1]
     blocks: list[tuple[str, list[tuple[str, str]]]] = []
@@ -156,6 +160,9 @@ def _section_entries(text: str, mark: str) -> list[str]:
 
 
 def _kept_sections(text: str) -> tuple[list[str], list[str], list[str]]:
+    from . import turn_meta
+
+    text = turn_meta.scrub(text, strip=False)
     head = text.split(BUFFER_MARK, 1)[0] if BUFFER_MARK in text else text  # ③の中の同じ見出しは拾わない
     return _section_entries(head, HOT_MARK), _section_entries(head, SPILL_MARK), _section_entries(head, RECENT_MARK)
 

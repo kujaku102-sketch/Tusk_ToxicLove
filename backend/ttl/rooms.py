@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Optional
 
-from . import errors
+from . import errors, turn_meta
 
 ROOM_ID_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_-]{0,63}$")
 PURPOSES = ("chat", "work", "custom")
@@ -261,9 +261,13 @@ class RoomStore:
             if p.exists():
                 for line in p.read_text(encoding="utf-8").splitlines():
                     try:
-                        items.append(json.loads(line))
+                        msg = json.loads(line)
                     except json.JSONDecodeError:
                         continue
+                    if isinstance(msg, dict) and msg.get("kind") == "char" and isinstance(msg.get("text"), str):
+                        # 前の版で剥がし損ねた <turn_meta>（[turn_meta> など崩れた形）を、画面にも文脈にも戻さない
+                        msg["text"] = turn_meta.scrub(msg["text"])
+                    items.append(msg)
             self._dropped[room_id] = max(0, len(items) - HISTORY_KEEP)
             self._history[room_id] = items[-HISTORY_KEEP:]
         return self._history[room_id]
