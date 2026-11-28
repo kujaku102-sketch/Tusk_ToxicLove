@@ -5,6 +5,8 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[cfg(feature = "browser")]
+mod browser;
 mod kernel;
 
 use std::time::Duration;
@@ -38,14 +40,25 @@ fn start_view() -> Option<serde_json::Value> {
 }
 
 fn main() {
-    tauri::Builder::default()
-        .manage(kernel::Kernel::default())
+    let kernel = kernel::Kernel::default();
+    let builder = tauri::Builder::default().manage(kernel.clone());
+    // 内蔵ブラウザは feature "browser"（既定で入る）。外した殻では browser_* のコマンドが無く、画面もボタンを出さない
+    #[cfg(feature = "browser")]
+    let builder = builder.manage(browser::Browser::new(kernel.clone())).invoke_handler(tauri::generate_handler![
+        core_port,
+        start_view,
+        browser::browser_exec,
+        browser::browser_show,
+        browser::browser_bar
+    ]);
+    #[cfg(not(feature = "browser"))]
+    let builder = builder.invoke_handler(tauri::generate_handler![core_port, start_view]);
+    builder
         .setup(|app| {
             let kernel = app.state::<kernel::Kernel>().inner().clone();
             std::thread::spawn(move || kernel.start());
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![core_port, start_view])
         .build(tauri::generate_context!())
         .expect("Tauri を起動できなかった")
         .run(|app, event| {

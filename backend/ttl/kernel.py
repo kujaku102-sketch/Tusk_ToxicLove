@@ -126,6 +126,9 @@ class Kernel(RoomOps, CharOps, AttachOps, SpeakOps, MemorySyncOps, AutoOps):
         self.reminders = ReminderStore(self.paths.user_data / "reminders.json", self.notifier)
         self._distill_lock = asyncio.Lock()
         self.approvals: dict[str, asyncio.Future] = {}
+        from .browser import BrowserHub
+
+        self.browser = BrowserHub()  # 内蔵ブラウザの口（窓は GUI の殻が持つ。browser.py）
         from .changes import ChangeStore
 
         # AI が書き換えたファイルの控え（発言ごと）。差分を見せて、その発言の分を戻す

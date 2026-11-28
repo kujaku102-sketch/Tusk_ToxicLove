@@ -95,6 +95,7 @@
     </div>
     <div class="rail-fill"></div>
     <button id="btn-merge" class="rail-btn merge" hidden title="記憶のぶつかり"><svg class="ic"><use href="#i-branch"/></svg><b id="merge-count"></b></button>
+    <button id="btn-browser" class="rail-btn browser" hidden title="ブラウザ"><svg class="ic"><use href="#i-globe"/></svg></button>
     <button id="btn-palette" class="rail-btn" title="コマンド（Ctrl+Shift+P）"><svg class="ic"><use href="#i-command"/></svg></button>
     <button id="btn-sync" class="rail-btn sync" title="同期先"><svg class="ic"><use href="#i-cloud"/></svg><b id="sync-count"></b></button>
     <button id="btn-chars" class="rail-btn" title="キャラ"><svg class="ic"><use href="#i-users"/></svg></button>
@@ -469,7 +470,7 @@
 
 <!-- run_cmd の実行前確認（tools.run_cmd.policy = ask の時） -->
 <dialog id="dlg-approval">
-  <h3>コマンド実行する？</h3>
+  <h3 id="ap-title">コマンド実行する？</h3>
   <div id="ap-who" class="ap-who"></div>
   <pre id="ap-cmd" class="cmd"></pre>
   <div id="ap-cwd" class="ap-cwd"></div>
@@ -553,6 +554,7 @@
 <script src="js/assets.js"></script>
 <script src="js/skin.js"></script>
 <script src="js/play.js"></script>
+<script src="js/browser.js"></script>
 <script src="js/main.js"></script>
 </body>
 </html>

@@ -41,6 +41,9 @@ DEFAULTS: dict[str, Any] = {
         # generate_image（Gemini の画像モデル。GEMINI_API_KEY が要る）
         "image": {"enabled": True, "model": "gemini-3.1-flash-image"},
     },
+    # 内蔵ブラウザ（browser.py / src-tauri/src/browser.rs）。ブラウザを持つ画面（TTL のアプリ）がつながっている時だけ使える。
+    # write_policy：ask（既定。普通のリンク以外を押す・文字を入れる前に毎回聞く）/ deny（読むだけ）
+    "browser": {"enabled": True, "write_policy": "ask"},
     # os_notify：OS の通知でも出す。Windows はタスク スケジューラに予約するので TTL を閉じていても届く（os_notify.py）
     "reminders": {"enabled": True, "check_interval_sec": 20, "os_notify": True},
     # 放っておかれたキャラが個チャで自分から話しかける（backend/ttl/heartbeat.py）。

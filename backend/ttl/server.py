@@ -170,6 +170,9 @@ async def dispatch(kernel: Kernel, cmd: str, args: dict[str, Any]) -> Any:
     if cmd == "settings.set":
         kernel.settings.set(args["key"], args["value"])
         return {"ok": True}
+    if cmd == "browser.respond":
+        return {"accepted": kernel.browser.resolve(args["request_id"], bool(args.get("ok")),
+                                                   args.get("result"), args.get("error"))}
     if cmd == "approval.respond":
         return {"accepted": kernel.resolve_approval(args["request_id"], bool(args.get("approved")))}
     if cmd == "artifact.open":
@@ -996,6 +999,7 @@ def create_app(kernel: Kernel) -> Starlette:
     async def ws_endpoint(ws: WebSocket) -> None:
         await ws.accept()
         screen = False  # 本番の画面は最初に gui.hello を送ってくる（gui.open を受けられる印）
+        detach_browser = None  # ブラウザを持つ画面（TTL のアプリ）は browser.attach を送ってくる
         queue: asyncio.Queue = asyncio.Queue()
         unsubscribe = kernel.subscribe(lambda ev, data: queue.put_nowait({"event": ev, "data": data}))
 
@@ -1028,6 +1032,12 @@ def create_app(kernel: Kernel) -> Starlette:
                         kernel.gui_clients += 1
                     queue.put_nowait({"id": msg.get("id"), "ok": True, "result": True})
                     continue
+                if msg.get("cmd") == "browser.attach":
+                    if detach_browser is None:
+                        detach_browser = kernel.browser.attach(
+                            lambda d: queue.put_nowait({"event": "browser.cmd", "data": d}))
+                    queue.put_nowait({"id": msg.get("id"), "ok": True, "result": True})
+                    continue
                 if msg.get("cmd") in BACKGROUND_CMDS:
                     # 長く走るもの（コンソールのコマンド）は待たない。走っている間も ■ やほかの操作を受ける
                     t = asyncio.create_task(answer(msg))
@@ -1039,6 +1049,8 @@ def create_app(kernel: Kernel) -> Starlette:
             pass
         finally:
             kernel.gui_clients -= screen
+            if detach_browser is not None:
+                detach_browser()
             unsubscribe()
             pumper.cancel()
 

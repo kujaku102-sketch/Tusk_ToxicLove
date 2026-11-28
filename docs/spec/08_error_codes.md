@@ -83,3 +83,11 @@ Tusk_core `ERROR_POLICY.md` / `ERROR_CODES.md` に従う `[A5]`。共通コー�
 | `M340` | change_not_kept | ファイルが大きすぎて（`changes.max_file_kb` 超え）控えを取らなかった。差分は出せず、戻せない |
 | `M341` | change_revert_conflict | 戻そうとしたファイルが、その発言のあとで変わっていたので戻さなかった（上書きしていいなら force で戻す） |
 | `M350` | model_list_failed | API からモデルの一覧を取れなかった（キーが無い・通信できない）。一覧は今キャラが使っているモデルだけになる。手で ID を入れれば選べる |
+
+## 内蔵ブラウザ（browser.py）
+
+| Code | Name | 条件 |
+| :--- | :--- | :--- |
+| `M360` | browser_unavailable | ブラウザを持つ画面（TTL のアプリ）がつながっていない。CUI だけ・普通のブラウザで開いた画面では browser_* ツールは出ない |
+| `M361` | browser_op_failed | ブラウザの操作が失敗した・返事が来なかった（窓を閉じた・ページが変わった・「触らないで」中など） |
+| `M362` | browser_write_refused | 普通のリンク以外を押す・文字を入れるのを、ユーザーが断った／時間切れ／`browser.write_policy` が deny |

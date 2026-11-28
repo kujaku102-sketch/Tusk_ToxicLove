@@ -1,4 +1,4 @@
-// ダイアログ：run_cmd の実行前確認、グループを作る、未保存の確認。
+// ダイアログ：run_cmd・内蔵ブラウザで押す／入れる前の確認、グループを作る、未保存の確認。
 // window.confirm は使わない（Tauri の WebView によっては出ない）。
 "use strict";
 
@@ -26,8 +26,15 @@ function showNextApproval() {
   approvals.shown = req;
   const name = charName(req.character_id);
   $("ap-who").replaceChildren(avatar(req.character_id, name, "xs"), el("span", null, `${name}のリクエスト`));
-  $("ap-cmd").textContent = req.command;
-  $("ap-cwd").textContent = `場所: ${cwdPath(req.cwd)}`;
+  // 内蔵ブラウザ（browser_click / browser_type）は「どこで・何を」。run_cmd は「どこで・どのコマンド」
+  const web = String(req.tool || "").startsWith("browser_");
+  const typing = req.tool === "browser_type";
+  $("ap-title").textContent = web ? (typing ? "これ入力する？" : "これ押す？") : "コマンド実行する？";
+  $("ap-yes").textContent = web ? (typing ? "入力" : "押す") : "実行";
+  $("dlg-approval").classList.toggle("web", web);
+  $("ap-cmd").textContent = web ? (typing ? req.text : `「${req.target || ""}」`) : req.command;
+  if (web && typing && req.target) $("ap-cmd").dataset.into = req.target; else delete $("ap-cmd").dataset.into;
+  $("ap-cwd").textContent = `場所: ${web ? req.url || "" : cwdPath(req.cwd)}`;
   // 残り時間は文字と逆進行バーで。0 になったら閉じる（カーネルも同じ時間で断った扱いにする）
   const total = (req.timeout_sec || 300) * 1000;
   const until = Date.now() + total;

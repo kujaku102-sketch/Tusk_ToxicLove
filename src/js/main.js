@@ -39,6 +39,7 @@ async function startView() {
 Core.onOpen = async () => {
   setConn(true);
   Core.call("gui.hello").catch(() => {});
+  attachBrowser();
   try {
     // 依存のない初期 RPC を並列化して起動を短縮（docs/IDE_BACKLOG_AND_PERF.md §3.3）
     const [cfg, chars] = await Promise.all([
@@ -148,6 +149,9 @@ Core.onEvent = (ev, d) => {
     addSys(null, null, d.line);
   } else if (ev === "artifact.open") {
     refreshFiles().then(() => openFile(d.path, d.range, d.workspace));
+  } else if (ev === "browser.cmd") {
+    onBrowserCmd(d);
+    return;
   } else if (ev === "approval.request") {
     requestApproval(d);
   } else if (ev === "approval.done") {
@@ -218,6 +222,7 @@ setupSlash();
 setupPalette();
 setupInput();
 setupClose();
+setupBrowser();
 setConn(false);
 Core.connect(false);
 // つながらなくても右画面が開いている時だけ Monaco を遅延起動

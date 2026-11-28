@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "browser-bar",
+  "description": "内蔵ブラウザの URL バー（同梱の browser.html）。ページの様子（browser-state）を受け取るだけ。外のページ（browser-page）には何も渡さない",
+  "webviews": ["browser-bar"],
+  "permissions": ["core:event:default"]
+}

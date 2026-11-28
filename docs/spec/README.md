@@ -19,6 +19,7 @@
 | [`09_talk_screen.md`](09_talk_screen.md) | トーク画面（見た目の差し替え単位） | ドラフト |
 | [`10_character_events.md`](10_character_events.md) | キャラクターイベント機構（極小コアフック＋`iroha_events` 拡張仕様） | 実装済み（Phase 1＋2） |
 | [`11_stateless_context_assembler.md`](11_stateless_context_assembler.md) | 手元記憶の脱ブラックボックス化（Stateless アダプタ＋4層 `ContextAssembler`） | 実装済み |
+| [`12_browser.md`](12_browser.md) | 内蔵ブラウザ（キャラが見て操作する窓・仮想カーソル・承認つき操作） | 実装済み（Phase 1＋2） |
 
 ## 用語
 

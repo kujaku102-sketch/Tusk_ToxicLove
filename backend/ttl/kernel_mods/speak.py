@@ -541,6 +541,8 @@ class SpeakOps:
             reminders=self.reminders if self.settings.get("reminders.enabled", True) else None,
             on_console=self.emit,
             origins=self.origins,
+            browser=self.browser if self.settings.get("browser.enabled", True) else None,
+            browser_write_policy=str(self.settings.get("browser.write_policy", "ask")),
         )
         return Toolbox(ctx)
 
