@@ -62,6 +62,7 @@ Core.onOpen = async () => {
     refreshReminders();
     refreshMerge();
     refreshSyncBtn();
+    refreshSabbath(true);
     openView(await startView());
   } catch (e) {
     console.warn("[TTL] 起動に失敗:", e);
@@ -161,6 +162,9 @@ Core.onEvent = (ev, d) => {
   } else if (ev === "browser.cmd") {
     onBrowserCmd(d);
     return;
+  } else if (ev === "sabbath.status" || ev === "hub.seeds") {
+    onSabbathEvent(ev, d);
+    return;
   } else if (ev === "approval.request") {
     requestApproval(d);
   } else if (ev === "approval.done") {
@@ -232,6 +236,7 @@ setupPalette();
 setupInput();
 setupClose();
 setupBrowser();
+setupSabbath();
 setConn(false);
 Core.connect(false);
 // つながらなくても右画面が開いている時だけ Monaco を遅延起動

@@ -132,6 +132,8 @@
     </header>
     <section id="talk-list" class="talk-list"></section>
     <div id="reminder-pop" class="pop" hidden></div>
+    <button id="sabbath" class="sabbath" type="button" hidden title="サバスちゃん" data-state="idle"><img alt="" src="img/sabbath/idle.png"><span class="say"></span></button>
+    <div id="sabbath-pop" class="pop sabbath-pop" hidden></div>
     <div id="drop-mark" class="drop-mark"><svg class="ic"><use href="#i-image"/></svg></div>
     <div class="offline-mark" title="ttl-core"><svg class="ic"><use href="#i-plug"/></svg></div>
     <footer class="composer">
@@ -413,6 +415,11 @@
           <label class="num" title="返事が無いまま話しかけるのは最大何回まで（空なら性格のまま、0 は上限なし）"><svg class="ic"><use href="#i-pulse"/></svg><input type="number" id="g-hb-max" min="0" max="99" placeholder="—"><small>回</small></label>
           <label class="num" title="話しかける間隔の最短（分。空なら性格のまま）"><svg class="ic"><use href="#i-clock"/></svg><input type="number" id="g-hb-gap" min="0" max="1440" placeholder="—"><small>分</small></label>
         </div>
+        <div class="row">
+          <label class="switch" title="サバスちゃん（話のタネ集め）"><input type="checkbox" id="g-hub"><span><img class="sb-ic" alt="" src="img/sabbath/idle.png"></span></label>
+          <label class="num" title="見回る間隔（分）"><svg class="ic"><use href="#i-clock"/></svg><input type="number" id="g-hub-min" min="5" max="1440"><small>分</small></label>
+          <textarea id="g-hub-feeds" class="feeds grow" rows="2" placeholder="RSS" title="見回るフィード（1行に1つ）"></textarea>
+        </div>
       </div>
       <div data-pane="cmd" hidden>
         <div class="seg" title="run_cmd">
@@ -564,6 +571,7 @@
 <script src="js/skin.js"></script>
 <script src="js/play.js"></script>
 <script src="js/browser.js"></script>
+<script src="js/sabbath.js"></script>
 <script src="js/main.js"></script>
 </body>
 </html>

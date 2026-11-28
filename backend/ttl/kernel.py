@@ -10,6 +10,7 @@
   speak.py     キャラ1人の1回の発言（文脈 → 送信 → ツール → 書き残し）
   mem_sync.py  記憶の裏の git と同期先
   auto.py      自分から動くもの（Heartbeat・リマインダー・蒸留・上限）
+  hub.py       中立ハブとサバスちゃん（話のタネ集め）
 """
 
 from __future__ import annotations
@@ -35,6 +36,7 @@ from .toxic_pipes import SemanticIndex, ToxicPipes, make_embedder
 from .kernel_mods.attach import AttachOps, _format_attachment  # noqa: F401（tests が kernel から読む）
 from .kernel_mods.auto import AutoOps
 from .kernel_mods.chars import CharOps
+from .kernel_mods.hub import HubOps
 from .kernel_mods.mem_sync import MemorySyncOps, res_is_target  # noqa: F401
 from .kernel_mods.rooms import RoomOps
 from .kernel_mods.speak import MAX_TOOL_ROUNDS, SpeakOps, _force_tool, looks_like_recall_question  # noqa: F401
@@ -72,7 +74,7 @@ class Turn:
     pre_states: dict[str, dict[str, Any]] = field(default_factory=dict)
 
 
-class Kernel(RoomOps, CharOps, AttachOps, SpeakOps, MemorySyncOps, AutoOps):
+class Kernel(RoomOps, CharOps, AttachOps, SpeakOps, MemorySyncOps, AutoOps, HubOps):
     """常駐する部分（起動・イベント・ルーター・入口・セッション・記憶パイプ・承認・時計）。
 
     それ以外の仕事は kernel_mods/ のモジュールに分けてあり、ここに混ぜて1つの Kernel として呼ぶ。
@@ -597,6 +599,7 @@ class Kernel(RoomOps, CharOps, AttachOps, SpeakOps, MemorySyncOps, AutoOps):
         """常駐の時計は1本だけ。リマインダーは毎 Tick、蒸留チェック・裏の git・Heartbeat はそれぞれの間隔で配る。"""
         last_distill = 0.0
         last_hb = last_git = time.time()
+        last_hub = 0.0
         while True:
             now = time.time()
             jobs = []
@@ -612,6 +615,9 @@ class Kernel(RoomOps, CharOps, AttachOps, SpeakOps, MemorySyncOps, AutoOps):
             if now - last_hb >= float(self.settings.get("heartbeat.tick_sec", 60)):
                 dt, last_hb = now - last_hb, now
                 jobs.append(("heartbeat", lambda dt=dt: self.heartbeat_tick(dt=dt)))
+            if now - last_hub >= 60:  # 巡回の間隔は hub_tick が neutral_hub.interval_min で見る
+                last_hub = now
+                jobs.append(("neutral_hub", self.hub_tick))
             for name, job in jobs:
                 try:
                     await job()
