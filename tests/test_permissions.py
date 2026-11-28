@@ -188,3 +188,37 @@ async def test_chat_room_always_allow_adds_to_settings(kernel, paths):
     await kernel.post("dm:nanakiba_iroha", "もう一回")
     await kernel.wait("dm:nanakiba_iroha")
     assert len(asked) == 1  # 2回目は聞かない
+
+
+# ---------------------------------------------------------------------- レビューの直し
+
+async def test_ssh_dir_and_deny_policy_and_bad_urls(tmp_path):
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (tmp_path / ".ssh").mkdir()
+    (tmp_path / ".ssh" / "config").write_text("Host x", encoding="utf-8")
+    log = []
+    for dev in (False, True):
+        r = await _call(_box(ws, developer_mode=dev, request_approval=_asker(True, log)),
+                        "read_artifact", path=str(tmp_path / ".ssh" / "config"))
+        assert r.is_error and "F300" in r.content
+    assert not log
+    hub = BrowserHub()
+    FakeHost(hub, {"inspect": BUTTON})
+    r = await _call(_box(tmp_path, browser=hub, browser_allow_sites=["x.com"], browser_write_policy="deny"),
+                    "browser_click", n=2)
+    assert r.is_error  # deny は白リストより強い
+    box = _box(tmp_path, browser=hub, developer_mode=True)
+    assert (await _call(box, "browser_open", url="http://localhost:abc/")).is_error
+    assert (await _call(box, "browser_open", url="http://192.168.1.1/")).is_error
+
+
+async def test_allowlist_matches_normalized_and_source_is_read(tmp_path):
+    box = _box(tmp_path, run_cmd_allowlist=["npm"])
+    assert box._in_allowlist("/usr/bin/npm test") and box._in_allowlist("npm.cmd run build")
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    (tmp_path / "s.png").write_bytes(b"x")
+    log = []
+    await _call(_box(ws, request_approval=_asker(False, log)), "generate_image", prompt="p", source="../s.png")
+    assert log[0]["op"] == "read"

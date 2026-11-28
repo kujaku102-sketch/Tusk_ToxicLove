@@ -331,6 +331,8 @@ PATH_ARGS: dict[str, tuple[str, ...]] = {
     "write_artifact": ("path",), "edit_artifact": ("path",), "delete_artifact": ("path",),
     "move_artifact": ("path", "new_path"), "generate_image": ("source", "path"), "run_cmd": ("cwd",),
 }
+# 引数ごとに読む・書くが違うもの（generate_image の source は読むだけ）
+ARG_OPS = {("generate_image", "source"): "read"}
 PATH_OPS = {"read_artifact": "read", "view_image": "read", "open_in_artifact": "read", "generate_image": "write",
             "write_artifact": "write", "edit_artifact": "write", "delete_artifact": "delete",
             "move_artifact": "move", "run_cmd": "run"}
@@ -410,7 +412,10 @@ def tool_path(workspace: Path, rel: str, extra_roots: Any = (), anywhere: bool =
     if target == root or root in target.parents:
         hit = secret_guard.denied_reason(target.relative_to(root)) if target != root else None
     else:  # 外は、フォルダの名前も含めて全部見る（~/.ssh/… など）
-        hit = secret_guard.denied_reason(Path(*target.parts[1:])) if len(target.parts) > 1 else None
+        from .permissions import outside_denied
+
+        hit = outside_denied(target) or (
+            secret_guard.denied_reason(Path(*target.parts[1:])) if len(target.parts) > 1 else None)
     if hit:
         errors.minor("M303", "tools", "path", rel, f"secret:{hit}")
         raise ToolError(f"F300 secret_path_denied: 秘密の場所（{hit}）は読み書きしない（{rel}）")
@@ -487,7 +492,8 @@ class Toolbox:
             if self.ctx.request_approval is None:
                 errors.minor("M040", "tools", call.name, str(val)[:120], "outside_workspace")
                 raise ToolError(f"F042 path_safety_failure: ワークスペースの外は触れない（{val}）")
-            payload = self._ask_payload("outside_path", op=PATH_OPS.get(call.name, "read"), via=call.name,
+            op = ARG_OPS.get((call.name, key)) or PATH_OPS.get(call.name, "read")
+            payload = self._ask_payload("outside_path", op=op, via=call.name,
                                         path=str(target), command=str(target), url=None,
                                         always={"kind": "folder", "value": str(folder)})
             if not await self.ctx.request_approval(payload):
@@ -837,7 +843,9 @@ class Toolbox:
         """押す・入れる前に毎回聞く。deny・聞けない（CUI）・断られた・時間切れは止める。"""
         from .permissions import site_allowed, site_of
 
-        if self.ctx.developer_mode or site_allowed(info.get("url"), self.ctx.browser_allow_sites):
+        if self.ctx.developer_mode:
+            return
+        if self.ctx.browser_write_policy != "deny" and site_allowed(info.get("url"), self.ctx.browser_allow_sites):
             return
         if self.ctx.browser_write_policy == "deny" or self.ctx.request_approval is None:
             errors.minor("M362", "tools", tool, str(info.get("url", "-"))[:120], "write_denied_by_policy")
@@ -880,13 +888,18 @@ class Toolbox:
 
         from . import web
 
-        parts = urllib.parse.urlsplit(url)
+        try:
+            parts = urllib.parse.urlsplit(url)
+            port = parts.port or (443 if parts.scheme == "https" else 80)
+        except ValueError:
+            raise web.WebError(f"URL が読めない: {url}")
         if parts.scheme not in ("http", "https") or not parts.hostname:
             raise web.WebError("http:// か https:// の URL だけ開ける")
         host = parts.hostname.lower()
-        local = host in ("localhost", "127.0.0.1", "::1", "0.0.0.0") or host.endswith(".localhost")
-        port = parts.port or (443 if parts.scheme == "https" else 80)
-        if local and self.ctx.core_port and port == self.ctx.core_port:
+        loopback = host in ("localhost", "127.0.0.1", "::1") or host.endswith(".localhost")
+        if not loopback:  # 手元の開発サーバーだけ。LAN・社内のアドレスはいつも通り止める
+            return web.check_url(url)
+        if self.ctx.core_port and port == self.ctx.core_port:
             raise web.WebError("TTL 自身の口は開かない")
         return url
 
@@ -940,11 +953,15 @@ class Toolbox:
         """一覧の名前で始まるコマンド。つなぎ（; && |）・リダイレクト・展開が入っていたら一覧扱いにしない（聞く）。"""
         if any(ch in SHELL_META or ch == "%" for ch in command):
             return False
+        from .permissions import normalize_program
+
         try:
-            head = shlex.split(command)[0]
+            head = shlex.split(command, posix=False)[0].strip("\"'")
         except (ValueError, IndexError):
             return False
-        return any(fnmatch.fnmatch(head, pat) or fnmatch.fnmatch(command, pat) for pat in self.ctx.run_cmd_allowlist)
+        name = normalize_program(head)
+        return any(fnmatch.fnmatch(head, pat) or fnmatch.fnmatch(name, pat) or fnmatch.fnmatch(command, pat)
+                   for pat in self.ctx.run_cmd_allowlist)
 
     @staticmethod
     def is_read_only(command: str, workspace: Optional[Path] = None, roots: Any = ()) -> bool:

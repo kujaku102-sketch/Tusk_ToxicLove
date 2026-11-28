@@ -20,7 +20,33 @@ NO_ALWAYS_PROGRAMS = {"cmd", "powershell", "pwsh", "bash", "sh", "zsh", "fish", 
                       "python", "python3", "py", "node", "deno", "bun", "perl", "ruby", "php", "cscript", "wscript",
                       "rm", "del", "rmdir", "rd", "format", "mkfs", "dd", "shutdown", "reg", "runas"}
 
+# ワークスペースの外で、聞く前に止めるフォルダ（鍵・資格情報の置き場。secret_guard の並びに足す分）
+OUTSIDE_DENIED_SEGMENTS = {".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker", ".config/gcloud"}
+
 KEYS = {"program": "tools.run_cmd.allowlist", "site": "browser.allow_sites", "folder": "tools.files.allow_dirs"}
+
+
+def normalize_program(head: str) -> str:
+    """先頭の語からプログラム名だけ（パス・.exe/.cmd/.bat/.com を落とす）。"""
+    name = str(head or "").strip("\"'").replace("\\", "/").rsplit("/", 1)[-1]
+    low = name.lower()
+    for ext in (".exe", ".cmd", ".bat", ".com"):
+        if low.endswith(ext):
+            return name[: -len(ext)]
+    return name
+
+
+def outside_denied(target: Path) -> Optional[str]:
+    """外のパスが鍵の置き場（~/.ssh など）の中なら、その名前。"""
+    parts = [p.lower() for p in target.parts]
+    joined = "/".join(parts)
+    for seg in OUTSIDE_DENIED_SEGMENTS:
+        if "/" in seg:
+            if f"/{seg}/" in f"/{joined}/":
+                return seg
+        elif seg in parts:
+            return seg
+    return None
 
 
 def program_of(command: str) -> Optional[str]:
@@ -31,12 +57,8 @@ def program_of(command: str) -> Optional[str]:
         head = shlex.split(command, posix=False)[0].strip("\"'")
     except (ValueError, IndexError):
         return None
-    name = head.replace("\\", "/").rsplit("/", 1)[-1]
-    low = name.lower()
-    for ext in (".exe", ".cmd", ".bat", ".com"):
-        if low.endswith(ext):
-            name, low = name[: -len(ext)], low[: -len(ext)]
-    if not name or low in NO_ALWAYS_PROGRAMS:
+    name = normalize_program(head)
+    if not name or name.lower() in NO_ALWAYS_PROGRAMS:
         return None
     return name
 
