@@ -107,22 +107,35 @@ function mentionChip(who, name) {
 
 // 吹き出し：@名前 はチップにして本文から切り離す（生の @ を本文にくっつけて見せない）
 // キャラの1発言を吹き出しごとに（split_reply.py。吹き出しの間は空行）
+// ```コード``` の中の空行では分けない
 function replyParts(text) {
-  return String(text || "").split(/\n[ \t\u3000]*\n+/).map((s) => s.trim()).filter(Boolean);
+  const out = [];
+  let cur = [], fence = false;
+  for (const line of String(text || "").split("\n")) {
+    if (!fence && !/[^ \t\u3000]/.test(line)) { out.push(cur.join("\n")); cur = []; continue; }
+    if (/^[ \t]*```/.test(line)) fence = !fence;
+    cur.push(line);
+  }
+  out.push(cur.join("\n"));
+  return out.map((s) => s.trim()).filter(Boolean);
 }
 
 function bubble(text) {
   const b = el("div", "bubble");
   const { re, map } = mentionTable();
-  const s = String(text || "");
-  if (!re) { b.textContent = s; return b; }
-  let last = 0;
-  for (const m of s.matchAll(re)) {
-    if (m.index > last) b.append(s.slice(last, m.index));
-    b.append(mentionChip(map.get(m[1].toLowerCase()), m[1]));
-    last = m.index + m[0].length;
-  }
-  if (last < s.length) b.append(s.slice(last));
+  const plain = (parent, s) => {
+    if (!re) { parent.append(s); return; }
+    let last = 0;
+    for (const m of s.matchAll(re)) {
+      if (m.index > last) parent.append(s.slice(last, m.index));
+      parent.append(mentionChip(map.get(m[1].toLowerCase()), m[1]));
+      last = m.index + m[0].length;
+    }
+    if (last < s.length) parent.append(s.slice(last));
+  };
+  // `code`・```ブロック```・URL・**強調** は文字の配色で（syntax.js）
+  if (typeof richText === "function") richText(b, String(text || ""), plain);
+  else plain(b, String(text || ""));
   return b;
 }
 

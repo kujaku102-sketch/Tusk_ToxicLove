@@ -96,7 +96,8 @@ class AutoOps:
             recall = None
             if v.fire:
                 hb.mark_fired(state, v, now)
-                recall = hb.pick_recall_snippet(
+                # 中立ハブのシード（サバスちゃんが拾ってきた最近のネタ）を先に。無ければ自分の思い出
+                recall = self.hub_seed_for(char, state, rng=rng, mode=v.mode) or hb.pick_recall_snippet(
                     char.root,
                     state,
                     rule=rule,

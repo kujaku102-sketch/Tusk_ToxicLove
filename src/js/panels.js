@@ -605,6 +605,20 @@ async function loadGeneral() {
       setKey(`heartbeat.limits.${key}`, v === "" ? null : Math.max(0, Number(v) || 0), $(id).parentNode);
     };
   }
+  // サバスちゃん（中立ハブ）：ON/OFF・見回る間隔・RSS
+  const hub = s.neutral_hub || {};
+  $("g-hub").checked = hub.enabled !== false;
+  $("g-hub").onchange = async () => {
+    await setKey("neutral_hub.enabled", $("g-hub").checked, $("g-hub").parentNode);
+    refreshSabbath(true);
+  };
+  $("g-hub-min").value = hub.interval_min || 60;
+  $("g-hub-min").onchange = () => setKey("neutral_hub.interval_min", Math.max(5, Number($("g-hub-min").value) || 60), $("g-hub-min").parentNode);
+  $("g-hub-feeds").value = (hub.feeds || []).join("\n");
+  $("g-hub-feeds").onchange = () => {
+    const feeds = $("g-hub-feeds").value.split(/\s+/).map((u) => u.trim()).filter((u) => /^https?:\/\//.test(u));
+    setKey("neutral_hub.feeds", feeds, $("g-hub-feeds"));
+  };
 }
 
 // --- コマンド実行（run_cmd）
@@ -621,6 +635,15 @@ async function loadCmd() {
   $("c-allow").value = (rc.allowlist || []).join("\n");
   $("c-allow").onchange = () => setKey("tools.run_cmd.allowlist",
     $("c-allow").value.split("\n").map((x) => x.trim()).filter(Boolean), $("c-allow"));
+  // 白リスト（承認画面の「〜を常に許可」で足されたもの）。サイト・フォルダは × で消す
+  const s = await Core.call("settings.get");
+  $("c-dev").checked = !!(s.permissions || {}).developer_mode;
+  $("c-dev").onchange = async () => {
+    await setKey("permissions.developer_mode", $("c-dev").checked, $("c-dev").parentNode);
+    syncDevMark();
+  };
+  allowList($("c-sites"), "browser.allow_sites", (s.browser || {}).allow_sites || [], "globe");
+  allowList($("c-dirs"), "tools.files.allow_dirs", ((s.tools || {}).files || {}).allow_dirs || [], "folder");
   $("c-timeout").value = rc.timeout_sec || 120;
   $("c-timeout").onchange = () => setKey("tools.run_cmd.timeout_sec", Number($("c-timeout").value) || 120, $("c-timeout").parentNode);
   $("c-ask").value = rc.ask_timeout_sec || 300;
@@ -629,6 +652,31 @@ async function loadCmd() {
     $("c-write-ask").checked = ((tools.write || {}).policy || "auto") === "ask";
     $("c-write-ask").onchange = () => setKey("tools.write.policy", $("c-write-ask").checked ? "ask" : "auto", $("c-write-ask").parentNode);
   }
+}
+
+function allowList(ul, key, items, ic) {
+  ul.replaceChildren(...items.map((v, i) => {
+    const li = el("li");
+    const x = el("button", "icon xs");
+    x.title = "消す";
+    x.append(icon("x"));
+    x.onclick = async () => {
+      const next = items.filter((_, j) => j !== i);
+      await setKey(key, next, null);
+      allowList(ul, key, next, ic);
+    };
+    li.append(icon(ic), el("span", "mono", v), x);
+    return li;
+  }));
+  ul.hidden = !items.length;
+}
+
+// 開発者モードの印（設定の歯車に DEV）
+async function syncDevMark() {
+  try {
+    const p = (await Core.call("settings.get", { key: "permissions" })) || {};
+    document.documentElement.toggleAttribute("data-dev", !!p.developer_mode);
+  } catch (_) { /* つながっていない */ }
 }
 
 // --- ワークスペース
@@ -948,6 +996,7 @@ function renderGlobalTheme() {
     c.checked = fx[k] !== false;
     c.onchange = () => setGui("fx." + k, c.checked, c.parentNode);
   }
+  renderSyntaxPanel();
 }
 
 function editScreen(name, creating) {

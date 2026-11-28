@@ -7,6 +7,7 @@
 <link rel="stylesheet" href="css/app.css">
 <link rel="stylesheet" href="css/toxic.css">
 <link rel="stylesheet" href="css/play.css">
+<link rel="stylesheet" href="css/syntax.css">
 </head>
 <body>
 <!--
@@ -100,7 +101,7 @@
     <button id="btn-palette" class="rail-btn" title="コマンド（Ctrl+Shift+P）"><svg class="ic"><use href="#i-command"/></svg></button>
     <button id="btn-sync" class="rail-btn sync" title="同期先"><svg class="ic"><use href="#i-cloud"/></svg><b id="sync-count"></b></button>
     <button id="btn-chars" class="rail-btn" title="キャラ"><svg class="ic"><use href="#i-users"/></svg></button>
-    <button id="btn-settings" class="rail-btn" title="設定"><svg class="ic"><use href="#i-gear"/></svg></button>
+    <button id="btn-settings" class="rail-btn" title="設定"><svg class="ic"><use href="#i-gear"/></svg><b class="dev-mark" title="開発者モード">DEV</b></button>
   </nav>
 
   <aside class="roomlist">
@@ -134,6 +135,8 @@
     <section id="talk-list" class="talk-list"></section>
     <div id="portrait-layer" class="portrait-layer" hidden aria-hidden="true"><img id="portrait-img" alt=""></div>
     <div id="reminder-pop" class="pop" hidden></div>
+    <button id="sabbath" class="sabbath" type="button" hidden title="サバスちゃん" data-state="idle"><img alt="" src="img/sabbath/idle.png"><span class="say"></span></button>
+    <div id="sabbath-pop" class="pop sabbath-pop" hidden></div>
     <div id="drop-mark" class="drop-mark"><svg class="ic"><use href="#i-image"/></svg></div>
     <div class="offline-mark" title="ttl-core"><svg class="ic"><use href="#i-plug"/></svg></div>
     <footer class="composer">
@@ -428,14 +431,22 @@
           <label class="num" title="返事が無いまま話しかけるのは最大何回まで（空なら性格のまま、0 は上限なし）"><svg class="ic"><use href="#i-pulse"/></svg><input type="number" id="g-hb-max" min="0" max="99" placeholder="—"><small>回</small></label>
           <label class="num" title="話しかける間隔の最短（分。空なら性格のまま）"><svg class="ic"><use href="#i-clock"/></svg><input type="number" id="g-hb-gap" min="0" max="1440" placeholder="—"><small>分</small></label>
         </div>
+        <div class="row">
+          <label class="switch" title="サバスちゃん（話のタネ集め）"><input type="checkbox" id="g-hub"><span><img class="sb-ic" alt="" src="img/sabbath/idle.png"></span></label>
+          <label class="num" title="見回る間隔（分）"><svg class="ic"><use href="#i-clock"/></svg><input type="number" id="g-hub-min" min="5" max="1440"><small>分</small></label>
+          <textarea id="g-hub-feeds" class="feeds grow" rows="2" placeholder="RSS" title="見回るフィード（1行に1つ）"></textarea>
+        </div>
       </div>
       <div data-pane="cmd" hidden>
+        <label class="switch dev" title="開発者モード（全部許可。鍵・.env だけは守る）"><input type="checkbox" id="c-dev"><span><svg class="ic"><use href="#i-code"/></svg></span></label>
         <div class="seg" title="run_cmd">
           <label title="全部実行"><input type="radio" name="c-policy" value="allow_all"><span><svg class="ic"><use href="#i-unlock"/></svg></span></label>
           <label title="毎回聞く（allowlist は聞かない）"><input type="radio" name="c-policy" value="ask"><span><svg class="ic"><use href="#i-help"/></svg></span></label>
           <label title="allowlist だけ"><input type="radio" name="c-policy" value="allowlist"><span><svg class="ic"><use href="#i-lock"/></svg></span></label>
         </div>
-        <textarea id="c-allow" class="mono" rows="5" placeholder="git status&#10;npm test" title="allowlist（1行1つ、* が使える）"></textarea>
+        <textarea id="c-allow" class="mono" rows="5" placeholder="git status&#10;npm test" title="常に許可するプログラム（1行1つ、* が使える）"></textarea>
+        <ul id="c-sites" class="kv-list allow-list" title="常に許可するサイト"></ul>
+        <ul id="c-dirs" class="kv-list allow-list" title="常に許可するフォルダ（ワークスペースの外）"></ul>
         <div class="row">
           <label class="num wide" title="コマンドの時間切れ（秒）"><svg class="ic"><use href="#i-terminal"/></svg><input type="number" id="c-timeout" min="5" max="3600"><small>s</small></label>
           <label class="num wide" title="確認の時間切れ（秒）"><svg class="ic"><use href="#i-clock"/></svg><input type="number" id="c-ask" min="10" max="3600"><small>s</small></label>
@@ -474,6 +485,15 @@
           <label class="switch" title="霧"><input type="checkbox" id="fxsw-tint"><span><svg class="ic"><use href="#i-fog"/></svg></span></label>
           <label class="switch" title="泡"><input type="checkbox" id="fxsw-bubbles"><span><svg class="ic"><use href="#i-bubbles"/></svg></span></label>
         </div>
+        <div class="row syn-row">
+          <span class="ts-g" title="文字の配色"><svg class="ic"><use href="#i-code"/></svg></span>
+          <div id="syn-list" class="swatches grow"></div>
+        </div>
+        <div class="row syn-row">
+          <div id="syn-sample" class="syn-sample grow" title="押して色を変える・右クリックで戻す"></div>
+          <button id="syn-reset" class="icon" title="配色のまま" hidden><svg class="ic"><use href="#i-undo"/></svg></button>
+          <input type="color" id="syn-color" class="syn-color" tabindex="-1">
+        </div>
         <div class="ts-sep"><svg class="ic"><use href="#i-pen"/></svg></div>
         <div class="row">
           <div id="ts-list" class="swatches grow"></div>
@@ -493,7 +513,7 @@
   </div>
 </dialog>
 
-<!-- run_cmd の実行前確認（tools.run_cmd.policy = ask の時） -->
+<!-- 実行前確認（run_cmd・ブラウザで押す/入れる・ワークスペースの外）。「〜を常に許可」で白リストへ -->
 <dialog id="dlg-approval">
   <h3 id="ap-title">コマンド実行する？</h3>
   <div id="ap-who" class="ap-who"></div>
@@ -503,6 +523,7 @@
   <div class="ap-bar"><i id="ap-bar"></i></div>
   <div class="dlg-btns">
     <button id="ap-no" class="plain">キャンセル</button>
+    <button id="ap-always" class="plain always" hidden></button>
     <button id="ap-yes" class="primary">実行</button>
   </div>
 </dialog>
@@ -566,6 +587,7 @@
 <script src="js/util.js"></script>
 <script src="js/core.js"></script>
 <script src="js/editor.js"></script>
+<script src="js/syntax.js"></script>
 <script src="js/talk.js"></script>
 <script src="js/preview.js"></script>
 <script src="js/side.js"></script>
@@ -582,6 +604,7 @@
 <script src="js/browser.js"></script>
 <script src="js/bond.js"></script>
 <script src="js/portrait.js"></script>
+<script src="js/sabbath.js"></script>
 <script src="js/main.js"></script>
 </body>
 </html>

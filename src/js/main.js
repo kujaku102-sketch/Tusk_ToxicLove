@@ -62,6 +62,8 @@ Core.onOpen = async () => {
     refreshReminders();
     refreshMerge();
     refreshSyncBtn();
+    refreshSabbath(true);
+    syncDevMark();
     openView(await startView());
   } catch (e) {
     console.warn("[TTL] 起動に失敗:", e);
@@ -129,9 +131,7 @@ Core.onEvent = (ev, d) => {
   } else if (ev === "surface.attachment") {
     const t = state.live.get(d.turn_id);
     if (t) {
-      const chip = el("div", "chip");
-      chip.append(icon("clip"), el("span", null, `${d.kind}: ${d.preview}`));
-      t.dots.before(chip);
+      t.dots.before(speechAttachment(d));
     }
   } else if (ev === "turn.end") {
     const t = state.live.get(d.turn_id);
@@ -163,8 +163,13 @@ Core.onEvent = (ev, d) => {
   } else if (ev === "browser.cmd") {
     onBrowserCmd(d);
     return;
+  } else if (ev === "sabbath.status" || ev === "hub.seeds") {
+    onSabbathEvent(ev, d);
+    return;
   } else if (ev === "approval.request") {
     requestApproval(d);
+  } else if (ev === "permissions.changed") {
+    if (document.querySelector('[data-pane="cmd"]:not([hidden])')) loadCmd();
   } else if (ev === "approval.done") {
     approvalDone(d);
   } else if (ev === "reminder.fired") {
@@ -236,6 +241,7 @@ setupClose();
 setupBrowser();
 if (typeof setupBond === "function") setupBond();
 if (typeof setupPortrait === "function") setupPortrait();
+setupSabbath();
 setConn(false);
 Core.connect(false);
 // つながらなくても右画面が開いている時だけ Monaco を遅延起動

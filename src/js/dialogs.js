@@ -26,25 +26,41 @@ function showNextApproval() {
   approvals.shown = req;
   const name = charName(req.character_id);
   $("ap-who").replaceChildren(avatar(req.character_id, name, "xs"), el("span", null, `${name}のリクエスト`));
-  // 内蔵ブラウザ（browser_click / browser_type）・ファイル変更（*_artifact）・run_cmd で出し分ける
+  // 内蔵ブラウザ（browser_click / browser_type）・ファイル変更（*_artifact）・outside_path・run_cmd で出し分ける
   const tool = String(req.tool || "");
   const web = tool.startsWith("browser_");
   const fileWrite = tool.endsWith("_artifact");
   const typing = tool === "browser_type";
-  $("ap-title").textContent = web
-    ? (typing ? "これ入力する？" : "これ押す？")
-    : fileWrite
-      ? "ファイル変更を反映する？"
-      : "コマンド実行する？";
-  $("ap-yes").textContent = web ? (typing ? "入力" : "押す") : fileWrite ? "反映" : "実行";
+  const outside = tool === "outside_path";
+  $("ap-title").textContent = outside
+    ? OUTSIDE_TITLE[req.op] || OUTSIDE_TITLE.read
+    : web
+      ? (typing ? "これ入力する？" : "これ押す？")
+      : fileWrite
+        ? "ファイル変更を反映する？"
+        : "コマンド実行する？";
+  $("ap-yes").textContent = outside ? "今回だけ" : web ? (typing ? "入力" : "押す") : fileWrite ? "反映" : "実行";
   $("dlg-approval").classList.toggle("web", web);
-  $("ap-cmd").textContent = web
-    ? (typing ? req.text : `「${req.target || ""}」`)
-    : fileWrite
-      ? (req.diff || req.command || "")
-      : req.command;
+  $("dlg-approval").classList.toggle("outside", outside);
+  $("ap-cmd").textContent = outside
+    ? req.path
+    : web
+      ? (typing ? req.text : `「${req.target || ""}」`)
+      : fileWrite
+        ? (req.diff || req.command || "")
+        : req.command;
   if (web && typing && req.target) $("ap-cmd").dataset.into = req.target; else delete $("ap-cmd").dataset.into;
-  $("ap-cwd").textContent = `場所: ${web ? req.url || "" : fileWrite ? req.path || "" : cwdPath(req.cwd)}`;
+  $("ap-cwd").textContent = outside ? "" : `場所: ${web ? req.url || "" : fileWrite ? req.path || "" : cwdPath(req.cwd)}`;
+  $("ap-cwd").hidden = outside;
+  // 「〜を常に許可」：プログラム名・サイト・フォルダを白リストへ（設定のコマンドの所で見て消せる）
+  const al = req.always && req.always.value ? req.always : null;
+  $("ap-always").hidden = !al;
+  if (al) {
+    const v = String(al.value);
+    const short = al.kind === "folder" ? v.split(/[\\/]/).filter(Boolean).pop() || v : v;
+    $("ap-always").replaceChildren(icon(ALWAYS_ICON[al.kind] || "unlock"), el("span", null, `${short}を常に許可`));
+    $("ap-always").title = v;
+  }
   // 残り時間は文字と逆進行バーで。0 になったら閉じる（カーネルも同じ時間で断った扱いにする）
   const total = (req.timeout_sec || 300) * 1000;
   const until = Date.now() + total;
@@ -65,6 +81,10 @@ function showNextApproval() {
   }));
 }
 
+const OUTSIDE_TITLE = { read: "外のファイル読む？", write: "外のファイル書く？", delete: "外のファイル消す？",
+  move: "外のファイル動かす？", run: "外でコマンド実行する？" };
+const ALWAYS_ICON = { program: "terminal", site: "globe", folder: "folder" };
+
 function closeApproval(requestId) {
   approvals.queue = approvals.queue.filter((a) => a.request_id !== requestId);
   const shown = approvals.shown;
@@ -76,10 +96,10 @@ function closeApproval(requestId) {
   showNextApproval();
 }
 
-async function answerApproval(approved) {
+async function answerApproval(approved, always = false) {
   const req = approvals.shown;
   if (!req) return;
-  try { await Core.call("approval.respond", { request_id: req.request_id, approved }); }
+  try { await Core.call("approval.respond", { request_id: req.request_id, approved, always }); }
   catch (e) { addSys(req.room_id, "alert", e.message, "error"); }
   closeApproval(req.request_id);
 }
@@ -171,5 +191,6 @@ function setupDialogs() {
   }
   $("ap-yes").onclick = () => answerApproval(true);
   $("ap-no").onclick = () => answerApproval(false);
+  $("ap-always").onclick = () => answerApproval(true, true);
   $("dlg-approval").addEventListener("cancel", (e) => { e.preventDefault(); answerApproval(false); });
 }

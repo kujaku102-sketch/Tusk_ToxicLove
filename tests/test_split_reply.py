@@ -162,3 +162,14 @@ async def test_group_setting_and_other_chars_hear_one_line(kernel, paths):
     assert "見てるよ〜。 / なになに？" in heard
     room = await kernel.update_room("dev", {"split_reply": None})
     assert "split_reply" not in room.to_json()
+
+
+async def test_kernel_keeps_spoken_code_and_links_in_history(kernel, paths):
+    """話したコード・URL は履歴の atts に残る（画面で色づけして出す）。text は今までどおり話した言葉だけ。"""
+    mock.SCRIPT.append("これ見て。\n```js\nconst a = 1;\n```\n\nあと https://example.com もね。")
+    await kernel.post(DM, "コード見せて")
+    await kernel.wait(DM)
+    msg = [m for m in kernel.rooms.history(DM) if m["kind"] == "char"][-1]
+    assert "const" not in msg["text"] and "http" not in msg["text"]
+    assert [(a["kind"], a["preview"]) for a in msg["atts"]] == [("code", "const a = 1;"), ("link", "https://example.com")]
+    assert msg["atts"][0]["language"] == "js"

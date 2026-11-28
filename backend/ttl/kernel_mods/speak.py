@@ -263,9 +263,11 @@ class SpeakOps:
             said = shaper.spoken_text
             interrupted = reason != "done"
             touched = bool(toolbox.changes and toolbox.changes.touched)
-            if said or interrupted or touched:  # 黙ってファイルだけ書いた発言も、差分を出せるように残す
+            atts = shaper.atts  # 話したコード・URL（画面で色づけして出す。文脈・記憶には入れない）
+            if said or interrupted or touched or atts:  # 黙ってファイルだけ書いた発言も、差分を出せるように残す
                 self.rooms.append(room.room_id, speaker=char.character_id, name=char.short_name,
-                                  text=said, kind="char", interrupted=interrupted, extra={"turn_id": turn_id})
+                                  text=said, kind="char", interrupted=interrupted,
+                                  extra={"turn_id": turn_id, **({"atts": atts} if atts else {})})
             live.last_seen = self.seen[store_key] = self.rooms.count(room.room_id)
             # 履歴の正本は手元メモ③（全メモ）。先にそこへ書いて、その見出しで控え（SessionStore）をつなぐ
             log_turn = self._auto_log(turn, char, pipes, new_msgs, said, interrupted, turn_id=turn_id)
@@ -558,6 +560,10 @@ class SpeakOps:
             browser=self.browser if self.settings.get("browser.enabled", True) else None,
             browser_write_policy=str(self.settings.get("browser.write_policy", "ask")),
             write_policy=str(self.settings.get("tools.write.policy", "auto")),
+            browser_allow_sites=list(self.settings.get("browser.allow_sites") or []),
+            allow_dirs=list(self.settings.get("tools.files.allow_dirs") or []),
+            developer_mode=bool(self.settings.get("permissions.developer_mode", False)),
+            core_port=int(getattr(self, "core_port", 0) or self.settings.get("server.port", 8765) or 0),
         )
         return Toolbox(ctx)
 

@@ -58,7 +58,8 @@ def test_command_list_and_gui_settings_over_ws(kernel):
             got = _ws_call(ws, 1, "command.list")["result"]
             assert [a["name"] for a in got] == list(actions.ACTIONS)
             gui = _ws_call(ws, 2, "settings.get", key="gui")["result"]
-            assert gui == {"theme": None, "danmaku": True, "portrait": True, "fx": {"crt": True, "tint": True, "bubbles": True}}
+            assert gui == {"theme": None, "danmaku": True, "portrait": True, "fx": {"crt": True, "tint": True, "bubbles": True},
+                           "syntax": {"preset": None, "colors": {}}}
             _ws_call(ws, 3, "settings.set", key="gui.fx.crt", value=False)
             assert kernel.settings.get("gui.fx") == {"crt": False, "tint": True, "bubbles": True}
 

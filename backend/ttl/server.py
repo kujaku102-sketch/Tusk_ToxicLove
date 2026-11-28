@@ -173,6 +173,14 @@ async def dispatch(kernel: Kernel, cmd: str, args: dict[str, Any]) -> Any:
         if char is None:
             raise ValueError(f"not_found:{cid}")
         return await asyncio.to_thread(bond.portraits_catalog, char)
+    if cmd == "hub.status":
+        # 中立ハブ（サバスちゃん）：ON/OFF・使うモデル・シードの数と新しい20枚・吹き出しの今
+        return await asyncio.to_thread(kernel.hub_status)
+    if cmd == "hub.crawl":
+        res = await kernel.hub_crawl(reason="manual")
+        return {"added": len(res.get("added") or []), "skipped": res.get("skipped"), "report": res.get("report")}
+    if cmd == "hub.remove":
+        return {"removed": await asyncio.to_thread(kernel.hub.remove, args["seed_id"])}
     if cmd == "reminder.list":
         from dataclasses import asdict
 
@@ -201,7 +209,8 @@ async def dispatch(kernel: Kernel, cmd: str, args: dict[str, Any]) -> Any:
         return {"accepted": kernel.browser.resolve(args["request_id"], bool(args.get("ok")),
                                                    args.get("result"), args.get("error"))}
     if cmd == "approval.respond":
-        return {"accepted": kernel.resolve_approval(args["request_id"], bool(args.get("approved")))}
+        return {"accepted": kernel.resolve_approval(args["request_id"], bool(args.get("approved")),
+                                                    bool(args.get("always")))}
     if cmd == "artifact.open":
         kernel.emit("artifact.open", {"path": args["path"], "range": args.get("range")})
         return {"ok": True}
@@ -1204,6 +1213,7 @@ def serve(kernel: Kernel, open_browser: bool = False) -> None:
     host = "127.0.0.1"  # LAN への公開はしない
     port = pick_port(host, int(kernel.settings.get("server.port", 8765)))
     kernel.paths.port_file.write_text(str(port), encoding="utf-8")
+    kernel.core_port = port  # 開発者モードの browser_open でも、ここだけは開かない
     print(f"ttl-core: http://{host}:{port}  (ws: /ws)", flush=True)
     if kernel.paths.gui.is_dir():
         url = f"http://{host}:{port}/gui/"

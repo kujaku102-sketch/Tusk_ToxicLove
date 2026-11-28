@@ -459,7 +459,10 @@ def pick_recall_snippet(
 def ping_text(verdict: Verdict, recall: Optional[dict[str, str]] = None) -> str:
     if not recall:
         return f"{PING_TAG}（ユーザーの発言ではない。{verdict.directive}）"
-    if recall.get("kind") == "focus":
+    if recall.get("kind") == "seed":
+        lead = ("最近のせんせーの日常・世の中の話題のメモ（中立の記録。読み上げず、「そういえばさー」と自分から"
+                "話を広げるきっかけにしてよい。自分の視点で反応する。無理に使わなくてもよい）：")
+    elif recall.get("kind") == "focus":
         lead = "いま気になっている進行中の話題・約束（自然に様子を聞いたり話題へ絡めてよい。無理に使わなくてもよい）："
     else:
         lead = "ふと思い出した過去の記憶（記録を読み上げず、自分の思い出として自然に話題へ絡めてよい。無理に使わなくてもよい）："
