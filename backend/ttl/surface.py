@@ -133,6 +133,8 @@ class Shaper:
     MIN = 15
     TARGET = 20
     MAX = 25
+    MAX_ATTS = 12          # 履歴に残すコード・URL の数（1発言）
+    MAX_ATT_CHARS = 20000  # 1つのコードの文字数
 
     def __init__(
         self,
@@ -182,6 +184,7 @@ class Shaper:
         self.table_lines: list[str] = []
         self.first = True
         self.spoken: list[str] = []   # このターンで話した文字（履歴用）
+        self.atts: list[dict[str, Any]] = []  # 話したコード・URL（履歴の atts。at は spoken_text の何文字目の後か）
         self.filtered = 0
         # 吹き出しの連投（split_reply.py）：空行か、文が溜まりすぎたところで次の吹き出しへ。履歴では空行で区切る
         self.split_reply = bool(split_reply)
@@ -545,6 +548,11 @@ class Shaper:
         rec = {"type": "attachment", "room_id": self.room_id, "turn_id": self.turn_id,
                "speaker": self.speaker, "kind": kind, "preview": preview}
         rec.update({k: v for k, v in extra.items() if v})
+        if kind in ("code", "link") and len(self.atts) < self.MAX_ATTS:
+            keep = {k: v for k, v in rec.items() if k in ("kind", "preview", "language", "label")}
+            keep["preview"] = str(keep.get("preview", ""))[: self.MAX_ATT_CHARS]
+            keep["at"] = len("".join(self.spoken).lstrip())
+            self.atts.append(keep)
         return rec
 
 

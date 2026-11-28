@@ -7,6 +7,7 @@
 <link rel="stylesheet" href="css/app.css">
 <link rel="stylesheet" href="css/toxic.css">
 <link rel="stylesheet" href="css/play.css">
+<link rel="stylesheet" href="css/syntax.css">
 </head>
 <body>
 <!--
@@ -458,6 +459,15 @@
           <label class="switch" title="霧"><input type="checkbox" id="fxsw-tint"><span><svg class="ic"><use href="#i-fog"/></svg></span></label>
           <label class="switch" title="泡"><input type="checkbox" id="fxsw-bubbles"><span><svg class="ic"><use href="#i-bubbles"/></svg></span></label>
         </div>
+        <div class="row syn-row">
+          <span class="ts-g" title="文字の配色"><svg class="ic"><use href="#i-code"/></svg></span>
+          <div id="syn-list" class="swatches grow"></div>
+        </div>
+        <div class="row syn-row">
+          <div id="syn-sample" class="syn-sample grow" title="押して色を変える・右クリックで戻す"></div>
+          <button id="syn-reset" class="icon" title="配色のまま" hidden><svg class="ic"><use href="#i-undo"/></svg></button>
+          <input type="color" id="syn-color" class="syn-color" tabindex="-1">
+        </div>
         <div class="ts-sep"><svg class="ic"><use href="#i-pen"/></svg></div>
         <div class="row">
           <div id="ts-list" class="swatches grow"></div>
@@ -550,6 +560,7 @@
 <script src="js/util.js"></script>
 <script src="js/core.js"></script>
 <script src="js/editor.js"></script>
+<script src="js/syntax.js"></script>
 <script src="js/talk.js"></script>
 <script src="js/preview.js"></script>
 <script src="js/side.js"></script>

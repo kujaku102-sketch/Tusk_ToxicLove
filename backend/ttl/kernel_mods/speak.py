@@ -263,9 +263,11 @@ class SpeakOps:
             said = shaper.spoken_text
             interrupted = reason != "done"
             touched = bool(toolbox.changes and toolbox.changes.touched)
-            if said or interrupted or touched:  # 黙ってファイルだけ書いた発言も、差分を出せるように残す
+            atts = shaper.atts  # 話したコード・URL（画面で色づけして出す。文脈・記憶には入れない）
+            if said or interrupted or touched or atts:  # 黙ってファイルだけ書いた発言も、差分を出せるように残す
                 self.rooms.append(room.room_id, speaker=char.character_id, name=char.short_name,
-                                  text=said, kind="char", interrupted=interrupted, extra={"turn_id": turn_id})
+                                  text=said, kind="char", interrupted=interrupted,
+                                  extra={"turn_id": turn_id, **({"atts": atts} if atts else {})})
             live.last_seen = self.seen[store_key] = self.rooms.count(room.room_id)
             # 履歴の正本は手元メモ③（全メモ）。先にそこへ書いて、その見出しで控え（SessionStore）をつなぐ
             log_turn = self._auto_log(turn, char, pipes, new_msgs, said, interrupted, turn_id=turn_id)

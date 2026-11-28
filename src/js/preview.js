@@ -23,7 +23,9 @@ function renderMarkdown(src, openLocal) {
       while (i < lines.length && !lines[i].trim().startsWith(fence)) body.push(lines[i++]);
       i++;
       const pre = el("pre");
-      const code = el("code", null, body.join("\n"));
+      const code = el("code");
+      if (typeof synHighlight === "function") synHighlight(code, body.join("\n"), m[2]);
+      else code.textContent = body.join("\n");
       if (m[2]) code.dataset.lang = m[2];
       pre.append(code);
       root.append(pre);

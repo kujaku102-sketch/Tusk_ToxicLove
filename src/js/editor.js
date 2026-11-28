@@ -116,7 +116,7 @@ class ArtifactEditor {
       this.ed.onDidChangeCursorSelection(anchor);
       this.ed.onDidScrollChange(anchor);
       this.ed.onDidBlurEditorWidget(() => setTimeout(() => { if (!this.ed.hasTextFocus()) this.onSelect(null); }, 150));
-      this.setSkin(this.skinColors);
+      this._theme();
       const cdn = CDN_BASES.some((b) => got.base.startsWith(b));
       console.info(`[TTL] Monaco ${MONACO_VERSION}（${cdn ? "CDN" : "手元"}）: ${got.base}`);
     } else {
@@ -161,8 +161,24 @@ class ArtifactEditor {
 
   setSkin(c) {
     this.skinColors = c || null;
+    this._theme();
+  }
+
+  // 文字の配色（syntax.js）。null なら今までどおりトーク画面の形に合わせる。配色を選んでいたらそっちが勝つ
+  setSyntax(p) {
+    this.syntaxPalette = p || null;
+    this._theme();
+  }
+
+  _theme() {
     if (this.kind !== "monaco") return;
     const m = this.monaco.editor;
+    if (this.syntaxPalette && typeof monacoSyntaxTheme === "function") {
+      m.defineTheme("ttl-syntax", monacoSyntaxTheme(this.syntaxPalette));
+      m.setTheme("ttl-syntax");
+      return;
+    }
+    const c = this.skinColors;
     if (!c) { m.setTheme("vs"); return; }
     const hex = (v, d) => (/^#[0-9a-f]{6}$/i.test(v || "") ? v : d);
     m.defineTheme("ttl-skin", {
