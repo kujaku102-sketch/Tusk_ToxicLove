@@ -12,7 +12,7 @@
   ttl char workspace <id> [<名前>|default]   キャラの既定の場所（個チャと新しく作る部屋の初期値）
   ttl char model <id> [chat|work <モデル> [--adapter gemini|anthropic]]   Chat / Work のモデル（work same で Chat と同じ）
   ttl models [--refresh]             API で使えるモデルの一覧（Gemini / Claude）
-  ttl memory status | init (--remote URL | --create 名前) | sync | off   記憶の GitHub 同期
+  ttl memory status | target <キャラ|room:<ID>> github <owner/リポ>|drive <フォルダ>|none | sync [<キャラ|room:<ID>>]   記憶の同期先
   ttl memory git <キャラ> on|off                                     キャラごとの裏の git
   ttl reminder list | cancel <id> | test
   ttl heartbeat [status] | <キャラ> on|off | <キャラ> preset clingy|normal|shy|quiet   自分から話しかけるか・性格

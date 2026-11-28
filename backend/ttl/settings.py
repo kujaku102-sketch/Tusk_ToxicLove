@@ -51,6 +51,9 @@ DEFAULTS: dict[str, Any] = {
                   "limits": {"max_pings": None, "min_gap_min": None, "min_idle_min": None}},
     # 同期先はキャラ・グループごと（ユーザーデータの memory_sync.json、memtargets.py）。ここには持たない
     "memory": {"git_interval_sec": 600,
+               # 同期先からの取り込み：起動時・文脈を組む前・見回りで、キャラごとに pull_interval_sec に1回まで（0 で止める）。
+               # 文脈を組む前は pull_wait_sec だけ待つ（間に合わなければ裏で続けて、会話は先に進む）
+               "pull_interval_sec": 600, "pull_wait_sec": 5,
                # しおりの意味検索（埋め込み）。backend: auto（GEMINI_API_KEY があれば gemini、無くて fastembed が
                # 入っていれば local）/ gemini / local / off。min_score は null ならモデルごとの既定。
                # min_chars より短い発言（「うん」など）では埋め込みを呼ばない

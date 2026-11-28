@@ -109,10 +109,14 @@ class Kernel(RoomOps, CharOps, AttachOps, SpeakOps, MemorySyncOps, AutoOps):
         self._semantic_cfg: Any = object()
         self._embedder: Any = None
         self._clock: Optional[asyncio.Task] = None
+        self._startup_pull: Optional[asyncio.Task] = None
         self.last_user_input = 0.0  # どこかの部屋でユーザーが最後に打った時刻（Heartbeat の割り込み禁止に使う）
         self._last_ping_at = 0.0    # どのキャラでも、最後に Heartbeat が鳴った時刻
         self._git_missing_noted = False
         self._memsync_lock: Optional[asyncio.Lock] = None
+        self._mem_pulled: dict[str, float] = {}  # キャラごとに最後に取り込みを始めた時刻
+        self._mem_pull_tasks: dict[str, asyncio.Future] = {}
+        self._mem_pull_noted: dict[str, bool] = {}
         self._limit_noted = ""  # 自動の上限に当たったことを知らせた日
         from .os_notify import Notifier
         from .reminders import ReminderStore
@@ -157,11 +161,15 @@ class Kernel(RoomOps, CharOps, AttachOps, SpeakOps, MemorySyncOps, AutoOps):
                 except Exception as exc:
                     errors.minor("M321", "kernel", "reminder_sync", "-", repr(exc))
             self._clock = asyncio.create_task(self._clock_loop())
+            # 別の端末で育った記憶を先に取り込む（会話は待たせない。文脈を組む時に間に合っていなければ少しだけ待つ）
+            self._startup_pull = asyncio.create_task(self.memory_pull_startup())
 
     async def stop(self) -> None:
         if self._clock:
             self._clock.cancel()
             self._clock = None
+        if self._startup_pull and not self._startup_pull.done():
+            self._startup_pull.cancel()
         for rid in list(self.runs):
             await self.cancel(rid)
         for live in list(self.sessions.values()):
@@ -514,6 +522,11 @@ class Kernel(RoomOps, CharOps, AttachOps, SpeakOps, MemorySyncOps, AutoOps):
         live = self.sessions.get(key)
         if live is not None:
             return live
+        # 文脈を組む前に、別の端末で育った記憶を取り込む（間隔つき、memory.pull_wait_sec だけ待つ）
+        await self.memory_pull(char.character_id, wait=float(self.settings.get("memory.pull_wait_sec", 5)))
+        live = self.sessions.get(key)
+        if live is not None:
+            return live
         recent_n = int(self.settings.get("context.recent_messages", 20))
         recent = self.rooms.before(room.room_id, turn.start_index)[-recent_n:]
         system = context.build_system_context(
@@ -591,6 +604,7 @@ class Kernel(RoomOps, CharOps, AttachOps, SpeakOps, MemorySyncOps, AutoOps):
             if now - last_git >= float(self.settings.get("memory.git_interval_sec", 600)):
                 last_git = now
                 jobs.append(("memory_git", self.memory_git_tick))
+                jobs.append(("memory_pull", self.memory_pull_tick))
             if now - last_hb >= float(self.settings.get("heartbeat.tick_sec", 60)):
                 dt, last_hb = now - last_hb, now
                 jobs.append(("heartbeat", lambda dt=dt: self.heartbeat_tick(dt=dt)))

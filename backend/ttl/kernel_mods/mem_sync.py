@@ -56,8 +56,7 @@ class MemorySyncOps:
 
         out = []
         for root in memsync.char_roots(self.paths.characters, include_off=True):
-            if memgit.is_repo(root):
-                out += [{"character_id": root.name, **x} for x in memgit.conflicts(root)]
+            out += [{"character_id": root.name, **x} for x in memgit.conflicts(root)]
         return out
 
     def emit_memory_conflicts(self) -> None:
@@ -104,18 +103,20 @@ class MemorySyncOps:
                     if not re.match(r"^[A-Za-z0-9_-]+$", key) or not (root / "character.json").is_file():
                         raise ValueError(f"not_found:{key}")
                     res = await asyncio.to_thread(memtargets.sync_character, self.paths.user_data, root,
-                                                  message=message)
+                                                  message=message, runtime=self.paths.runtime)
                     if res.get("pulled"):
                         self.drop_pipes(key)  # しおりの索引などを数え直す
                         char = self.registry.get(key)
                         if char is not None:
                             await self.memory_commit(char, "memory(sync): 同期先から取り込んだ")
+                    if res.get("conflicts"):
+                        self.emit_memory_conflicts()
                 else:
                     room = self.rooms.get(key)
                     if room is None or room.kind != "group":
                         raise ValueError(f"room_not_found:{key}")
                     res = await asyncio.to_thread(memtargets.sync_group, self.paths.user_data, self.paths.rooms,
-                                                  key, message=message)
+                                                  key, message=message, runtime=self.paths.runtime)
                     if res.get("pulled"):
                         self.rooms._history.pop(key, None)  # 会話を読み直させる
                         self.rooms._dropped.pop(key, None)
@@ -150,6 +151,87 @@ class MemorySyncOps:
                 failed.append(f"{key}:{getattr(exc, 'reason', exc)}")
         if failed:
             raise errors.TTLError("F222", "memtargets", "sync", ";".join(failed)[:300])
+        return out
+
+    # ------------------------------------------------------------------ 取り込み（起動時・文脈を組む前・見回り）
+
+    def _pull_due(self, cid: str, now: float) -> bool:
+        gap = float(self.settings.get("memory.pull_interval_sec", 600))
+        return gap > 0 and now - self._mem_pulled.get(cid, 0.0) >= gap
+
+    async def memory_pull(self, char_id: str, *, wait: Optional[float] = None, force: bool = False) -> Optional[dict[str, Any]]:
+        """そのキャラに同期先があれば、別の端末で育った分を取り込む（手元の変更も一緒に送る）。
+
+        memory.pull_interval_sec（既定 600 秒）に1回まで。wait 秒で返事が無ければ待たずに戻る（同期は裏で続く）。
+        送れない・繋がらない時は記録して、会話は止めない。
+        """
+        import time as _time
+
+        now = _time.time()
+        if not force and not self._pull_due(char_id, now):
+            return None
+        if not res_is_target(self, "character", char_id):
+            return None
+        self._mem_pulled[char_id] = now
+        task = self._mem_pull_tasks.get(char_id)
+        if task is None or task.done():
+            task = asyncio.ensure_future(self._memory_pull_one(char_id))
+            self._mem_pull_tasks[char_id] = task
+        if wait is None:
+            return await task
+        try:
+            return await asyncio.wait_for(asyncio.shield(task), timeout=wait)
+        except asyncio.TimeoutError:
+            errors.minor("M233", "memtargets", "pull", char_id, f"slow>{wait}s")
+            return None
+
+    async def _memory_pull_one(self, char_id: str) -> Optional[dict[str, Any]]:
+        try:
+            res = await self.memory_target_sync("character", char_id, "memory(pull): 取り込み")
+        except errors.TTLError as exc:
+            if not self._mem_pull_noted.get(char_id):
+                self._mem_pull_noted[char_id] = True  # 繋がらない間、話すたびに出さない
+                self.notice(exc.marker)
+            return None
+        except ValueError:
+            return None
+        self._mem_pull_noted.pop(char_id, None)
+        if res.get("pulled"):  # 取り込んだ記憶で文脈を組み直す（今動いている部屋の分は触らない）
+            for rid in {k[0] for k in self.sessions if k[1] == char_id} - set(self.runs):
+                await self.drop_sessions(char_id, rid)
+        return res
+
+    async def memory_pull_startup(self) -> None:
+        """起動時：同期先のあるキャラとグループを全部取り込む。会話が始まるより先に。"""
+        from .. import memtargets
+
+        try:
+            data = memtargets.load_config(self.paths.user_data)
+        except errors.TTLError as exc:
+            exc.record()
+            self.notice(exc.marker)
+            return
+        for cid in list(data["characters"]):
+            if self.registry.get(cid) is not None:
+                await self.memory_pull(cid, force=True)
+        for rid in list(data["groups"]):
+            if getattr(self.rooms.get(rid), "kind", None) != "group" or not res_is_target(self, "group", rid):
+                continue
+            try:
+                await self.memory_target_sync("group", rid, "memory(pull): 起動時の取り込み")
+            except errors.TTLError as exc:
+                self.notice(exc.marker)
+            except ValueError:
+                pass
+
+    async def memory_pull_tick(self) -> list[str]:
+        """見回り：話し中でなければ、間隔の過ぎたキャラを取り込む。"""
+        if self.runs:
+            return []
+        out = []
+        for char in list(self.registry):
+            if await self.memory_pull(char.character_id):
+                out.append(char.character_id)
         return out
 
     async def memory_git_tick(self) -> list[str]:
