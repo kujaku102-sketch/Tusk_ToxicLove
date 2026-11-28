@@ -206,7 +206,7 @@ function historyRow(m) {
   if (m.kind === "char") {
     const { row, col } = msgRow(m.speaker, m.name || charName(m.speaker), "char" + (m.interrupted ? " cut" : ""));
     if (m.turn_id) row.dataset.turn = m.turn_id;  // 書き換えた発言なら、あとで差分の小札を付ける（changes.js）
-    if (m.text) col.append(bubble(m.text));
+    for (const part of replyParts(m.text)) col.append(bubble(part));  // 短く連投：空行ごとに吹き出しを分ける
     if (m.interrupted) col.append(cutMark());
     stamp(col, m.ts);
     return row;

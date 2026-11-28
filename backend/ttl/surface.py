@@ -112,6 +112,9 @@ MD_HEAD_RE = re.compile(r"^\s{0,3}(#{1,6}\s+|>\s?|[-*+]\s+|\d+[.)]\s+)")
 JP_RE = re.compile(r"[぀-ヿ㐀-鿿ｦ-ﾟ]")
 STRONG_END = "。！？!?♡\n"
 CLOSERS = "」』）)】〕♪〜~ー♡！？!? 　"
+_SENTENCE_END_RE = re.compile(r"[。！？!?♡]+|…{2,}")
+_SENTENCE_ENDS = ("。", "！", "？", "!", "?", "♡", "……")
+_BUBBLE_TAIL = "」』）)】〕♪〜~ー 　"
 LEADING_ELLIPSIS_RE = re.compile(r"(^|(?<=[。！？!?\n]))\s*…{2,}")
 
 
@@ -149,6 +152,9 @@ class Shaper:
         on_event: Optional[Callable[[str], None]] = None,
         affection_tags: bool = True,
         affection_tag_max: float = AFFECTION_TAG_MAX,
+        split_reply: bool = False,
+        max_bubbles: int = 4,
+        bubble_sentences: int = 2,
     ):
         self.room_id = room_id
         self.turn_id = turn_id
@@ -177,6 +183,15 @@ class Shaper:
         self.first = True
         self.spoken: list[str] = []   # このターンで話した文字（履歴用）
         self.filtered = 0
+        # 吹き出しの連投（split_reply.py）：空行か、文が溜まりすぎたところで次の吹き出しへ。履歴では空行で区切る
+        self.split_reply = bool(split_reply)
+        self.max_bubbles = max(1, int(max_bubbles))
+        self.bubble_sentences = max(1, int(bubble_sentences))
+        self.bubble = 0
+        self._bubble_text = ""
+        self._bubble_ends = 0
+        self._bubble_closed = False   # 今の吹き出しの最後の言葉が文の終わりか
+        self._want_break = False      # 空行を見た。次の言葉から次の吹き出し
 
     # ---- 入口
 
@@ -349,6 +364,10 @@ class Shaper:
         if _is_meta_english(text):
             self.filtered += 1
             return out
+        if self.split_reply and complete and not stripped:
+            out += self._split(final=True)  # 空行＝吹き出しの区切り。ここまでを今の吹き出しで出し切る
+            self._want_break = True
+            return out
         if not text.strip():
             if complete and self.clean and self.clean[-1] not in STRONG_END:
                 self.clean += "\n"
@@ -393,7 +412,7 @@ class Shaper:
             if forced:
                 errors.minor("M241", "surface", "split", self.turn_id, f"len={len(chunk)}")
             if chunk:
-                out.append(self._speech(chunk, final=False))
+                out += self._speech_parts(chunk) if self.split_reply else [self._speech(chunk, final=False)]
 
     def _boundaries(self, s: str) -> tuple[list[int], list[int]]:
         strong, weak = [], []
@@ -448,10 +467,60 @@ class Shaper:
 
     # ---- レコード
 
+    def _next_bubble(self) -> None:
+        if self._bubble_text and self.bubble + 1 < self.max_bubbles:
+            self.bubble += 1
+            self.spoken.append("\n\n")
+            self._bubble_text = ""
+            self._bubble_ends = 0
+            self._bubble_closed = False
+        self._want_break = False
+
+    def _bubble_full(self) -> bool:
+        """空行が来なくても、文がこの数だけ溜まった吹き出しは閉じる（短すぎる吹き出しは作らない）。"""
+        if not self._bubble_closed:
+            return False
+        n = len(self._bubble_text)
+        return (self._bubble_ends >= self.bubble_sentences and n >= self.FIRST_MIN) or n >= self.MAX * 4
+
+    def _track_bubble(self, text: str) -> None:
+        if not text:
+            return
+        if self._want_break or self._bubble_full():
+            self._next_bubble()
+        self._bubble_text += text
+        self._bubble_ends += len(_SENTENCE_END_RE.findall(text))
+        self._bubble_closed = text.rstrip(_BUBBLE_TAIL).endswith(_SENTENCE_ENDS)
+
+    def _speech_parts(self, chunk: str) -> list[dict[str, Any]]:
+        """20文字のかたまりが文をまたぐ時、今の吹き出しが埋まる文の終わりで切って、残りを次の吹き出しへ回す。"""
+        out: list[dict[str, Any]] = []
+        while chunk:
+            cut = None
+            if self.bubble + 1 < self.max_bubbles and not self._want_break:
+                ends = self._bubble_ends
+                for m in _SENTENCE_END_RE.finditer(chunk):
+                    ends += 1
+                    j = m.end()
+                    while j < len(chunk) and chunk[j] in _BUBBLE_TAIL:
+                        j += 1
+                    head = len(self._bubble_text) + j
+                    if j < len(chunk) and ((ends >= self.bubble_sentences and head >= self.FIRST_MIN) or head >= self.MAX * 4):
+                        cut = j
+                        break
+            if cut is None:
+                out.append(self._speech(chunk, final=False))
+                break
+            out.append(self._speech(chunk[:cut].strip(), final=False))
+            chunk = chunk[cut:].strip()
+        return out
+
     def _speech(self, text: str, final: bool) -> dict[str, Any]:
         self.first = False
+        if self.split_reply:
+            self._track_bubble(text)
         self.spoken.append(text)
-        return {
+        rec = {
             "type": "speech",
             "room_id": self.room_id,
             "turn_id": self.turn_id,
@@ -468,6 +537,9 @@ class Shaper:
                 else compute_emotion(self.mode, self.tag, self.modes, self.tag_deltas)
             ),
         }
+        if self.split_reply:
+            rec["bubble"] = self.bubble
+        return rec
 
     def _attachment(self, kind: str, preview: str, **extra: Any) -> dict[str, Any]:
         rec = {"type": "attachment", "room_id": self.room_id, "turn_id": self.turn_id,
