@@ -539,11 +539,15 @@ class Kernel(RoomOps, CharOps, AttachOps, SpeakOps, MemorySyncOps, AutoOps):
         adapter = self.adapters.get(char.adapter_for(kind))
         model = char.model_for(kind)
         opts = dict(char.provider.get("options", {}))
+        if "context_cache" in char.provider and char.provider["context_cache"] is not None:
+            opts["context_cache"] = bool(char.provider["context_cache"])
         effort_key = "effort_work" if kind == "work" else "effort_chat"
         if char.provider.get(effort_key):
             opts["effort"] = char.provider[effort_key]
         opts.setdefault("context_cache", bool(self.settings.get("adapters.context_cache", True)))
         opts.setdefault("cache_ttl_sec", int(self.settings.get("adapters.cache_ttl_sec", 3600)))
+        opts.setdefault("cache_disabled_models", list(self.settings.get("adapters.cache_disabled_models", []) or []))
+        opts.setdefault("cache_caps_path", str(self.paths.runtime / "gemini_cache_unsupported.json"))
         opts.setdefault("_room_id", room.room_id)
         opts.setdefault("_character_id", char.character_id)
         history = [{"speaker": str(m.get("speaker") or ""), "text": str(m.get("text") or "")} for m in recent]

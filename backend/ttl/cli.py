@@ -1171,6 +1171,36 @@ def _cache(args: argparse.Namespace) -> int:
 KEY_HINT = "APIキーが入ってない。`ttl setup` で入れて（Windows なら setup_api_keys.bat をダブルクリックでも可）"
 
 
+async def _eval(args: argparse.Namespace) -> int:
+    from . import persona_eval
+    from .settings import Settings
+
+    paths = Paths.resolve()
+    settings = Settings(paths.settings_file)
+    chars = persona_eval.load_characters_for_eval(paths, settings, args.char)
+    prompts = None
+    if args.prompts:
+        from pathlib import Path
+
+        prompts = json.loads(Path(args.prompts).read_text(encoding="utf-8"))
+        if not isinstance(prompts, list):
+            raise ValueError("prompts JSON は配列にして")
+    reports: list[dict[str, Any]] = []
+    for ch in chars:
+        rep = persona_eval.evaluate_offline(paths, ch, settings=settings, model_kind=args.kind)
+        if args.live:
+            rep["live"] = await persona_eval.evaluate_live(
+                paths, ch, settings=settings, prompts=prompts, model_kind=args.kind
+            )
+        reports.append(rep)
+    if args.as_json:
+        _out(json.dumps(reports, ensure_ascii=False, indent=2))
+    else:
+        for rep in reports:
+            _out(persona_eval.format_report(rep))
+    return 0 if all(r.get("ok", True) for r in reports) else 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="ttl", description="Tusk_ToxicLove Headless CUI")
     sub = p.add_subparsers(dest="command", required=True)
@@ -1256,6 +1286,12 @@ def build_parser() -> argparse.ArgumentParser:
     ca.add_argument("-n", type=int, default=20, help="最後の何行を出すか")
     ca.add_argument("-f", "--follow", action="store_true", help="出たそばから流す（Ctrl+C で終わる）")
     ca.add_argument("--clear", action="store_true", help="記録を消す")
+    ev = sub.add_parser("eval", help="ペルソナの診断・回帰チェック（規約重複・サイズ・--live 遵守率）")
+    ev.add_argument("char", nargs="?", default="all", help="キャラID（省略または all で有効キャラ全員）")
+    ev.add_argument("--live", action="store_true", help="実モデルへ隔離プロンプトを流して <turn_meta> 遵守率を測る")
+    ev.add_argument("--kind", default="chat", choices=["chat", "work"], help="確認するモデル種別")
+    ev.add_argument("--prompts", help="カスタム評価プロンプト JSON ファイル")
+    ev.add_argument("--json", action="store_true", dest="as_json", help="JSON 形式で出力")
     chg = sub.add_parser("changes", help="AI が書き換えたファイル（発言ごと）の差分・戻す")
     chg.add_argument("action", nargs="?", help="list（既定、ルームIDでも可）/ show / revert / undo")
     chg.add_argument("turn", nargs="?", help="発言ID（list の時はルームID）")
@@ -1348,6 +1384,8 @@ def _main(argv: Optional[list[str]] = None) -> int:
             return _setup(args)
         if args.command == "cache":
             return _cache(args)
+        if args.command == "eval":
+            return asyncio.run(_eval(args))
         if args.command == "models":
             return _models(args)
         if args.command == "changes":

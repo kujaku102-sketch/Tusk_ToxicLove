@@ -43,8 +43,9 @@ from . import errors, memmerge
 
 CONFIG_NAME = "memory_sync.json"
 STATE_NAME = "memory_sync_state.json"  # runtime/ に置く、最後に同期した結果（画面に出すだけ）
-PROVIDERS = ("github", "drive")  # 本体が送れる種類
-EXTERNAL = ("gdrive",)  # 設定には書けるが本体では送らない（外部ツール）
+PROVIDERS = ("github", "drive", "gdrive")  # 本体が送れる種類（gdrive は token.json＋mappings がある時ネイティブ実行）
+EXTERNAL = ("gdrive",)  # token 不在などの環境では外部ツール（tools/memory_sync）へ委譲
+_EXTERNAL_NOTED: set[tuple[str, str]] = set()  # 外部委譲の M232 は1プロセスにつき1回だけ記録してノイズを防ぐ
 DISTRIBUTION_REPOS = {"tusk_toxiclove"}  # 配布物のリポ。ここに記憶を入れるのは絶対にだめ
 
 DEFAULT_INCLUDE_PREFIXES = ["long_term_memory/"]
@@ -190,7 +191,7 @@ def known(user_data: Path, legacy_remote: Optional[str] = None) -> list[dict[str
         cand += [t for t in data[sec].values() if isinstance(t, dict)]
     for t in cand:
         p = t.get("provider")
-        if p not in PROVIDERS:
+        if p not in ("github", "drive"):
             continue
         k = (p, str(t.get("repo") if p == "github" else t.get("path")))
         if k in seen:
@@ -608,15 +609,29 @@ def _target_id(t: dict[str, Any]) -> str:
 
 # ---------------------------------------------------------------- 1件ずつ
 
+def _note_external_once(target_key: str, provider: str) -> None:
+    k = (target_key, provider)
+    if k not in _EXTERNAL_NOTED:
+        _EXTERNAL_NOTED.add(k)
+        errors.minor("M232", "memtargets", "sync", target_key, f"external:{provider}")
+
+
 def sync_character(user_data: Path, char_root: Path, *, api: GhRunner = gh_api,
                    target: Optional[dict[str, Any]] = None, message: Optional[str] = None,
-                   runtime: Optional[Path] = None) -> dict[str, Any]:
+                   runtime: Optional[Path] = None, gdrive_client: Optional[Any] = None) -> dict[str, Any]:
     cid = char_root.name
     t = target or get_target(user_data, "character", cid)
     if not t:
         return {"result": "local"}
+    if t.get("provider") == "gdrive":
+        from . import gdrive_native
+
+        if gdrive_client is not None or gdrive_native.can_sync_native(t):
+            return gdrive_native.sync_gdrive_target(char_root, t, client=gdrive_client, who=cid)
+        _note_external_once(cid, "gdrive")
+        return {"result": "external"}
     if t.get("provider") in EXTERNAL:
-        errors.minor("M232", "memtargets", "sync", cid, f"external:{t.get('provider')}")
+        _note_external_once(cid, str(t.get("provider")))
         return {"result": "external"}
     default_dir = "" if t.get("provider") == "github" else cid
     store = make_store(t, default_dir, api=api, who=cid)
@@ -651,7 +666,7 @@ def sync_group(user_data: Path, rooms_dir: Path, room_id: str, *, api: GhRunner 
     if not t:
         return {"result": "local"}
     if t.get("provider") in EXTERNAL:
-        errors.minor("M232", "memtargets", "sync", room_id, f"external:{t.get('provider')}")
+        _note_external_once(room_id, str(t.get("provider")))
         return {"result": "external"}
     store = make_store(t, f"{GROUP_DIR}/{room_id}", api=api, who=room_id)
     store.check()

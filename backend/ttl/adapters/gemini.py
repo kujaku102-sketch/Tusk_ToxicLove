@@ -13,8 +13,10 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import os
 import time
+from pathlib import Path
 from typing import Any, AsyncIterator, Optional
 
 from .. import errors, usage_log
@@ -23,10 +25,54 @@ from . import Delta, SessionSpec, ToolCall, ToolResult, ToolSpec
 DEFAULT_CONTEXT_LIMIT = 1_000_000
 RETRIES = 3
 CACHE_TTL_SEC = 3600
+CACHE_UNSUPPORTED_TTL_SEC = 7 * 86400
 
 # (model, 中身のハッシュ, ツール名) -> (cachedContents の名前, 期限)。セッションをまたいで使い回す
 _CACHES: dict[tuple[str, str, tuple], tuple[str, float]] = {}
 _CACHE_FAILED: set[tuple[str, str, tuple]] = set()
+
+
+def _load_unsupported_models(path: Optional[Path]) -> dict[str, float]:
+    if path is None or not path.is_file():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        models = data.get("models") if isinstance(data, dict) else {}
+        if not isinstance(models, dict):
+            return {}
+        now = time.time()
+        return {str(k): float(v) for k, v in models.items() if isinstance(v, (int, float)) and float(v) > now}
+    except (OSError, ValueError, TypeError):
+        return {}
+
+
+def _is_cache_unsupported(model: str, path: Optional[Path]) -> bool:
+    if path is None or not model:
+        return False
+    return model in _load_unsupported_models(path)
+
+
+def _mark_cache_unsupported(model: str, path: Optional[Path], ttl_sec: int = CACHE_UNSUPPORTED_TTL_SEC) -> None:
+    if path is None or not model:
+        return
+    try:
+        models = _load_unsupported_models(path)
+        models[model] = time.time() + max(60, int(ttl_sec))
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"models": models}, ensure_ascii=False, indent=2), encoding="utf-8")
+        os.replace(tmp, path)
+    except OSError:
+        pass
+
+
+def _is_model_cache_unsupported_error(exc: BaseException) -> bool:
+    """404 / 未サポート系のキャッシュ作成失敗か（ネットワーク一時障害と区別して永続学習する）。"""
+    code = getattr(exc, "code", None) or getattr(exc, "status_code", None)
+    msg = f"{type(exc).__name__} {exc}".lower()
+    if code in (404, 400) and any(k in msg for k in ("not found", "not_found", "not supported", "unsupported", "cached")):
+        return True
+    return "404" in msg and ("not_found" in msg or "not found" in msg)
 
 
 def _api_key() -> str:
@@ -84,7 +130,14 @@ class GeminiSession:
         self._cancelled = False
         self._cache_key: Optional[tuple] = None
         self._cache_name: Optional[str] = None
-        self._use_cache = bool(spec.options.get("context_cache", True)) and bool(spec.cache_prefix)
+        disabled = {str(m).strip() for m in (spec.options.get("cache_disabled_models") or []) if str(m).strip()}
+        raw_caps = spec.options.get("cache_caps_path")
+        self._cache_caps_path: Optional[Path] = Path(str(raw_caps)) if raw_caps else None
+        self._use_cache = (
+            bool(spec.options.get("context_cache", True))
+            and bool(spec.cache_prefix)
+            and spec.model not in disabled
+        )
         # 同一ターン内のツール往復用バッファ（毎ターンの send() で新規構築）
         self._turn_contents: list[Any] = []
         self._turn_assembled: Optional[Any] = None
@@ -110,10 +163,14 @@ class GeminiSession:
 
         if not self._use_cache or not static_text:
             return None
+        who = self.spec.cache_key or "-"
+        if _is_cache_unsupported(self.spec.model, self._cache_caps_path):
+            self._use_cache = False
+            usage_log.record("skip", who=who, model=self.spec.model, reason="キャッシュ非対応モデル")
+            return None
         sig = tuple(t.name for t in tools)
         digest = hashlib.sha256(static_text.encode("utf-8")).hexdigest()[:16]
         key = (self.spec.model, digest, sig)
-        who = self.spec.cache_key or "-"
         if key in _CACHE_FAILED:
             usage_log.record("skip", who=who, model=self.spec.model, reason="前に作れなかった")
             return None
@@ -137,6 +194,8 @@ class GeminiSession:
         except Exception as exc:
             _CACHE_FAILED.add(key)
             self._use_cache = False
+            if _is_model_cache_unsupported_error(exc):
+                _mark_cache_unsupported(self.spec.model, self._cache_caps_path)
             errors.minor("M202", "adapter.gemini", "cache", self.spec.model, repr(exc)[:300])
             usage_log.record("fail", who=who, model=self.spec.model, reason=repr(exc)[:300])
             return None

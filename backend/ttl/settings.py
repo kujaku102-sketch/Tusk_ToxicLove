@@ -13,7 +13,7 @@ from typing import Any
 DEFAULTS: dict[str, Any] = {
     "schema_version": 2,
     "characters": {"enabled": ["nanakiba_iroha", "claude"]},
-    "adapters": {"enabled": ["gemini", "anthropic"]},
+    "adapters": {"enabled": ["gemini", "anthropic"], "cache_disabled_models": []},
     "extensions": {"enabled": []},
     "router": {
         "a2a": {"enabled": True, "max_hops": 4},

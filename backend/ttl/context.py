@@ -15,14 +15,27 @@ from typing import Any, Optional, Sequence
 from . import memory
 from .characters import Character
 
-SURFACE_RULES = """\
+SURFACE_RULES_BASE = """\
 【TTL の出力ルール】
 - あなたの発言はそのまま画面に出て、読み上げられる。キャラとして話す言葉だけを書く。
 - 見出し・箇条書き・太字などの Markdown は使わない。コードや表が必要な時だけコードブロック（```）や表を使う。それは画面にカードで出て、読み上げない。
+- ツールを使う前置きや英語の独り言は書かない。"""
+
+SURFACE_RULES_LEGACY_TAGS = """\
 - 会話の流れで感情や状態が動いた時は、その文の頭に相対増減タグを付けてよい（タグは画面にも声にも出ない。すべての値は 0.00〜1.00 で連続的に動く）。
   例：[EMO: joy+0.15, sorrow-0.20, fun+0.10] / [STATE: affection+0.03, anxiety-0.30, combat_focus+0.25]（[EMO: ...] に状態値を混ぜてもよい。従来の [EMO: RAGE_BURST] も可）
-- 話し方のモードを切り替えた時は [MODE: モード名] を付けてよい（例：[MODE: gamer_rage]）。
-- ツールを使う前置きや英語の独り言は書かない。"""
+- 話し方のモードを切り替えた時は [MODE: モード名] を付けてよい（例：[MODE: gamer_rage]）。"""
+
+SURFACE_RULES = SURFACE_RULES_BASE + "\n" + SURFACE_RULES_LEGACY_TAGS
+
+
+def surface_rules_for(char: Character) -> str:
+    """`<turn_meta>` 有効キャラでは旧 [EMO:]/[MODE:]/[STATE:] の重複指示を外し、規約を一本化する。"""
+    from . import turn_meta
+
+    if turn_meta.enabled(char):
+        return SURFACE_RULES_BASE
+    return SURFACE_RULES
 
 MEMORY_TOOLS_NOTE = """\
 【記憶の使い方】
@@ -500,7 +513,7 @@ class ContextAssembler:
         else:
             parts.append("# 手元メモ（このルームの全メモ）\n" + _scratch_tail(char, room.room_id))
         parts.append(MEMORY_TOOLS_NOTE)
-        parts.append(SURFACE_RULES)
+        parts.append(surface_rules_for(char))
         if room.kind == "group":
             parts.append(GROUP_RULES.format(room_name=room.display_name, members="、".join(member_names)))
         if room.kind == "private" and not state.get("private_mode_unlocked", True):
@@ -519,7 +532,9 @@ class ContextAssembler:
                 "頼まれた時や話に必要な時だけ使って、ふだんは会話を優先する。"
             )
         parts.append("【絵】絵や画像を頼まれたら generate_image を呼ぶ（描くのは専用の画像モデルなので、自分で描けなくても断らない）。")
-        if spillover_enabled(char):
+        from . import turn_meta
+
+        if spillover_enabled(char) and not turn_meta.enabled(char):
             parts.append(SPILLOVER_NOTE)
         if tone:
             parts.append(tone)
@@ -600,7 +615,7 @@ def build_system_context(
     parts.append("# いまの状態値（state.json）\n" + memory.state_as_text(state))
     parts.append("# 手元メモ（このルームの全メモ）\n" + _scratch_tail(char, room.room_id))
     parts.append(MEMORY_TOOLS_NOTE)
-    parts.append(SURFACE_RULES)
+    parts.append(surface_rules_for(char))
     if room.kind == "group":
         parts.append(GROUP_RULES.format(room_name=room.display_name, members="、".join(member_names)))
     if room.kind == "private" and not state.get("private_mode_unlocked", True):

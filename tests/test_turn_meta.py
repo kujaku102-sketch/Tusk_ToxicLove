@@ -443,3 +443,31 @@ def test_saved_leaks_are_scrubbed_on_load(kernel):
                     encoding="utf-8")
     pad = memory.read_scratchpad(iroha, "old")
     assert not _leaks(pad) and "- **いろは**: @いろは" in pad
+
+
+def test_turn_meta_enabled_strips_duplicate_legacy_tag_rules(kernel):
+    """turn_meta 有効キャラの文脈には旧 [EMO:]/[MODE:]/[EV: raw_spillover] の重複指示を入れない。"""
+    from ttl import context
+
+    iroha = _iroha(kernel)
+    iroha.meta["memory"] = {"spillover_log": True}
+    room = kernel.rooms.get("dm:nanakiba_iroha")
+    state = memory.load_state(iroha)
+    layer_b = context.ContextAssembler.build_layer_b(
+        iroha, room, member_names=["いろは"], recent=[], model_kind="chat", state=state, has_store_history=False
+    )
+    assert "【TTL の出力ルール】" in layer_b
+    assert "[EMO: joy+0.15" not in layer_b
+    assert "[MODE: gamer_rage]" not in layer_b
+    assert "[EV: raw_spillover]" not in layer_b
+
+    # turn_meta を明示 OFF にしたキャラは従来どおり旧タグ指示を受け取る（後方互換）
+    iroha.meta["turn_meta"] = {"enabled": False}
+    try:
+        layer_b_off = context.ContextAssembler.build_layer_b(
+            iroha, room, member_names=["いろは"], recent=[], model_kind="chat", state=state, has_store_history=False
+        )
+        assert "[EMO: joy+0.15" in layer_b_off
+        assert "[EV: raw_spillover]" in layer_b_off
+    finally:
+        iroha.meta.pop("turn_meta", None)
