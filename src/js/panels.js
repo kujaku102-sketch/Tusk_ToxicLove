@@ -630,10 +630,44 @@ async function loadCmd() {
   $("c-allow").value = (rc.allowlist || []).join("\n");
   $("c-allow").onchange = () => setKey("tools.run_cmd.allowlist",
     $("c-allow").value.split("\n").map((x) => x.trim()).filter(Boolean), $("c-allow"));
+  // 白リスト（承認画面の「〜を常に許可」で足されたもの）。サイト・フォルダは × で消す
+  const s = await Core.call("settings.get");
+  $("c-dev").checked = !!(s.permissions || {}).developer_mode;
+  $("c-dev").onchange = async () => {
+    await setKey("permissions.developer_mode", $("c-dev").checked, $("c-dev").parentNode);
+    syncDevMark();
+  };
+  allowList($("c-sites"), "browser.allow_sites", (s.browser || {}).allow_sites || [], "globe");
+  allowList($("c-dirs"), "tools.files.allow_dirs", ((s.tools || {}).files || {}).allow_dirs || [], "folder");
   $("c-timeout").value = rc.timeout_sec || 120;
   $("c-timeout").onchange = () => setKey("tools.run_cmd.timeout_sec", Number($("c-timeout").value) || 120, $("c-timeout").parentNode);
   $("c-ask").value = rc.ask_timeout_sec || 300;
   $("c-ask").onchange = () => setKey("tools.run_cmd.ask_timeout_sec", Number($("c-ask").value) || 300, $("c-ask").parentNode);
+}
+
+function allowList(ul, key, items, ic) {
+  ul.replaceChildren(...items.map((v, i) => {
+    const li = el("li");
+    const x = el("button", "icon xs");
+    x.title = "消す";
+    x.append(icon("x"));
+    x.onclick = async () => {
+      const next = items.filter((_, j) => j !== i);
+      await setKey(key, next, null);
+      allowList(ul, key, next, ic);
+    };
+    li.append(icon(ic), el("span", "mono", v), x);
+    return li;
+  }));
+  ul.hidden = !items.length;
+}
+
+// 開発者モードの印（設定の歯車に DEV）
+async function syncDevMark() {
+  try {
+    const p = (await Core.call("settings.get", { key: "permissions" })) || {};
+    document.documentElement.toggleAttribute("data-dev", !!p.developer_mode);
+  } catch (_) { /* つながっていない */ }
 }
 
 // --- ワークスペース

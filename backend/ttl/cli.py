@@ -97,16 +97,28 @@ def _uncancel() -> None:
             pass
 
 
-async def _ask_yes_no(req: dict[str, Any]) -> bool:
-    """run_cmd の実行前確認（policy=ask）。y 以外は断る。"""
+async def _ask_yes_no(req: dict[str, Any]) -> tuple[bool, bool]:
+    """実行前確認（コマンド・ブラウザ・ワークスペースの外）。y で今回だけ、a で常に許可（出せる時だけ）、ほかは断る。"""
     who = req.get("speaker_name") or req.get("character_id", "")
-    _out(f"[確認] {who} がコマンドを実行しようとしてる（場所: {req.get('cwd', '.')}）")
-    _out(f"    {req.get('command', '')}")
+    tool = str(req.get("tool") or "run_cmd")
+    if tool == "outside_path":
+        _out(f"[確認] {who} がワークスペースの外を触ろうとしてる（{req.get('op', '')}）")
+        _out(f"    {req.get('path', '')}")
+    elif tool.startswith("browser_"):
+        _out(f"[確認] {who} がブラウザで{'入力' if tool == 'browser_type' else '押'}そうとしてる（{req.get('url') or ''}）")
+        _out(f"    {req.get('command', '')}")
+    else:
+        _out(f"[確認] {who} がコマンドを実行しようとしてる（場所: {req.get('cwd', '.')}）")
+        _out(f"    {req.get('command', '')}")
+    always = (req.get("always") or {}).get("value")
+    hint = f" [y/N/a=「{always}」を常に許可] " if always else " [y/N] "
     try:
-        ans = await asyncio.to_thread(input, "  実行していい？ [y/N] ")
+        ans = (await asyncio.to_thread(input, "  いい？" + hint)).strip().lower()
     except EOFError:
-        return False
-    return ans.strip().lower() in ("y", "yes", "はい", "うん")
+        return False, False
+    if always and ans in ("a", "always", "常に"):
+        return True, True
+    return ans in ("y", "yes", "はい", "うん"), False
 
 
 async def _await_local(kernel: Any, room_id: str, approvals: asyncio.Queue) -> None:
@@ -123,7 +135,8 @@ async def _await_local(kernel: Any, room_id: str, approvals: asyncio.Queue) -> N
                 getter.cancel()
         if getter in done:
             req = getter.result()
-            kernel.resolve_approval(req["request_id"], await _ask_yes_no(req))
+            ok, always = await _ask_yes_no(req)
+            kernel.resolve_approval(req["request_id"], ok, always)
 
 
 # ---------------------------------------------------------------------- 自前カーネル
@@ -396,7 +409,8 @@ async def _wait_idle(call, room_id: str, approvals: Optional[asyncio.Queue] = No
     while True:
         while approvals is not None and not approvals.empty():
             req = approvals.get_nowait()
-            await call("approval.respond", request_id=req["request_id"], approved=await _ask_yes_no(req))
+            ok, always = await _ask_yes_no(req)
+            await call("approval.respond", request_id=req["request_id"], approved=ok, always=always)
         rooms = await call("room.list")
         if not any(r["room_id"] == room_id and r.get("busy") for r in rooms):
             return

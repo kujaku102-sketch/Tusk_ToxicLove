@@ -43,10 +43,16 @@ DEFAULTS: dict[str, Any] = {
         "web": {"enabled": True, "search": "auto", "search_model": None, "fetch_max_chars": 20000},
         # generate_image（Gemini の画像モデル。GEMINI_API_KEY が要る）
         "image": {"enabled": True, "model": "gemini-3.1-flash-image"},
+        # ファイルのツールはワークスペースの中だけ。外は毎回聞く。allow_dirs：聞かずに触っていい外のフォルダ
+        # （承認画面の「このフォルダを常に許可」で足される。permissions.py）
+        "files": {"allow_dirs": []},
     },
+    # developer_mode：コマンド・ブラウザ・ワークスペースの外を聞かずに全部通す。秘密の場所（.env・鍵・TTL の記憶）だけは守る
+    "permissions": {"developer_mode": False},
     # 内蔵ブラウザ（browser.py / src-tauri/src/browser.rs）。ブラウザを持つ画面（TTL のアプリ）がつながっている時だけ使える。
     # write_policy：ask（既定。普通のリンク以外を押す・文字を入れる前に毎回聞く）/ deny（読むだけ）
-    "browser": {"enabled": True, "write_policy": "ask"},
+    # allow_sites：押す・入れる前に聞かないサイト（承認画面の「〜を常に許可」で足される。example.com でサブドメインも）
+    "browser": {"enabled": True, "write_policy": "ask", "allow_sites": []},
     # os_notify：OS の通知でも出す。Windows はタスク スケジューラに予約するので TTL を閉じていても届く（os_notify.py）
     "reminders": {"enabled": True, "check_interval_sec": 20, "os_notify": True},
     # 放っておかれたキャラが個チャで自分から話しかける（backend/ttl/heartbeat.py）。
