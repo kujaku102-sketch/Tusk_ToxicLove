@@ -88,6 +88,9 @@ CODES: dict[str, str] = {
     "M360": "browser_unavailable",
     "M361": "browser_op_failed",
     "M362": "browser_write_refused",
+    # 中立ハブ（neutral_hub.py）
+    "M370": "hub_model_unavailable",
+    "M371": "hub_crawl_failed",
 }
 
 RUN_ID = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:6]
