@@ -132,6 +132,9 @@ async def dispatch(kernel: Kernel, cmd: str, args: dict[str, Any]) -> Any:
     if cmd == "character.affection":
         # キャラごとの好感度の段階の ON/OFF（character.json の affection.enabled）
         return kernel.set_affection_enabled(args["character_id"], bool(args.get("on")))
+    if cmd == "character.split_reply":
+        # キャラごとの「短く連投」の ON/OFF（TTL の settings に持つ。グループは room.update の split_reply が勝つ）
+        return kernel.set_split_reply(args["character_id"], bool(args.get("on")))
     if cmd == "character.workspace":
         # キャラの既定の場所。個チャと新しく作る部屋の初期値（"default" か null で外す）
         return kernel.set_char_workspace(args["character_id"], args.get("workspace"))

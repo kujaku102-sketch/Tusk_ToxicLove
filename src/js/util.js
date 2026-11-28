@@ -106,6 +106,11 @@ function mentionChip(who, name) {
 }
 
 // 吹き出し：@名前 はチップにして本文から切り離す（生の @ を本文にくっつけて見せない）
+// キャラの1発言を吹き出しごとに（split_reply.py。吹き出しの間は空行）
+function replyParts(text) {
+  return String(text || "").split(/\n[ \t\u3000]*\n+/).map((s) => s.trim()).filter(Boolean);
+}
+
 function bubble(text) {
   const b = el("div", "bubble");
   const { re, map } = mentionTable();

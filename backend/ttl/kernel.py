@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Optional
 
 from . import characters as chars_mod
-from . import actions, context, errors, memory, turn_meta
+from . import actions, context, errors, memory, split_reply, turn_meta
 from .extensions import ExtensionHost
 from .adapters import AdapterRegistry, ProviderSession, SessionSpec
 from .characters import Character, CharacterRegistry
@@ -464,7 +464,8 @@ class Kernel(RoomOps, CharOps, AttachOps, SpeakOps, MemorySyncOps, AutoOps):
         lines = []
         for m in new:
             tail = "（途中で止まった）" if m.get("interrupted") else ""
-            lines.append(f"{m.get('name', m.get('speaker'))}: {m['text']}{tail}")
+            text = split_reply.one_line(m["text"]) if m.get("kind") == "char" else m["text"]  # 連投は1行に
+            lines.append(f"{m.get('name', m.get('speaker'))}: {text}{tail}")
         return "\n".join(lines) or "（続けて）", new
 
     def pipes_for(self, char: Character, room_id: str) -> ToxicPipes:

@@ -81,6 +81,7 @@
   <symbol id="i-sparkle" viewBox="0 0 24 24"><path d="M12 3.5 13.8 10 20.5 12l-6.7 2L12 20.5 10.2 14 3.5 12l6.7-2z"/><path d="M19 3.5v3M17.5 5h3"/></symbol>
   <symbol id="i-tv" viewBox="0 0 24 24"><rect x="3" y="6.5" width="18" height="13" rx="2"/><path d="m8.5 2.5 3.5 4 3.5-4M6 10.5h12M6 13.5h12M6 16.5h12" /></symbol>
   <symbol id="i-fog" viewBox="0 0 24 24"><path d="M4 8.5h11M7 12h13M3.5 15.5h10M8 19h9"/><path d="M17.5 8.5h2.5M16 15.5h4.5" opacity=".5"/></symbol>
+  <symbol id="i-renpo" viewBox="0 0 24 24"><path d="M3.5 3.5h11v6H7.5l-4 3z"/><path d="M9.5 13h11v6h-1.5v2.5l-3-2.5H9.5z"/></symbol>
   <symbol id="i-bubbles" viewBox="0 0 24 24"><circle cx="8.5" cy="14.5" r="4.5"/><circle cx="16.5" cy="8" r="3"/><circle cx="17.5" cy="16.5" r="1.8"/><path d="M6.5 12.5a2 2 0 0 1 1.5-1"/></symbol>
   <symbol id="i-danmaku" viewBox="0 0 24 24"><path d="M3 7h10M8 12h13M4 17h9"/><path d="m17 5-2 2 2 2M20 15l-2 2 2 2"/></symbol>
   <symbol id="i-command" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="m7.5 10 2.5 2-2.5 2M12.5 14.5H16"/></symbol>
@@ -278,6 +279,13 @@
       <label class="switch" title="キャラ同士の掛け合い"><input type="checkbox" name="a2a"><span><svg class="ic"><use href="#i-link"/></svg></span></label>
       <label class="num" title="掛け合いの上限"><input type="number" name="max_hops" min="0" max="20"></label>
     </div>
+    <div class="row group-only">
+      <div class="seg grow" title="返事の吹き出し">
+        <label title="キャラのまま"><input type="radio" name="split_reply" value=""><span>—</span></label>
+        <label title="短く連投"><input type="radio" name="split_reply" value="on"><span><svg class="ic"><use href="#i-renpo"/></svg></span></label>
+        <label title="1つにまとめる"><input type="radio" name="split_reply" value="off"><span><svg class="ic"><use href="#i-chat"/></svg></span></label>
+      </div>
+    </div>
     <div id="rs-screens" class="swatches" title="トーク画面"></div>
     <label class="pick" title="ワークスペース"><svg class="ic"><use href="#i-folder"/></svg><select name="workspace" id="rs-ws"></select></label>
     <div class="pick group-only" title="同期先"><svg class="ic"><use href="#i-cloud"/></svg><div id="rs-sync" class="grow"></div></div>
@@ -351,6 +359,7 @@
       <button type="button" class="ce-pill" data-k="memory_git" title="記憶の履歴（裏の git）"><svg class="ic"><use href="#i-branch"/></svg>履歴</button>
       <button type="button" class="ce-pill" data-k="heartbeat" title="放っておかれたら話しかける"><svg class="ic"><use href="#i-pulse"/></svg>話しかけ</button>
       <button type="button" class="ce-pill" data-k="affection" title="好感度の段階"><svg class="ic"><use href="#i-heart"/></svg>好感度</button>
+      <button type="button" class="ce-pill" data-k="split_reply" title="短く連投（TTLだけ）"><svg class="ic"><use href="#i-renpo"/></svg>連投</button>
     </div>
     <div class="err" id="ce-err"></div>
     <div class="dlg-btns">

@@ -7,7 +7,7 @@ import re
 from typing import Any, Optional
 
 from .. import characters as chars_mod
-from .. import affection, bundles, errors, memory
+from .. import affection, bundles, errors, memory, split_reply
 from ..rooms import Room
 
 
@@ -31,6 +31,8 @@ class CharOps:
                                 "workspace": c.meta.get("workspace") or "default",
                                 "heartbeat": self._heartbeat_brief(c),
                                 "affection": affection.enabled(c.meta, self._template_meta(c.character_id)),
+                                "split_reply": c.character_id not in set(
+                                    split_reply.config(self.settings).get("off_characters") or []),
                                 "icon_v": bundles.icon_version(bundles.char_icon_file(c.root, c.meta))})
         return out
 
@@ -66,6 +68,14 @@ class CharOps:
                 self.emit("room.updated", dm.to_json())
         self.emit("character.updated", {"character_id": char_id, "workspace": name})
         return {"workspace": name}
+
+    def set_split_reply(self, char_id: str, on: bool) -> dict[str, Any]:
+        """キャラごとの「短く連投」（TTL の settings の chat.split_reply.off_characters。character.json には書かない）。"""
+        if not re.match(r"^[A-Za-z0-9_-]+$", char_id) or not (self.paths.characters / char_id / "character.json").is_file():
+            raise ValueError(f"not_found:{char_id}")
+        split_reply.set_character(self.settings, char_id, bool(on))
+        self.emit("character.updated", {"character_id": char_id, "split_reply": bool(on)})
+        return {"split_reply": bool(on)}
 
     def _affection_cheat(self, room: Room, text: str) -> Any:
         """裏コード。裏コードでなければ False、裏コードなら結果（失敗は None、issues.log に M040）。

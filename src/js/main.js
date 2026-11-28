@@ -100,18 +100,27 @@ Core.onEvent = (ev, d) => {
     const dots = el("div", "bubble typing-bubble");
     dots.append(el("i"), el("i"), el("i"));
     col.append(dots);
-    state.live.set(d.turn_id, { room_id: rid, el: row, col, dots, name, speaker: d.speaker, chunks: [] });
+    state.live.set(d.turn_id, { room_id: rid, el: row, col, dots, name, speaker: d.speaker, chunks: [], bubble: 0, mark: 0 });
     if (rid === state.current) { $("talk-list").append(row); scrollDown(); }
   } else if (ev === "speech.chunk") {
     const t = state.live.get(d.turn_id);
-    if (t && d.text) t.chunks.push(d.text);  // 溜めるだけ。turn.end で履歴から1本で描く
+    if (t && d.text) {
+      // 短く連投（split_reply）：次の吹き出しの言葉が来たら、言い終わった吹き出しを先に出す。最後の1つは turn.end で履歴から
+      if (d.bubble != null && d.bubble > t.bubble) {
+        const said = t.chunks.slice(t.mark).join("");
+        if (said) { t.dots.before(bubble(said)); if (rid === state.current) scrollDown(); }
+        t.bubble = d.bubble;
+        t.mark = t.chunks.length;
+      }
+      t.chunks.push(d.text);  // 溜めるだけ。turn.end で履歴から描き直す
+    }
     noteEmo(rid, d.voice_emotion, d.speaker);
     if (rid !== state.current && d.text) state.unread.set(rid, (state.unread.get(rid) || 0) + 1);
   } else if (ev === "surface.cancel") {
     const t = state.live.get(d.turn_id);
     if (t) {
       // 止めた時は、そこまでに話した分を1本で出す
-      const said = t.chunks.join("");
+      const said = t.chunks.slice(t.mark).join("");
       if (said) t.dots.replaceWith(bubble(said)); else t.dots.remove();
       t.el.classList.add("cut");
       t.col.append(cutMark());
