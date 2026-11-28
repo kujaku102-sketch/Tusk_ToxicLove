@@ -248,7 +248,46 @@ NICKNAME_SPECS: list[ToolSpec] = [
         {"type": "object", "properties": {"accepted": {"type": "boolean"}}, "required": ["accepted"]},
     ),
 ]
-SPEC_BY_NAME = {s.name: s for s in SPECS + NICKNAME_SPECS}
+# 内蔵ブラウザ（browser.py）。ブラウザを持っている画面がつながっている時だけ出す。
+# 開く・読む・スクロール・普通のリンクを押すのは聞かずにやる。それ以外を押す・文字を入れるのは毎回ユーザーに聞く
+BROWSER_SPECS: list[ToolSpec] = [
+    ToolSpec(
+        "browser_open",
+        "TTL の内蔵ブラウザでページを開く（ユーザーにも同じ画面が見える）。url に back / forward / reload を渡すと戻る・進む・読み直し。"
+        "開いたら browser_read で中身を読む。",
+        {"type": "object", "properties": {"url": {"type": "string", "description": "https:// で始まる URL、または back / forward / reload"}},
+         "required": ["url"]},
+    ),
+    ToolSpec(
+        "browser_read",
+        "内蔵ブラウザで今開いているページの、見えている文と、押せる・入力できるものの番号つき一覧を返す。"
+        "番号は browser_click / browser_type に渡す。ページが変わったら読み直す。",
+        {"type": "object", "properties": {"scope": {"type": "string", "enum": ["view", "all"],
+                                                    "description": "view（既定）：見えている辺り / all：ページ全体"}}},
+    ),
+    ToolSpec(
+        "browser_scroll",
+        "内蔵ブラウザのページをスクロールする。pages は画面何枚分か（下へ +、上へ -、既定 1）。",
+        {"type": "object", "properties": {"pages": {"type": "number"}}},
+    ),
+    ToolSpec(
+        "browser_click",
+        "内蔵ブラウザで、browser_read の番号のものを押す。普通のリンク以外（送信・いいね・フォローなどのボタン）は"
+        "ユーザーの許可が出てから押す。",
+        {"type": "object", "properties": {"n": {"type": "integer", "description": "browser_read の番号"}},
+         "required": ["n"]},
+    ),
+    ToolSpec(
+        "browser_type",
+        "内蔵ブラウザの入力欄（browser_read の番号）に文字を入れる。毎回ユーザーの許可が出てから入れる。"
+        "enter=true で入れたあと Enter を押す（検索欄など）。投稿の送信は browser_click で送信ボタンを押す。",
+        {"type": "object", "properties": {"n": {"type": "integer"}, "text": {"type": "string"},
+                                          "enter": {"type": "boolean"}},
+         "required": ["n", "text"]},
+    ),
+]
+BROWSER_TOOLS = {s.name for s in BROWSER_SPECS}
+SPEC_BY_NAME = {s.name: s for s in SPECS + NICKNAME_SPECS + BROWSER_SPECS}
 
 
 @dataclass
@@ -277,6 +316,8 @@ class ToolContext:
     # 右画面のコンソールへ（"console.start" / "console.chunk" / "console.output", 中身）
     on_console: Optional[Callable[[str, dict[str, Any]], None]] = None
     origins: Any = None  # origins.OriginStore（作ったファイルに、作った会話窓を控える）
+    browser: Any = None  # browser.BrowserHub（無い・ブラウザを持つ画面が無ければ browser_* は出さない）
+    browser_write_policy: str = "ask"  # ask（押す・入れる前に聞く）/ deny（読むだけ）
 
 
 class ToolError(Exception):
@@ -379,6 +420,8 @@ class Toolbox:
             specs = [s for s in specs if s.name != "set_reminder"]
         if self.ctx.nickname_tools:
             specs = specs + NICKNAME_SPECS
+        if self.ctx.browser is not None and self.ctx.browser.available:
+            specs = specs + BROWSER_SPECS
         return specs
 
     def _tracked(self, name: str, fn: Callable[..., Any]) -> Callable[..., Any]:
@@ -681,6 +724,82 @@ class Toolbox:
             return await asyncio.to_thread(web.fetch, url, max_chars=self.ctx.web_fetch_max_chars)
         except web.WebError as exc:
             raise ToolError(str(exc))
+
+    # ---- 内蔵ブラウザ（browser.py）
+
+    async def _browser(self, op: str, **args: Any) -> dict[str, Any]:
+        from .browser import BrowserError
+
+        hub = self.ctx.browser
+        if hub is None or not hub.available:
+            raise ToolError("ブラウザが使えない（TTL のアプリで開いた画面が要る）")
+        who = {"character_id": self.ctx.character.character_id, "name": self.ctx.character.display_name}
+        try:
+            return await hub.call(op, args, who=who)
+        except BrowserError as exc:
+            raise ToolError(str(exc))
+
+    async def _browser_ask(self, tool: str, info: dict[str, Any], text: Optional[str] = None) -> None:
+        """押す・入れる前に毎回聞く。deny・聞けない（CUI）・断られた・時間切れは止める。"""
+        if self.ctx.browser_write_policy == "deny" or self.ctx.request_approval is None:
+            errors.minor("M362", "tools", tool, str(info.get("url", "-"))[:120], "write_denied_by_policy")
+            raise ToolError("ブラウザで押す・入れるのは設定で止めてある（読むだけ）")
+        payload = {
+            "tool": tool, "target": str(info.get("label") or "")[:200], "kind": info.get("kind"),
+            "url": info.get("url"), "command": f"{info.get('label') or ''}"[:200],
+            "character_id": self.ctx.character.character_id,
+            "speaker_name": self.ctx.character.display_name, "room_id": self.ctx.room_id,
+        }
+        if text is not None:
+            payload["text"] = text
+            payload["command"] = text[:200]
+        if not await self.ctx.request_approval(payload):
+            errors.minor("M362", "tools", tool, str(info.get("url", "-"))[:120], "user_declined")
+            raise ToolError("ユーザーが止めた（押していない・入れていない）")
+
+    async def _t_browser_open(self, url: str) -> str:
+        from . import web
+
+        u = (url or "").strip()
+        if u in ("back", "forward", "reload"):
+            r = await self._browser(u)
+        else:
+            if "://" not in u:
+                u = "https://" + u
+            try:
+                u = web.check_url(u)
+            except web.WebError as exc:
+                raise ToolError(str(exc))
+            r = await self._browser("open", url=u)
+        return f"開いた: {r.get('title') or ''}\nURL: {r.get('url') or u}"
+
+    async def _t_browser_read(self, scope: str = "view") -> str:
+        from .browser import format_page
+
+        r = await self._browser("read", scope="all" if scope == "all" else "view")
+        return _truncate(format_page(r), MAX_OUTPUT_CHARS)
+
+    async def _t_browser_scroll(self, pages: float = 1) -> str:
+        r = await self._browser("scroll", pages=max(-10.0, min(10.0, float(pages or 1))))
+        return f"スクロールした: {r.get('scroll_y')}/{r.get('max_y')}"
+
+    async def _t_browser_click(self, n: int) -> str:
+        from .browser import is_plain_link
+
+        info = await self._browser("inspect", n=int(n))
+        if not is_plain_link(info):
+            await self._browser_ask("browser_click", info)
+        r = await self._browser("click", n=int(n), label=info.get("label"))
+        where = f"\nURL: {r['url']}" if r.get("url") else ""
+        return f"押した: 「{info.get('label') or ''}」{where}\n（中身は browser_read で読む）"
+
+    async def _t_browser_type(self, n: int, text: str, enter: bool = False) -> str:
+        info = await self._browser("inspect", n=int(n))
+        if info.get("kind") != "input":
+            raise ToolError(f"[{n}] は入力欄じゃない（{info.get('kind')}「{info.get('label') or ''}」）")
+        await self._browser_ask("browser_type", info, text=str(text))
+        await self._browser("type", n=int(n), text=str(text), enter=bool(enter), label=info.get("label"))
+        return f"入れた: 「{info.get('label') or ''}」" + ("（Enter も押した）" if enter else "")
 
     # ---- リマインダー
 

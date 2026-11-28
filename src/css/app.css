@@ -387,6 +387,9 @@ dialog input.bad { border-color: var(--ui-danger); }
 .ap-bar { height: 4px; margin-top: 6px; background: var(--ui-sub); border-radius: 2px; overflow: hidden; }
 .ap-bar i { display: block; height: 100%; background: var(--ui-warn); transform-origin: left center; }
 #dlg-approval .primary { background: var(--ui-danger); }
+/* 内蔵ブラウザで押す・入れる前の確認：入れる先の欄の名前を上に小さく */
+#dlg-approval.web .cmd { font-family: var(--ui-font); font-size: 14px; }
+#dlg-approval.web .cmd[data-into]::before { content: attr(data-into); display: block; margin-bottom: 6px; font-size: 11px; color: var(--ui-rail-icon); }
 button:focus-visible { outline: 2px solid var(--ui-focus); outline-offset: 2px; }
 
 /* ------------------------------------------------------------ 足した部品（ルーム設定・キャラ・設定・🎤・プレビュー） */
@@ -795,3 +798,9 @@ dialog.merge-dlg[open] { display: flex; flex-direction: column; }
 .mem-char:has(.sync-edit) .sync-pick, .mem-char:has(.sync-edit) .sync-edit { flex: 1; }
 #ce-sync, #rs-sync { display: flex; min-width: 0; }
 #ce-sync .sync-pick, #rs-sync .sync-pick { flex: 1; }
+
+/* 内蔵ブラウザ（browser.js）。開いている間は点が灯る、「触らないで」中は赤 */
+.rail-btn.browser { position: relative; }
+.rail-btn.browser.on { color: #fff; }
+.rail-btn.browser.on::after { content: ""; position: absolute; right: 7px; bottom: 7px; width: 7px; height: 7px; border-radius: 50%; background: var(--talk-accent); }
+.rail-btn.browser.hands-off::after { background: var(--ui-danger); }

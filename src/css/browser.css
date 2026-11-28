@@ -1,0 +1,27 @@
+/* 内蔵ブラウザの URL バー。本体の右画面（--ui-*）と同じ色味。高さは browser.rs の BAR_H（44px）と合わせる */
+:root {
+  --bg: #4b5a6f; --field: #3d4a5c; --field-focus: #ffffff; --text: #e8edf3; --dim: #b4bdca;
+  --accent: #fc96ab; --ok: #7fd3a8; --stop: #ff6b81;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--bg); overflow: hidden; }
+body { font: 13px/1 "Segoe UI", "Hiragino Sans", "Noto Sans JP", "Yu Gothic UI", sans-serif; color: var(--text); user-select: none; }
+.bar { display: flex; align-items: center; gap: 4px; height: 44px; padding: 0 8px; }
+.ib { width: 32px; height: 32px; border: 0; border-radius: 10px; background: transparent; color: var(--dim); display: grid; place-items: center; cursor: pointer; flex: none; }
+.ib:hover { background: rgba(255,255,255,.12); color: #fff; }
+.ib:disabled { opacity: .35; pointer-events: none; }
+.ib svg, .lock { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.ib .s { display: none; }
+body.loading .ib .r { display: none; }
+body.loading .ib .s { display: block; }
+.url { flex: 1; position: relative; display: flex; align-items: center; gap: 6px; height: 32px; margin: 0 4px; padding: 0 12px; border-radius: 16px; background: var(--field); overflow: hidden; }
+.url:focus-within { background: var(--field-focus); color: #2a323e; }
+.url input { flex: 1; min-width: 0; height: 100%; border: 0; outline: 0; background: transparent; color: inherit; font: inherit; font-size: 13px; }
+.lock { width: 14px; height: 14px; color: var(--ok); flex: none; display: none; }
+body.secure .lock { display: block; }
+.load { position: absolute; left: 0; bottom: 0; height: 2px; width: 0; background: var(--accent); opacity: 0; }
+body.loading .load { opacity: 1; animation: load 1.6s ease-out infinite; }
+@keyframes load { from { width: 0; } to { width: 100%; } }
+/* 触らないで：手が赤くなって、バーの下に赤い線 */
+.hands.on { color: #fff; background: var(--stop); }
+body.hands-off .bar { box-shadow: inset 0 -2px 0 var(--stop); }

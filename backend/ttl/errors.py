@@ -84,6 +84,10 @@ CODES: dict[str, str] = {
     "M341": "change_revert_conflict",
     # モデルの一覧（models.py）
     "M350": "model_list_failed",
+    # 内蔵ブラウザ（browser.py）
+    "M360": "browser_unavailable",
+    "M361": "browser_op_failed",
+    "M362": "browser_write_refused",
 }
 
 RUN_ID = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:6]

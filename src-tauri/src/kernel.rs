@@ -59,6 +59,12 @@ impl Kernel {
         self.wait_port(timeout)
     }
 
+    /// 分かっているポート（待たない）。内蔵ブラウザが TTL 自身を開かないように使う。
+    #[allow(dead_code)]
+    pub fn known_port(&self) -> Option<u16> {
+        self.inner.port.lock().unwrap().clone().and_then(|r| r.ok())
+    }
+
     fn child_alive(&self) -> bool {
         let mut child = self.inner.child.lock().unwrap();
         match child.as_mut().map(|c| c.try_wait()) {
