@@ -145,9 +145,12 @@ function switchTab(name) {
   $("pane-surface").hidden = name !== "surface";
   const pc = $("pane-console");
   if (pc) pc.hidden = name !== "console";
+  const pb = $("pane-bond");
+  if (pb) pb.hidden = name !== "bond";
   store("tab", name);
   if (name === "surface") renderSurface();
   if (name === "console") renderConsole();
+  if (name === "bond" && typeof refreshBond === "function") refreshBond();
 }
 
 // ------------------------------------------------------------ 表面ログ（docs/spec/05）
@@ -228,7 +231,7 @@ function setupSide() {
   if (load("side") === "0") $("app").classList.add("no-side");
   if (load("tree") === "0") $("side").classList.add("no-tree");
   const savedTab = load("tab");
-  switchTab(["artifact", "surface", "console"].includes(savedTab) ? savedTab : "artifact");
+  switchTab(["artifact", "surface", "console", "bond"].includes(savedTab) ? savedTab : "artifact");
 
   $("btn-side").onclick = () => {
     const hide = !$("app").classList.contains("no-side");

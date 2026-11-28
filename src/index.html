@@ -125,12 +125,14 @@
       </div>
       <button id="btn-model" class="model-chip" hidden></button>
       <div id="emo" class="emo-strip"></div>
+      <button id="btn-portrait" class="icon" hidden title="立ち絵"><svg class="ic"><use href="#i-image"/></svg></button>
       <button id="btn-reminders" class="icon bell" hidden title="リマインダー"><svg class="ic"><use href="#i-bell"/></svg><b id="reminder-count"></b></button>
       <button id="btn-distill" class="icon" hidden title="蒸留"><svg class="ic"><use href="#i-moon"/></svg></button>
       <button id="btn-room-settings" class="icon" title="ルーム設定"><svg class="ic"><use href="#i-sliders"/></svg></button>
       <button id="btn-side" class="icon" title="右画面"><svg class="ic"><use href="#i-side"/></svg></button>
     </header>
     <section id="talk-list" class="talk-list"></section>
+    <div id="portrait-layer" class="portrait-layer" hidden aria-hidden="true"><img id="portrait-img" alt=""></div>
     <div id="reminder-pop" class="pop" hidden></div>
     <div id="drop-mark" class="drop-mark"><svg class="ic"><use href="#i-image"/></svg></div>
     <div class="offline-mark" title="ttl-core"><svg class="ic"><use href="#i-plug"/></svg></div>
@@ -154,6 +156,7 @@
       <button class="tab active" data-tab="artifact" title="アーティファクト"><svg class="ic"><use href="#i-code"/></svg></button>
       <button class="tab" data-tab="surface" title="表面ログ"><svg class="ic"><use href="#i-pulse"/></svg></button>
       <button class="tab" data-tab="console" title="コンソール"><svg class="ic"><use href="#i-terminal"/></svg></button>
+      <button class="tab" data-tab="bond" title="絆・思い出"><svg class="ic"><use href="#i-heart"/></svg></button>
       <div class="side-sep"></div>
       <div class="side-tools" data-for="artifact">
         <button id="btn-tree" class="icon sm" title="ファイル"><svg class="ic"><use href="#i-folder"/></svg></button>
@@ -171,6 +174,11 @@
       <div class="side-tools" data-for="console" hidden>
         <span class="grow"></span>
         <button id="btn-console-clear" class="icon sm" title="消す"><svg class="ic"><use href="#i-trash"/></svg></button>
+      </div>
+      <div class="side-tools" data-for="bond" hidden>
+        <select id="bond-char" class="bond-select" hidden></select>
+        <span class="grow"></span>
+        <button id="btn-bond-refresh" class="icon sm" title="読み直す"><svg class="ic"><use href="#i-refresh"/></svg></button>
       </div>
     </header>
 
@@ -211,6 +219,10 @@
         <input id="console-cmd" type="text" autocomplete="off" spellcheck="false">
         <button id="btn-console-run" type="submit" class="icon sm" title="実行"><svg class="ic"><use href="#i-send"/></svg></button>
       </form>
+    </div>
+
+    <div id="pane-bond" class="pane bond" hidden>
+      <div id="bond-view" class="bond-view"></div>
     </div>
   </aside>
 </div>
@@ -410,6 +422,7 @@
         </div>
         <div class="row">
           <label class="switch" title="Heartbeat（放っておかれたら自分から話しかける）"><input type="checkbox" id="g-hb"><span><svg class="ic"><use href="#i-pulse"/></svg></span></label>
+          <label class="switch" title="Heartbeat の時も OS 通知を出す"><input type="checkbox" id="g-hb-notify"><span><svg class="ic"><use href="#i-bell"/></svg></span></label>
           <label class="num" title="返事が無いまま話しかけるのは最大何回まで（空なら性格のまま、0 は上限なし）"><svg class="ic"><use href="#i-pulse"/></svg><input type="number" id="g-hb-max" min="0" max="99" placeholder="—"><small>回</small></label>
           <label class="num" title="話しかける間隔の最短（分。空なら性格のまま）"><svg class="ic"><use href="#i-clock"/></svg><input type="number" id="g-hb-gap" min="0" max="1440" placeholder="—"><small>分</small></label>
         </div>
@@ -564,6 +577,8 @@
 <script src="js/skin.js"></script>
 <script src="js/play.js"></script>
 <script src="js/browser.js"></script>
+<script src="js/bond.js"></script>
+<script src="js/portrait.js"></script>
 <script src="js/main.js"></script>
 </body>
 </html>

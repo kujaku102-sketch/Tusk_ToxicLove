@@ -329,6 +329,11 @@ class SpeakOps:
                 self.emit("changes.turn", {"room_id": room.room_id, "turn_id": turn_id})
             if touched or toolbox.used_write_tool:  # 控えを切っていても、書いたら一覧を読み直させる
                 self.emit("workspace.changed", {"room_id": room.room_id, "turn_id": turn_id})
+            if is_heartbeat and said and not interrupted and self.settings.get("heartbeat.os_notify", True):
+                if getattr(self, "notifier", None) is not None:
+                    asyncio.create_task(
+                        asyncio.to_thread(self.notifier.notify_now, char.character_id, split_reply.one_line(said))
+                    )
             self.surface.write({"type": "turn_end", "room_id": room.room_id, "turn_id": turn_id, "reason": reason})
             if run:
                 run.speaking = None

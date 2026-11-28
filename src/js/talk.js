@@ -84,6 +84,8 @@ async function selectRoom(roomId) {
   store("room", roomId);
   await renderHistory();
   renderSurface();
+  if (typeof refreshBondIfOpen === "function") refreshBondIfOpen();
+  if (typeof onPortraitRoom === "function") onPortraitRoom(r);
 }
 
 function renderMembers(r) {

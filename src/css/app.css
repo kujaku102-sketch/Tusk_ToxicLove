@@ -804,3 +804,47 @@ dialog.merge-dlg[open] { display: flex; flex-direction: column; }
 .rail-btn.browser.on { color: #fff; }
 .rail-btn.browser.on::after { content: ""; position: absolute; right: 7px; bottom: 7px; width: 7px; height: 7px; border-radius: 50%; background: var(--talk-accent); }
 .rail-btn.browser.hands-off::after { background: var(--ui-danger); }
+
+/* 右ペイン：絆・思い出（bond.js） */
+.bond-select { height: 26px; max-width: 160px; padding: 0 8px; border: 1px solid var(--ui-line); border-radius: 6px; background: var(--ui-panel); color: var(--ui-text); font-size: 12px; }
+.pane.bond { overflow: auto; padding: 12px; }
+.bond-view { display: flex; flex-direction: column; gap: 12px; }
+.bond-empty, .bond-dim { color: var(--ui-dim); font-size: 12px; padding: 8px 4px; }
+.bond-card { background: var(--ui-panel); border: 1px solid var(--ui-line); border-radius: 10px; padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+.bond-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.bond-title { font-weight: 600; font-size: 14px; color: var(--ui-text); }
+.bond-pill { font-size: 11px; padding: 2px 8px; border-radius: 999px; background: var(--ui-bg); border: 1px solid var(--ui-line); color: var(--ui-dim); }
+.bond-pill.accent { color: var(--talk-accent, var(--ui-focus)); border-color: color-mix(in srgb, var(--talk-accent, var(--ui-focus)) 45%, transparent); }
+.bond-tone { background: var(--ui-bg); border-radius: 8px; padding: 8px 10px; }
+.bond-tone small { display: block; font-size: 10px; color: var(--ui-dim); margin-bottom: 2px; }
+.bond-tone p { margin: 0; font-size: 12px; line-height: 1.5; color: var(--ui-text); }
+.bond-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 12px; }
+.bond-meter { display: flex; align-items: center; gap: 6px; font-size: 11px; }
+.bond-meter .bm-label { width: 38px; color: var(--ui-dim); flex: none; }
+.bond-meter .bm-val { width: 32px; text-align: right; color: var(--ui-dim); font-variant-numeric: tabular-nums; flex: none; }
+.bond-bar { flex: 1; height: 6px; border-radius: 4px; background: var(--ui-bg); overflow: hidden; }
+.bond-bar i { display: block; height: 100%; border-radius: 4px; background: var(--ui-focus); transition: width .25s ease; }
+.bond-meter.k-aff .bond-bar i { background: #ff6aa9; }
+.bond-meter.k-joy .bond-bar i { background: #ff8bc2; }
+.bond-meter.k-fun .bond-bar i { background: #48d6c9; }
+.bond-meter.k-anger .bond-bar i { background: #f26868; }
+.bond-meter.k-sorrow .bond-bar i { background: #6c9cf2; }
+.bond-sub { display: flex; flex-wrap: wrap; gap: 6px; }
+.bond-kv { font-size: 11px; color: var(--ui-dim); background: var(--ui-bg); padding: 2px 7px; border-radius: 6px; }
+.bond-sec-head { display: flex; align-items: center; gap: 8px; }
+.bond-sec-title { margin: 0; font-size: 12px; font-weight: 600; color: var(--ui-text); flex: none; }
+.bond-search { flex: 1; min-width: 0; height: 24px; padding: 0 8px; border: 1px solid var(--ui-line); border-radius: 6px; background: var(--ui-bg); color: var(--ui-text); font-size: 11px; }
+.bond-spills { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: 12px; }
+.bond-spills li { display: flex; flex-direction: column; gap: 2px; background: var(--ui-bg); border-radius: 7px; padding: 6px 8px; line-height: 1.45; }
+.bond-room { font-size: 10px; color: var(--ui-dim); }
+.bond-diaries { display: flex; flex-direction: column; gap: 6px; }
+.bond-diary { background: var(--ui-bg); border-radius: 8px; padding: 6px 9px; font-size: 12px; }
+.bond-diary summary { cursor: pointer; font-weight: 500; color: var(--ui-text); }
+.bond-diary-body { margin-top: 6px; white-space: pre-wrap; line-height: 1.55; color: var(--ui-dim); font-size: 12px; }
+.bond-tags { display: flex; flex-wrap: wrap; gap: 5px; }
+
+/* 本体トーク画面の軽量立ち絵（portrait.js） */
+.portrait-layer { position: absolute; right: 12px; bottom: 86px; width: min(260px, 34%); max-height: 58%; pointer-events: none; z-index: 2; display: flex; align-items: flex-end; justify-content: flex-end; }
+.portrait-layer[hidden] { display: none; }
+.portrait-layer img { max-width: 100%; max-height: 100%; object-fit: contain; opacity: .88; filter: drop-shadow(0 8px 20px rgba(0, 0, 0, .24)); transition: opacity .22s ease; }
+.portrait-layer img.swap { opacity: .25; }

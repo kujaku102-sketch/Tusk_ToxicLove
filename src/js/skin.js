@@ -5,7 +5,7 @@
 
 const skin = {
   name: "",
-  gui: { theme: null, danmaku: true, fx: { crt: true, tint: true, bubbles: true } },
+  gui: { theme: null, danmaku: true, portrait: true, fx: { crt: true, tint: true, bubbles: true } },
   emo: new Map(),  // room_id -> {joy, anger, sorrow, fun}（個チャ）／ "room_id|キャラID" -> 同（グループはメンバーごと）
 };
 

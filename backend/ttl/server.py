@@ -149,6 +149,30 @@ async def dispatch(kernel: Kernel, cmd: str, args: dict[str, Any]) -> Any:
         return await asyncio.to_thread(models.list_models, adapters, refresh=bool(args.get("refresh")))
     if cmd == "character.memory_git":
         return await _memory_git(kernel, args["character_id"], bool(args.get("on")))
+    if cmd == "character.bond_snapshot":
+        from . import bond
+
+        cid = str(args.get("character_id") or "")
+        char = kernel.registry.get(cid)
+        if char is None:
+            from .characters import load_character
+
+            char = load_character(_char_root(kernel, cid))
+        if char is None:
+            raise ValueError(f"not_found:{cid}")
+        return await asyncio.to_thread(bond.bond_snapshot, char, template_meta=kernel._template_meta(cid))
+    if cmd == "character.portraits":
+        from . import bond
+
+        cid = str(args.get("character_id") or "")
+        char = kernel.registry.get(cid)
+        if char is None:
+            from .characters import load_character
+
+            char = load_character(_char_root(kernel, cid))
+        if char is None:
+            raise ValueError(f"not_found:{cid}")
+        return await asyncio.to_thread(bond.portraits_catalog, char)
     if cmd == "reminder.list":
         from dataclasses import asdict
 
@@ -1111,6 +1135,20 @@ def create_app(kernel: Kernel) -> Starlette:
         return Response(p.read_bytes(), media_type=bundles.IMAGE_EXTS[p.suffix.lower()],
                         headers={"Cache-Control": "max-age=31536000"})
 
+    async def rest_portrait(req: Request) -> Response:
+        from . import bond
+        from .characters import load_character
+
+        cid, key = req.path_params["cid"], req.path_params["key"]
+        if not re.match(r"^[A-Za-z0-9_-]+$", cid):
+            return Response(status_code=404)
+        c = kernel.registry.get(cid) or load_character(kernel.paths.characters / cid)
+        p = bond.resolve_portrait_file(c, key) if c else None
+        if p is None:
+            return Response(status_code=404)
+        return Response(p.read_bytes(), media_type=bond.PORTRAIT_EXTS[p.suffix.lower()],
+                        headers={"Cache-Control": "max-age=300"})
+
     async def root(_: Request) -> RedirectResponse:
         return RedirectResponse("/gui/")
 
@@ -1126,6 +1164,7 @@ def create_app(kernel: Kernel) -> Starlette:
         Route("/api/gui/config", rest_gui_config),
         Route("/api/talk_screens/{name}", rest_talk_screen),
         Route("/api/icons/{kind}/{key}", rest_icon),
+        Route("/api/portraits/{cid}/{key}", rest_portrait),
         Route("/api/rooms", rest_rooms),
         Route("/api/rooms/{room_id:path}/history", rest_history),
         Route("/api/rooms/{room_id:path}/post", rest_post, methods=["POST"]),

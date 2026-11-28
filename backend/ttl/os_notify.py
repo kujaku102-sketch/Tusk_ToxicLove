@@ -383,6 +383,21 @@ class Notifier:
             pass
         return already
 
+    def notify_now(self, character_id: str, text: str, *, tag: str = "heartbeat") -> bool:
+        """Heartbeat など現在プロセス内からの即時 OS 通知（キャラ名＋アイコン付き）。"""
+        snippet = " ".join((text or "").split())
+        if not snippet:
+            return False
+        if len(snippet) > 110:
+            snippet = snippet[:109] + "…"
+        c = card(self.user_data, character_id, snippet, time.time())
+        try:
+            self.backend.show(c["title"], c["body"], c["icon"])
+            return True
+        except Exception as exc:
+            errors.minor("M322", "os_notify", tag, character_id, f"{self.backend.name}: {exc}")
+            return False
+
     def test(self) -> bool:
         try:
             self.backend.show(APP_NAME, "通知テスト", None)

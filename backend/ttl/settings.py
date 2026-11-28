@@ -53,6 +53,7 @@ DEFAULTS: dict[str, Any] = {
     # キャラごとの ON/OFF と性格は character.json の heartbeat。characters は「書いてなければ ON にする」キャラ
     "heartbeat": {"enabled": True, "tick_sec": 60, "characters": [],
                   "recent_input_guard_sec": 180, "global_cooldown_sec": 300,
+                  "os_notify": True,
                   # 全キャラ共通の上限・間隔。null は性格（preset）のまま。max_pings 0 は上限なし
                   "limits": {"max_pings": None, "min_gap_min": None, "min_idle_min": None}},
     # 同期先はキャラ・グループごと（ユーザーデータの memory_sync.json、memtargets.py）。ここには持たない
@@ -71,7 +72,7 @@ DEFAULTS: dict[str, Any] = {
     "changes": {"enabled": True, "keep_turns": 300, "max_file_kb": 2048},
     # 画面だけの設定。theme：全体のトーク画面（null なら部屋ごとのまま。部屋で別のを選んだらそっちが勝つ）。
     # danmaku：チャットを見ていない時（右画面を触っている時）、キャラの発言を画面に流す。fx：toxic の画面効果
-    "gui": {"theme": None, "danmaku": True, "fx": {"crt": True, "tint": True, "bubbles": True}},
+    "gui": {"theme": None, "danmaku": True, "portrait": True, "fx": {"crt": True, "tint": True, "bubbles": True}},
     "server": {"host": "127.0.0.1", "port": 8765, "allowed_origins": []},
     # 使いすぎの上限（1日のトークン数、0 で無し）。auto_daily_tokens を超えたら Heartbeat と放っておいた時の蒸留を止める。
     # daily_tokens を超えたら発言も受けない（F204）。数えるのは会話の応答だけ（埋め込み・検索・画像は入らない）

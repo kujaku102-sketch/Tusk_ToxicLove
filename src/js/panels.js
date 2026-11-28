@@ -594,6 +594,10 @@ async function loadGeneral() {
   const lim = hb.limits || {};
   $("g-hb").checked = hb.enabled !== false;
   $("g-hb").onchange = () => setKey("heartbeat.enabled", $("g-hb").checked, $("g-hb").parentNode);
+  if ($("g-hb-notify")) {
+    $("g-hb-notify").checked = hb.os_notify !== false;
+    $("g-hb-notify").onchange = () => setKey("heartbeat.os_notify", $("g-hb-notify").checked, $("g-hb-notify").parentNode);
+  }
   for (const [id, key] of [["g-hb-max", "max_pings"], ["g-hb-gap", "min_gap_min"]]) {
     $(id).value = lim[key] != null ? lim[key] : "";
     $(id).onchange = () => {

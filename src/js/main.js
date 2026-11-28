@@ -115,6 +115,7 @@ Core.onEvent = (ev, d) => {
       t.chunks.push(d.text);  // 溜めるだけ。turn.end で履歴から描き直す
     }
     noteEmo(rid, d.voice_emotion, d.speaker);
+    if (typeof onPortraitSpeech === "function") onPortraitSpeech(rid, d.speaker, d.mode, d.voice_emotion);
     if (rid !== state.current && d.text) state.unread.set(rid, (state.unread.get(rid) || 0) + 1);
   } else if (ev === "surface.cancel") {
     const t = state.live.get(d.turn_id);
@@ -138,6 +139,7 @@ Core.onEvent = (ev, d) => {
     state.live.delete(d.turn_id);
     // 履歴が正。増えた分だけ足す。ファイル一覧は workspace.changed 受信時だけ更新して雑談ターンを軽くする
     if (rid === state.current) appendHistory();
+    if (typeof refreshBondIfOpen === "function") refreshBondIfOpen();
     refreshRooms();
     refreshReminders();
   } else if (ev === "workspace.changed") {
@@ -232,6 +234,8 @@ setupPalette();
 setupInput();
 setupClose();
 setupBrowser();
+if (typeof setupBond === "function") setupBond();
+if (typeof setupPortrait === "function") setupPortrait();
 setConn(false);
 Core.connect(false);
 // つながらなくても右画面が開いている時だけ Monaco を遅延起動
