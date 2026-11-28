@@ -610,7 +610,8 @@ async function loadGeneral() {
 // --- コマンド実行（run_cmd）
 
 async function loadCmd() {
-  const rc = ((await Core.call("settings.get", { key: "tools" })) || {}).run_cmd || {};
+  const tools = (await Core.call("settings.get", { key: "tools" })) || {};
+  const rc = tools.run_cmd || {};
   const syncAllow = () => { $("c-allow").hidden = (document.querySelector('input[name="c-policy"]:checked') || {}).value === "allow_all"; };
   for (const r of document.querySelectorAll('input[name="c-policy"]')) {
     r.checked = r.value === (rc.policy || "ask");
@@ -624,6 +625,10 @@ async function loadCmd() {
   $("c-timeout").onchange = () => setKey("tools.run_cmd.timeout_sec", Number($("c-timeout").value) || 120, $("c-timeout").parentNode);
   $("c-ask").value = rc.ask_timeout_sec || 300;
   $("c-ask").onchange = () => setKey("tools.run_cmd.ask_timeout_sec", Number($("c-ask").value) || 300, $("c-ask").parentNode);
+  if ($("c-write-ask")) {
+    $("c-write-ask").checked = ((tools.write || {}).policy || "auto") === "ask";
+    $("c-write-ask").onchange = () => setKey("tools.write.policy", $("c-write-ask").checked ? "ask" : "auto", $("c-write-ask").parentNode);
+  }
 }
 
 // --- ワークスペース

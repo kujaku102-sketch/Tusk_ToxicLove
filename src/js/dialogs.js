@@ -26,15 +26,25 @@ function showNextApproval() {
   approvals.shown = req;
   const name = charName(req.character_id);
   $("ap-who").replaceChildren(avatar(req.character_id, name, "xs"), el("span", null, `${name}のリクエスト`));
-  // 内蔵ブラウザ（browser_click / browser_type）は「どこで・何を」。run_cmd は「どこで・どのコマンド」
-  const web = String(req.tool || "").startsWith("browser_");
-  const typing = req.tool === "browser_type";
-  $("ap-title").textContent = web ? (typing ? "これ入力する？" : "これ押す？") : "コマンド実行する？";
-  $("ap-yes").textContent = web ? (typing ? "入力" : "押す") : "実行";
+  // 内蔵ブラウザ（browser_click / browser_type）・ファイル変更（*_artifact）・run_cmd で出し分ける
+  const tool = String(req.tool || "");
+  const web = tool.startsWith("browser_");
+  const fileWrite = tool.endsWith("_artifact");
+  const typing = tool === "browser_type";
+  $("ap-title").textContent = web
+    ? (typing ? "これ入力する？" : "これ押す？")
+    : fileWrite
+      ? "ファイル変更を反映する？"
+      : "コマンド実行する？";
+  $("ap-yes").textContent = web ? (typing ? "入力" : "押す") : fileWrite ? "反映" : "実行";
   $("dlg-approval").classList.toggle("web", web);
-  $("ap-cmd").textContent = web ? (typing ? req.text : `「${req.target || ""}」`) : req.command;
+  $("ap-cmd").textContent = web
+    ? (typing ? req.text : `「${req.target || ""}」`)
+    : fileWrite
+      ? (req.diff || req.command || "")
+      : req.command;
   if (web && typing && req.target) $("ap-cmd").dataset.into = req.target; else delete $("ap-cmd").dataset.into;
-  $("ap-cwd").textContent = `場所: ${web ? req.url || "" : cwdPath(req.cwd)}`;
+  $("ap-cwd").textContent = `場所: ${web ? req.url || "" : fileWrite ? req.path || "" : cwdPath(req.cwd)}`;
   // 残り時間は文字と逆進行バーで。0 になったら閉じる（カーネルも同じ時間で断った扱いにする）
   const total = (req.timeout_sec || 300) * 1000;
   const until = Date.now() + total;

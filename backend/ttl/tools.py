@@ -318,6 +318,7 @@ class ToolContext:
     origins: Any = None  # origins.OriginStore（作ったファイルに、作った会話窓を控える）
     browser: Any = None  # browser.BrowserHub（無い・ブラウザを持つ画面が無ければ browser_* は出さない）
     browser_write_policy: str = "ask"  # ask（押す・入れる前に聞く）/ deny（読むだけ）
+    write_policy: str = "auto"  # auto（既定：すぐ書いて changes.py で戻せる）/ ask（書く前に差分を見せて聞く）
 
 
 class ToolError(Exception):
@@ -550,14 +551,47 @@ class Toolbox:
         body = "\n".join(f"{i:>5}\t{lines[i - 1]}" for i in range(s, e + 1))
         return _truncate(f"{_rel(self.ctx.workspace, p)} (L{s}-L{e} / {len(lines)}行)\n{body}", MAX_READ_CHARS)
 
-    def _t_write_artifact(self, path: str, content: str) -> str:
-        p = tool_path(self.ctx.workspace, path)
-        p.parent.mkdir(parents=True, exist_ok=True)
-        existed = p.exists()
-        p.write_text(content, encoding="utf-8")
-        return f"{'上書き' if existed else '作成'}した: {_rel(self.ctx.workspace, p)}（{len(content)} 文字）"
+    async def _approve_write(self, tool_name: str, rel: str, before: str, after: str) -> None:
+        """tools.write.policy == 'ask' の時、書き込み前に unified diff プレビューでユーザー承認を取る。"""
+        if str(self.ctx.write_policy or "auto").lower() != "ask":
+            return
+        if self.ctx.request_approval is None:
+            raise ToolError(f"承認できる画面がつながっていないため {tool_name} を止めた（{rel}）")
+        import difflib
 
-    def _t_edit_artifact(self, path: str, old: str, new: str) -> str:
+        diff_lines = list(difflib.unified_diff(
+            before.splitlines(),
+            after.splitlines(),
+            fromfile=f"a/{rel}",
+            tofile=f"b/{rel}",
+            lineterm="",
+            n=2,
+        ))
+        preview = "\n".join(diff_lines) if diff_lines else f"({tool_name}: {rel})"
+        if len(preview) > 2400:
+            preview = preview[:2400] + "\n…（差分の一部を省略）"
+        ok = await self.ctx.request_approval({
+            "room_id": self.ctx.room_id,
+            "character_id": self.ctx.character.character_id,
+            "tool": tool_name,
+            "path": rel,
+            "diff": preview,
+            "command": f"{tool_name} {rel}",
+        })
+        if not ok:
+            raise ToolError(f"ユーザーがファイル変更を却下した: {rel}")
+
+    async def _t_write_artifact(self, path: str, content: str) -> str:
+        p = tool_path(self.ctx.workspace, path)
+        rel = _rel(self.ctx.workspace, p)
+        existed = p.exists()
+        before = p.read_text(encoding="utf-8", errors="replace") if p.is_file() else ""
+        await self._approve_write("write_artifact", rel, before, content)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(content, encoding="utf-8")
+        return f"{'上書き' if existed else '作成'}した: {rel}（{len(content)} 文字）"
+
+    async def _t_edit_artifact(self, path: str, old: str, new: str) -> str:
         p = tool_path(self.ctx.workspace, path)
         if not p.is_file():
             raise ToolError(f"ファイルがない: {path}")
@@ -567,20 +601,25 @@ class Toolbox:
             raise ToolError("old がファイルに見つからない")
         if n > 1:
             raise ToolError(f"old が {n} 回出てくる。1回だけになるよう前後を足して")
-        p.write_text(text.replace(old, new, 1), encoding="utf-8")
-        return f"置き換えた: {_rel(self.ctx.workspace, p)}"
+        updated = text.replace(old, new, 1)
+        rel = _rel(self.ctx.workspace, p)
+        await self._approve_write("edit_artifact", rel, text, updated)
+        p.write_text(updated, encoding="utf-8")
+        return f"置き換えた: {rel}"
 
-    def _t_delete_artifact(self, path: str) -> str:
+    async def _t_delete_artifact(self, path: str) -> str:
         p = tool_path(self.ctx.workspace, path)
         if not p.exists():
             raise ToolError(f"ファイルがない: {path}")
         if p.is_dir():
             raise ToolError(f"ディレクトリは削除できない: {path}")
         rel = _rel(self.ctx.workspace, p)
+        before = p.read_text(encoding="utf-8", errors="replace") if _is_text(p) else "(binary)"
+        await self._approve_write("delete_artifact", rel, before, "")
         p.unlink()
         return f"削除した: {rel}"
 
-    def _t_move_artifact(self, path: str, new_path: str) -> str:
+    async def _t_move_artifact(self, path: str, new_path: str) -> str:
         src = tool_path(self.ctx.workspace, path)
         dst = tool_path(self.ctx.workspace, new_path)
         if not src.exists():
@@ -589,9 +628,11 @@ class Toolbox:
             raise ToolError(f"ディレクトリは移動できない: {path}")
         if dst.exists():
             raise ToolError(f"移動先がすでにある: {new_path}")
+        rel_src, rel_dst = _rel(self.ctx.workspace, src), _rel(self.ctx.workspace, dst)
+        await self._approve_write("move_artifact", f"{rel_src} -> {rel_dst}", rel_src, rel_dst)
         dst.parent.mkdir(parents=True, exist_ok=True)
         src.rename(dst)
-        return f"移動した: {_rel(self.ctx.workspace, src)} -> {_rel(self.ctx.workspace, dst)}"
+        return f"移動した: {rel_src} -> {rel_dst}"
 
     def _t_list_files(self, glob: str = "**/*") -> str:
         root = self.ctx.workspace.resolve()

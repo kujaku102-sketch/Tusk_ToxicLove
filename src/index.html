@@ -163,6 +163,8 @@
         <span id="file-name" class="file-name"></span>
         <span id="file-state" class="fstate"></span>
         <button id="btn-preview" class="icon sm" hidden title="プレビュー"><svg class="ic"><use href="#i-eye"/></svg></button>
+        <button id="btn-open-browser" class="icon sm" hidden title="内蔵ブラウザで開く"><svg class="ic"><use href="#i-globe"/></svg></button>
+        <button id="btn-changes" class="icon sm" title="この部屋の AI 変更履歴"><svg class="ic"><use href="#i-diff"/></svg></button>
         <button id="btn-mention" class="icon sm" disabled title="選択範囲を添付（Ctrl+L）"><svg class="ic"><use href="#i-pin"/></svg></button>
         <button id="btn-save" class="icon sm" disabled title="保存（Ctrl+S）"><svg class="ic"><use href="#i-save"/></svg></button>
       </div>
@@ -437,6 +439,7 @@
         <div class="row">
           <label class="num wide" title="コマンドの時間切れ（秒）"><svg class="ic"><use href="#i-terminal"/></svg><input type="number" id="c-timeout" min="5" max="3600"><small>s</small></label>
           <label class="num wide" title="確認の時間切れ（秒）"><svg class="ic"><use href="#i-clock"/></svg><input type="number" id="c-ask" min="10" max="3600"><small>s</small></label>
+          <label class="switch" title="AI のファイル書き換え前に差分を確認して承認する"><input type="checkbox" id="c-write-ask"><span><svg class="ic"><use href="#i-diff"/></svg></span></label>
         </div>
       </div>
       <div data-pane="ws" hidden>

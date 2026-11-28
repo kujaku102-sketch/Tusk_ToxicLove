@@ -59,6 +59,8 @@ function onEditorChange() {
   const open = editor.path != null;
   if (open) state.fileWs = editor.ws || state.fileWs || state.wsName;
   $("btn-preview").hidden = !open || !isMarkdown(editor.path);
+  const ob = $("btn-open-browser");
+  if (ob) ob.hidden = !open || !/\.(html?|svg)$/i.test(editor.path || "") || !(typeof browser !== "undefined" && browser.ok);
   if (state.preview && open && isMarkdown(editor.path)) renderMarkdownSoon();
   $("btn-save").disabled = !open;
   $("btn-mention").disabled = !open;
@@ -247,6 +249,24 @@ function setupSide() {
   for (const b of document.querySelectorAll(".tab")) b.onclick = () => switchTab(b.dataset.tab);
   $("btn-mention").onclick = mention;
   $("btn-save").onclick = save;
+  if ($("btn-open-browser")) {
+    $("btn-open-browser").onclick = () => {
+      if (!editor.path || !state.wsRoot) return;
+      const root = state.wsRoot.replace(/\\/g, "/").replace(/\/$/, "");
+      const rel = editor.path.replace(/^\/+/, "");
+      const url = "file:///" + encodeURI(`${root}/${rel}`.replace(/^\/+/, ""));
+      if (typeof openUrlInBrowser === "function") openUrlInBrowser(url);
+    };
+  }
+  if ($("btn-changes")) {
+    $("btn-changes").onclick = async () => {
+      try {
+        const list = await Core.call("changes.list", { room_id: state.current });
+        if (!list || !list.length) { setFileState("", "この部屋に AI の変更履歴はないよ"); return; }
+        openChanges(list[0].turn_id);
+      } catch (e) { setFileState("error", e.message); }
+    };
+  }
   $("only-room").onclick = () => { $("only-room").classList.toggle("on"); renderSurface(); };
   $("btn-clear").onclick = () => { surfaceLog.length = 0; renderSurface(); };
   setupFiles();

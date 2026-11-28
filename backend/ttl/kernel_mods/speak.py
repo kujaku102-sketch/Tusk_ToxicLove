@@ -557,6 +557,7 @@ class SpeakOps:
             origins=self.origins,
             browser=self.browser if self.settings.get("browser.enabled", True) else None,
             browser_write_policy=str(self.settings.get("browser.write_policy", "ask")),
+            write_policy=str(self.settings.get("tools.write.policy", "auto")),
         )
         return Toolbox(ctx)
 

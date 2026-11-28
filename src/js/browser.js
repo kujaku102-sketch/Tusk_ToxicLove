@@ -3,7 +3,7 @@
 // 殻が browser を持っていない（普通のブラウザで開いた画面・ブラウザを外した殻）なら何もしない＝キャラに browser_* が出ない。
 "use strict";
 
-const browser = { ok: null, open: false };
+const browser = { ok: null, open: false, url: "" };
 
 async function browserSupported() {
   if (browser.ok !== null) return browser.ok;
@@ -28,9 +28,22 @@ async function attachBrowser() {
 function drawBrowserBtn(s) {
   if (!s) return;
   if (s.open !== undefined) browser.open = !!s.open;
+  if (s.url !== undefined) browser.url = String(s.url || "");
   const b = $("btn-browser");
   b.classList.toggle("on", browser.open);
   b.classList.toggle("hands-off", !!s.hands_off && browser.open);
+  b.title = browser.url ? `ブラウザ: ${browser.url}` : "ブラウザ";
+}
+
+async function openUrlInBrowser(url) {
+  if (!(await browserSupported()) || !url) return;
+  try {
+    const st = await window.__TAURI__.core.invoke("browser_show");
+    drawBrowserBtn(st);
+    await window.__TAURI__.core.invoke("browser_exec", { op: "open", args: { url }, who: null });
+  } catch (e) {
+    console.warn("[TTL] ブラウザで開けなかった:", e);
+  }
 }
 
 async function onBrowserCmd(d) {

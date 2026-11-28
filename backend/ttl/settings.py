@@ -39,6 +39,8 @@ DEFAULTS: dict[str, Any] = {
         # pass_env：キーらしい名前でも子プロセスに渡す環境変数（既定では API キー・トークンなどは抜いて渡す）
         "run_cmd": {"policy": "ask", "allowlist": [], "read_only_auto": True, "timeout_sec": 120,
                     "ask_timeout_sec": 300, "pass_env": []},
+        # AI のファイル書き換え（write/edit/delete/move）。auto：そのまま書いて後で戻せる（既定）/ ask：書く前に差分を見せて聞く
+        "write": {"policy": "auto"},
         # search: auto（Gemini のキーがあれば Google 検索、無ければ Claude の web_search）/ gemini / anthropic / off
         "web": {"enabled": True, "search": "auto", "search_model": None, "fetch_max_chars": 20000},
         # generate_image（Gemini の画像モデル。GEMINI_API_KEY が要る）
