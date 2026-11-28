@@ -16,7 +16,9 @@ async function loadGui() {
     const g = (await Core.call("settings.get", { key: "gui" })) || {};
     skin.gui = { ...skin.gui, ...g, fx: { ...skin.gui.fx, ...(g.fx || {}) } };
   } catch (_) { /* 古いカーネル：既定のまま */ }
+  synLoad(skin.gui);
   applyFx();
+  applySyntax();
 }
 
 async function setGui(key, value, node) {
@@ -54,6 +56,7 @@ function syncSkin() {
       dim: cssVar("--ui-dim"), accent: cssVar("--talk-accent"), focus: cssVar("--ui-focus"),
     } : null);
   }
+  applySyntax();  // 文字の配色（— の時は形に合わせる）
   heart.run(toxic);
   bubbles.run(toxic && skin.gui.fx.bubbles !== false);
   renderEmo();

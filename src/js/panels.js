@@ -601,6 +601,20 @@ async function loadGeneral() {
       setKey(`heartbeat.limits.${key}`, v === "" ? null : Math.max(0, Number(v) || 0), $(id).parentNode);
     };
   }
+  // サバスちゃん（中立ハブ）：ON/OFF・見回る間隔・RSS
+  const hub = s.neutral_hub || {};
+  $("g-hub").checked = hub.enabled !== false;
+  $("g-hub").onchange = async () => {
+    await setKey("neutral_hub.enabled", $("g-hub").checked, $("g-hub").parentNode);
+    refreshSabbath(true);
+  };
+  $("g-hub-min").value = hub.interval_min || 60;
+  $("g-hub-min").onchange = () => setKey("neutral_hub.interval_min", Math.max(5, Number($("g-hub-min").value) || 60), $("g-hub-min").parentNode);
+  $("g-hub-feeds").value = (hub.feeds || []).join("\n");
+  $("g-hub-feeds").onchange = () => {
+    const feeds = $("g-hub-feeds").value.split(/\s+/).map((u) => u.trim()).filter((u) => /^https?:\/\//.test(u));
+    setKey("neutral_hub.feeds", feeds, $("g-hub-feeds"));
+  };
 }
 
 // --- コマンド実行（run_cmd）
@@ -973,6 +987,7 @@ function renderGlobalTheme() {
     c.checked = fx[k] !== false;
     c.onchange = () => setGui("fx." + k, c.checked, c.parentNode);
   }
+  renderSyntaxPanel();
 }
 
 function editScreen(name, creating) {

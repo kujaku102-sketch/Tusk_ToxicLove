@@ -36,5 +36,5 @@
 ## 口
 
 - `approval.request` の payload に `always: {kind: program|site|folder, value}`（出せる時だけ）。`outside_path` は `op`（read/write/delete/move/run）と `path`。
-- `approval.respond {request_id, approved, always}`。always=true で白リストに足し、`permissions.changed` を出す（M370）。
+- `approval.respond {request_id, approved, always}`。always=true で白リストに足し、`permissions.changed` を出す（M380）。
 - CUI：`[y/N/a]`、a で常に許可。開発者モードは `ttl config set permissions.developer_mode true`。

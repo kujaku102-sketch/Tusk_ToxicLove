@@ -45,6 +45,7 @@ import asyncio
 import json
 import re
 import sys
+import time
 from typing import Any, Optional
 
 from . import errors
@@ -830,6 +831,81 @@ def _memory(args: argparse.Namespace) -> int:
     return 2
 
 
+async def _hub(args: argparse.Namespace) -> int:
+    from .neutral_hub import HubStore, pick_adapter
+    from .settings import Settings
+
+    paths = Paths.resolve()
+    paths.ensure()
+    s = Settings(paths.settings_file)
+    store = HubStore(paths.user_data / "neutral_hub")
+    store.ensure()
+    port = _running_port(paths)
+    act = args.action
+    if act in ("on", "off"):
+        s.set("neutral_hub.enabled", act == "on")
+        if port:
+            await asyncio.to_thread(_remote_call, port, "kernel.reload", {})
+        _out(f"中立ハブ: {act.upper()}")
+        return 0
+    if act == "feed":
+        feeds = [str(u) for u in (s.get("neutral_hub.feeds") or [])]
+        sub_act = args.value[0] if args.value else "list"
+        url = args.value[1] if len(args.value) > 1 else ""
+        if sub_act == "add" and url:
+            if url not in feeds:
+                feeds.append(url)
+        elif sub_act == "rm" and url:
+            feeds = [u for u in feeds if u != url]
+        elif sub_act != "list":
+            _out("ttl hub feed add URL / rm URL / list")
+            return 2
+        if sub_act != "list":
+            s.set("neutral_hub.feeds", feeds)
+        for u in feeds:
+            _out(f"  {u}")
+        if not feeds:
+            _out("  （フィードなし）")
+        return 0
+    if act == "rm":
+        if not args.value:
+            _out("ttl hub rm <シードID>")
+            return 2
+        ok = store.remove(args.value[0])
+        _out("消した" if ok else "そのシードは無い")
+        return 0 if ok else 1
+    if act == "crawl":
+        if port:
+            res = await asyncio.to_thread(_remote_call, port, "hub.crawl", {})
+            n = int(res.get("added") or 0)
+            why = res.get("skipped")
+        else:
+            from .kernel import Kernel
+
+            kernel = Kernel(paths, s)
+            out = await kernel.hub_crawl(reason="cli")
+            n, why = len(out.get("added") or []), out.get("skipped")
+        _out(f"シードを {n} 枚作った" if n else {"nothing_new": "新しい材料なし", "no_key": "モデルのキーが無い（ttl setup）",
+                                                 "busy": "もう回ってる"}.get(str(why), f"作れなかった（{why}）"))
+        return 0
+    seeds = store.seeds()
+    if act == "seeds":
+        for sd in reversed(seeds[-30:]):
+            used = ",".join(sd.get("consumed_by") or []) or "-"
+            _out(f"{sd['id']}  [{sd.get('source')}/{sd.get('scope')}]  {sd.get('topic')}  （使った: {used}）")
+            _out(f"    {sd.get('summary')}")
+        if not seeds:
+            _out("（シードなし）")
+        return 0
+    adapter = pick_adapter(str(s.get("neutral_hub.adapter", "auto") or "auto"))
+    st = store.state()
+    last = st.get("last_crawl")
+    _out(f"中立ハブ: {'ON' if s.get('neutral_hub.enabled', True) else 'OFF'}  モデル: {adapter or 'キーなし'}"
+         f"  シード: {len(seeds)} 枚  最後の巡回: {time.strftime('%m/%d %H:%M', time.localtime(last)) if last else '-'}")
+    _out(f"  置き場: {store.inbox}")
+    return 0
+
+
 def _reminder(args: argparse.Namespace) -> int:
     from .reminders import ReminderStore
 
@@ -1235,6 +1311,10 @@ def build_parser() -> argparse.ArgumentParser:
     hbp.add_argument("char", nargs="?", default="status", help="キャラID（省略か status で一覧）")
     hbp.add_argument("action", nargs="?", choices=["on", "off", "preset", "set"])
     hbp.add_argument("value", nargs="*", help="preset の時：clingy / normal / shy / quiet、set の時：key=value...")
+    hub = sub.add_parser("hub", help="中立ハブ（サバスちゃんが集める話のタネ）")
+    hub.add_argument("action", nargs="?", default="status",
+                     choices=["status", "crawl", "seeds", "rm", "on", "off", "feed"])
+    hub.add_argument("value", nargs="*", help="rm の時：シードID、feed の時：add URL / rm URL / list")
     rem = sub.add_parser("reminder", help="リマインダーの一覧・取り消し")
     rem.add_argument("action", choices=["list", "cancel", "test", "notify"],
                      help="test：OS の通知を今1回出してみる")
@@ -1356,6 +1436,8 @@ def _main(argv: Optional[list[str]] = None) -> int:
             return _reminder(args)
         if args.command == "heartbeat":
             return _heartbeat(args)
+        if args.command == "hub":
+            return asyncio.run(_hub(args))
         if args.command == "hints":
             return _hints(args)
         if args.command == "setup":

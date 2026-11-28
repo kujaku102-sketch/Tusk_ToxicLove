@@ -7,6 +7,7 @@
 <link rel="stylesheet" href="css/app.css">
 <link rel="stylesheet" href="css/toxic.css">
 <link rel="stylesheet" href="css/play.css">
+<link rel="stylesheet" href="css/syntax.css">
 </head>
 <body>
 <!--
@@ -132,6 +133,8 @@
     </header>
     <section id="talk-list" class="talk-list"></section>
     <div id="reminder-pop" class="pop" hidden></div>
+    <button id="sabbath" class="sabbath" type="button" hidden title="サバスちゃん" data-state="idle"><img alt="" src="img/sabbath/idle.png"><span class="say"></span></button>
+    <div id="sabbath-pop" class="pop sabbath-pop" hidden></div>
     <div id="drop-mark" class="drop-mark"><svg class="ic"><use href="#i-image"/></svg></div>
     <div class="offline-mark" title="ttl-core"><svg class="ic"><use href="#i-plug"/></svg></div>
     <footer class="composer">
@@ -413,6 +416,11 @@
           <label class="num" title="返事が無いまま話しかけるのは最大何回まで（空なら性格のまま、0 は上限なし）"><svg class="ic"><use href="#i-pulse"/></svg><input type="number" id="g-hb-max" min="0" max="99" placeholder="—"><small>回</small></label>
           <label class="num" title="話しかける間隔の最短（分。空なら性格のまま）"><svg class="ic"><use href="#i-clock"/></svg><input type="number" id="g-hb-gap" min="0" max="1440" placeholder="—"><small>分</small></label>
         </div>
+        <div class="row">
+          <label class="switch" title="サバスちゃん（話のタネ集め）"><input type="checkbox" id="g-hub"><span><img class="sb-ic" alt="" src="img/sabbath/idle.png"></span></label>
+          <label class="num" title="見回る間隔（分）"><svg class="ic"><use href="#i-clock"/></svg><input type="number" id="g-hub-min" min="5" max="1440"><small>分</small></label>
+          <textarea id="g-hub-feeds" class="feeds grow" rows="2" placeholder="RSS" title="見回るフィード（1行に1つ）"></textarea>
+        </div>
       </div>
       <div data-pane="cmd" hidden>
         <label class="switch dev" title="開発者モード（全部許可。鍵・.env だけは守る）"><input type="checkbox" id="c-dev"><span><svg class="ic"><use href="#i-code"/></svg></span></label>
@@ -460,6 +468,15 @@
           <label class="switch" title="CRT"><input type="checkbox" id="fxsw-crt"><span><svg class="ic"><use href="#i-tv"/></svg></span></label>
           <label class="switch" title="霧"><input type="checkbox" id="fxsw-tint"><span><svg class="ic"><use href="#i-fog"/></svg></span></label>
           <label class="switch" title="泡"><input type="checkbox" id="fxsw-bubbles"><span><svg class="ic"><use href="#i-bubbles"/></svg></span></label>
+        </div>
+        <div class="row syn-row">
+          <span class="ts-g" title="文字の配色"><svg class="ic"><use href="#i-code"/></svg></span>
+          <div id="syn-list" class="swatches grow"></div>
+        </div>
+        <div class="row syn-row">
+          <div id="syn-sample" class="syn-sample grow" title="押して色を変える・右クリックで戻す"></div>
+          <button id="syn-reset" class="icon" title="配色のまま" hidden><svg class="ic"><use href="#i-undo"/></svg></button>
+          <input type="color" id="syn-color" class="syn-color" tabindex="-1">
         </div>
         <div class="ts-sep"><svg class="ic"><use href="#i-pen"/></svg></div>
         <div class="row">
@@ -554,6 +571,7 @@
 <script src="js/util.js"></script>
 <script src="js/core.js"></script>
 <script src="js/editor.js"></script>
+<script src="js/syntax.js"></script>
 <script src="js/talk.js"></script>
 <script src="js/preview.js"></script>
 <script src="js/side.js"></script>
@@ -568,6 +586,7 @@
 <script src="js/skin.js"></script>
 <script src="js/play.js"></script>
 <script src="js/browser.js"></script>
+<script src="js/sabbath.js"></script>
 <script src="js/main.js"></script>
 </body>
 </html>

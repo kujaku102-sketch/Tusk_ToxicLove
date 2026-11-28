@@ -149,6 +149,14 @@ async def dispatch(kernel: Kernel, cmd: str, args: dict[str, Any]) -> Any:
         return await asyncio.to_thread(models.list_models, adapters, refresh=bool(args.get("refresh")))
     if cmd == "character.memory_git":
         return await _memory_git(kernel, args["character_id"], bool(args.get("on")))
+    if cmd == "hub.status":
+        # 中立ハブ（サバスちゃん）：ON/OFF・使うモデル・シードの数と新しい20枚・吹き出しの今
+        return await asyncio.to_thread(kernel.hub_status)
+    if cmd == "hub.crawl":
+        res = await kernel.hub_crawl(reason="manual")
+        return {"added": len(res.get("added") or []), "skipped": res.get("skipped"), "report": res.get("report")}
+    if cmd == "hub.remove":
+        return {"removed": await asyncio.to_thread(kernel.hub.remove, args["seed_id"])}
     if cmd == "reminder.list":
         from dataclasses import asdict
 

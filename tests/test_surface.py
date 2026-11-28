@@ -155,3 +155,22 @@ def test_affection_tag_is_limited_and_never_set_directly():
     s.feed("[STATE: affection+0.03, boredom-0.1]ふーん。\n")
     s.finish()
     assert got == [{"boredom": ("-", 0.1)}]
+
+
+def test_code_and_links_are_kept_for_history_with_position():
+    text = "これ見て。\n```python\nprint('hi')\n```\nあと https://example.com もね。"
+    out, s = shape(text)
+    assert [a["kind"] for a in s.atts] == ["code", "link"]
+    code, link = s.atts
+    assert code["preview"] == "print('hi')" and code["language"] == "python"
+    assert link["preview"] == "https://example.com"
+    said = s.spoken_text
+    assert said.startswith("これ見て。") and code["at"] == len("これ見て。")
+    assert code["at"] <= link["at"] <= len(said)
+    assert set(code) == {"kind", "preview", "language", "at"}
+
+
+def test_history_atts_are_capped():
+    text = "".join(f"https://example.com/{i} " for i in range(30)) + "おしまい。"
+    _, s = shape(text)
+    assert len(s.atts) == Shaper.MAX_ATTS

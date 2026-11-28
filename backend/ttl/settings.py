@@ -61,6 +61,13 @@ DEFAULTS: dict[str, Any] = {
                   "recent_input_guard_sec": 180, "global_cooldown_sec": 300,
                   # 全キャラ共通の上限・間隔。null は性格（preset）のまま。max_pings 0 は上限なし
                   "limits": {"max_pings": None, "min_gap_min": None, "min_idle_min": None}},
+    # 中立ハブ（neutral_hub.py）：サバスちゃんが interval_min ごとに材料を見回って、話のタネ（seeds.json）を作る。
+    # 新しい材料が無ければモデルは呼ばない。adapter：auto（Anthropic のキーがあれば claude-haiku-5-5、無ければ Gemini の
+    # Flash-Lite）/ anthropic / gemini / off。model は null ならアダプタの既定。sources：chat（せんせーが打った文だけ）・
+    # inbox（neutral_hub/inbox/ に置いたファイル）・trend（feeds の RSS / Atom）。inject_prob：Heartbeat が鳴る時にシードを渡す確率
+    "neutral_hub": {"enabled": True, "interval_min": 60, "adapter": "auto", "model": None,
+                    "sources": {"chat": True, "inbox": True, "trend": True}, "feeds": [],
+                    "inject_prob": 0.6, "max_per_crawl": 5, "max_seeds": 500},
     # 同期先はキャラ・グループごと（ユーザーデータの memory_sync.json、memtargets.py）。ここには持たない
     "memory": {"git_interval_sec": 600,
                # 同期先からの取り込み：起動時・文脈を組む前・見回りで、キャラごとに pull_interval_sec に1回まで（0 で止める）。
@@ -76,8 +83,11 @@ DEFAULTS: dict[str, Any] = {
     # AI が書き換えたファイルの控え（changes.py）。keep_turns：何発言分残すか。max_file_kb より大きいファイルは控えない
     "changes": {"enabled": True, "keep_turns": 300, "max_file_kb": 2048},
     # 画面だけの設定。theme：全体のトーク画面（null なら部屋ごとのまま。部屋で別のを選んだらそっちが勝つ）。
-    # danmaku：チャットを見ていない時（右画面を触っている時）、キャラの発言を画面に流す。fx：toxic の画面効果
-    "gui": {"theme": None, "danmaku": True, "fx": {"crt": True, "tint": True, "bubbles": True}},
+    # danmaku：チャットを見ていない時（右画面を触っている時）、キャラの発言を画面に流す。fx：toxic の画面効果。
+    # syntax：文字の配色（src/js/syntax.js）。preset は dark_plus / monokai など（null はトーク画面の形に合わせる）、
+    # colors は役ごとの上書き {"link": "#rrggbb", …}
+    "gui": {"theme": None, "danmaku": True, "fx": {"crt": True, "tint": True, "bubbles": True},
+            "syntax": {"preset": None, "colors": {}}},
     "server": {"host": "127.0.0.1", "port": 8765, "allowed_origins": []},
     # 使いすぎの上限（1日のトークン数、0 で無し）。auto_daily_tokens を超えたら Heartbeat と放っておいた時の蒸留を止める。
     # daily_tokens を超えたら発言も受けない（F204）。数えるのは会話の応答だけ（埋め込み・検索・画像は入らない）
