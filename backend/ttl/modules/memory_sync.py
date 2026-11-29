@@ -84,7 +84,13 @@ async def _memory_resolve(kernel: Any, args: dict[str, Any]) -> dict[str, Any]:
         except errors.TTLError as exc:
             out["synced"] = exc.marker
     if out["committed"]:
+        from .. import persona_ops
+
         kernel.drop_pipes(cid)
+        if persona_ops.is_persona_rel(str(args.get("path") or "")):
+            kernel.reload()
+            await kernel.drop_sessions(cid)
+            kernel.emit("character.updated", {"character_id": cid, "persona": True})
     kernel.emit_memory_conflicts()
     return out
 
@@ -135,6 +141,15 @@ class MemorySyncModule:
 
             return await asyncio.to_thread(memgit.conflict, _char_root(k, a["character_id"]), a["path"])
 
+        async def persona_sync_cfg(k, a):
+            cid = str(a["character_id"])
+            if "config" in a and a["config"] is not None:
+                return await asyncio.to_thread(k.set_persona_sync_config, cid, dict(a["config"]))
+            return await asyncio.to_thread(k.persona_sync_config, cid)
+
+        async def persona_sync(k, a):
+            return await k.persona_sync_run(str(a["character_id"]), mode_override=a.get("mode"))
+
         return {
             "memory.status": lambda k, _a: asyncio.to_thread(k.memory_sync_status),
             "memory.target": _memory_target,
@@ -143,6 +158,8 @@ class MemorySyncModule:
             "memory.conflict": mem_conflict,
             "memory.resolve": _memory_resolve,
             "character.memory_git": lambda k, a: _memory_git(k, a["character_id"], bool(a.get("on"))),
+            "persona.sync_config": persona_sync_cfg,
+            "persona.sync": persona_sync,
         }
 
 

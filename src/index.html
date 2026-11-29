@@ -391,6 +391,7 @@
     </div>
     <div class="err" id="ce-err"></div>
     <div class="dlg-btns">
+      <button type="button" id="ce-persona" class="plain" title="ペルソナ定義の編集・診断・同期">ペルソナ編集</button>
       <button type="button" id="ce-export" class="plain" title="個人記憶・状態を抜いた配布用 ZIP を書き出す">配布ZIP書き出し</button>
       <span class="grow"></span>
       <button type="button" id="ce-cancel" class="plain">戻る</button>
@@ -609,6 +610,125 @@
   </div>
 </dialog>
 
+<!-- ペルソナ編集・診断・バックアップ・同期（Persona Studio） -->
+<dialog id="dlg-persona" class="persona-dlg">
+  <header class="ps-head">
+    <div id="ps-avatar" class="avatar"></div>
+    <div class="ps-title-wrap"><b id="ps-title"></b><span id="ps-id" class="mono"></span></div>
+    <span id="ps-eval-badge" class="ps-eval-badge"></span>
+    <nav class="ps-tabs">
+      <button type="button" data-ptab="form" class="active">基本</button>
+      <button type="button" data-ptab="files">ファイル</button>
+      <button type="button" data-ptab="sync">同期・履歴</button>
+    </nav>
+    <button type="button" id="ps-close" class="icon" title="閉じる"><svg class="ic"><use href="#i-x"/></svg></button>
+  </header>
+  <div id="ps-err" class="set-err" hidden></div>
+  <div class="ps-body">
+    <div data-ppane="form" class="ps-pane ps-form-pane">
+      <form id="form-ps-meta" class="ps-meta-form">
+        <section class="ps-card">
+          <h4>基本プロフィール</h4>
+          <div class="ps-grid2">
+            <label><span>表示名</span><input name="display_name" required autocomplete="off"></label>
+            <label><span>短縮名</span><input name="short_name" autocomplete="off"></label>
+            <label><span>@別名（カンマ区切り）</span><input name="aliases" autocomplete="off"></label>
+            <label><span>おやすみワード（蒸留トリガ）</span><input name="sleep_words" autocomplete="off"></label>
+          </div>
+        </section>
+        <section class="ps-card">
+          <h4>初回挨拶</h4>
+          <label><span>初対面の一言（first_chat）</span><textarea name="first_chat" rows="2"></textarea></label>
+          <label><span>自己紹介（intro_full）</span><textarea name="intro_full" rows="2"></textarea></label>
+        </section>
+        <section class="ps-card">
+          <h4>状態エンジン（&lt;turn_meta&gt;）</h4>
+          <div class="row">
+            <label class="ps-chk"><input type="checkbox" id="ps-tm-on"><span>&lt;turn_meta&gt; を使う</span></label>
+            <label class="ps-chk"><input type="checkbox" id="ps-tm-aff"><span>感情に応じた好感度変化</span></label>
+            <label class="grow"><span>公開モード既定</span><input id="ps-tm-pub" class="mono" placeholder="default"></label>
+          </div>
+        </section>
+        <section class="ps-card">
+          <div class="ps-card-head"><h4>好感度ステージ（affection.levels）</h4><button type="button" id="ps-level-add" class="plain sm">+ 段階追加</button></div>
+          <div id="ps-levels" class="ps-levels"></div>
+        </section>
+        <section class="ps-card">
+          <h4>Heartbeat 話しかけ指示（1〜3回目）</h4>
+          <label><span>1回目</span><textarea name="hb1" rows="2"></textarea></label>
+          <label><span>2回目</span><textarea name="hb2" rows="2"></textarea></label>
+          <label><span>3回目</span><textarea name="hb3" rows="2"></textarea></label>
+        </section>
+        <div class="dlg-btns">
+          <span class="grow"></span>
+          <button type="submit" class="primary">保存して即反映</button>
+        </div>
+      </form>
+    </div>
+    <div data-ppane="files" class="ps-pane ps-files-pane" hidden>
+      <div class="ps-files-wrap">
+        <aside class="ps-sidebar">
+          <div class="ps-side-head">
+            <span>ファイル</span>
+            <span class="grow"></span>
+            <button type="button" id="ps-new-file" class="icon xs" title="新規作成"><svg class="ic"><use href="#i-plus"/></svg></button>
+            <button type="button" id="ps-reload-files" class="icon xs" title="読み直す"><svg class="ic"><use href="#i-refresh"/></svg></button>
+          </div>
+          <ul id="ps-file-list" class="ps-file-list"></ul>
+        </aside>
+        <div class="ps-editor-col">
+          <div class="ps-ed-bar">
+            <span id="ps-cur-path" class="mono grow"></span>
+            <span id="ps-dirty" class="ps-dirty" hidden>● 未保存</span>
+            <button type="button" id="ps-del-file" class="icon xs danger" hidden title="削除"><svg class="ic"><use href="#i-trash"/></svg></button>
+            <button type="button" id="ps-save-file" class="primary sm" disabled>保存して即反映</button>
+          </div>
+          <div id="ps-editor-host" class="ps-editor-host">
+            <textarea id="ps-textarea" class="ps-textarea mono" spellcheck="false"></textarea>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div data-ppane="sync" class="ps-pane ps-sync-pane" hidden>
+      <section class="ps-card">
+        <h4>ペルソナ同期（記憶同期とは別設定・character.json は端末設定を保護）</h4>
+        <div class="seg" title="ペルソナ同期モード">
+          <label><input type="radio" name="ps-sync-mode" value="off" checked><span>OFF</span></label>
+          <label><input type="radio" name="ps-sync-mode" value="pull"><span>取り込みのみ（pull・推奨）</span></label>
+          <label><input type="radio" name="ps-sync-mode" value="bidirectional"><span>双方向</span></label>
+        </div>
+        <div class="ps-sync-grid">
+          <select id="ps-sync-prov">
+            <option value="">記憶同期先を流用（既定）</option>
+            <option value="github">GitHub リポを指定（Tusk_ToxicLove 本体は pull 専用）</option>
+            <option value="drive">ローカル / Drive フォルダを指定</option>
+          </select>
+          <input id="ps-sync-where" class="mono" hidden autocomplete="off">
+          <input id="ps-sync-branch" class="mono" placeholder="ブランチ (main)" hidden autocomplete="off">
+          <input id="ps-sync-dir" class="mono" placeholder="サブフォルダ（省略時は自動）" hidden autocomplete="off">
+        </div>
+        <label class="ps-chk"><input type="checkbox" id="ps-sync-meta" checked><span>character.json の人格定義も安全マージで同期する</span></label>
+        <div class="row">
+          <button type="button" id="ps-sync-save" class="plain">設定保存</button>
+          <button type="button" id="ps-sync-run" class="primary">今すぐペルソナ同期</button>
+          <span id="ps-sync-res" class="ce-note grow"></span>
+        </div>
+      </section>
+      <section class="ps-card">
+        <div class="ps-card-head">
+          <h4>同梱テンプレート更新</h4>
+          <button type="button" id="ps-tmpl-refresh" class="plain sm" hidden>テンプレートから更新</button>
+        </div>
+        <div id="ps-tmpl-info" class="ce-note"></div>
+      </section>
+      <section class="ps-card">
+        <h4>自動バックアップ履歴（最新20世代・ワンクリック復元）</h4>
+        <ul id="ps-backup-list" class="kv-list"></ul>
+      </section>
+    </div>
+  </div>
+</dialog>
+
 <div id="toast" class="toast" hidden></div>
 
 <script src="js/util.js"></script>
@@ -624,6 +744,7 @@
 <script src="js/panel_screens.js"></script>
 <script src="js/panel_rooms.js"></script>
 <script src="js/panel_chars.js"></script>
+<script src="js/panel_persona.js"></script>
 <script src="js/panel_settings.js"></script>
 <script src="js/merge.js"></script>
 <script src="js/changes.js"></script>

@@ -87,7 +87,7 @@ COMMAND_OWNER: dict[str, str] = {
         for c in (
             "memory.status", "memory.target", "memory.sync",
             "memory.conflicts", "memory.conflict", "memory.resolve",
-            "character.memory_git",
+            "character.memory_git", "persona.sync_config", "persona.sync",
         )
     },
     # mcp_bridge

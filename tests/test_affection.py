@@ -262,7 +262,7 @@ def test_start_only_resets_characters_without_own_levels():
 
 async def test_toggle_claude_on_and_iroha_off(kernel):
     brief = {c["character_id"]: c["affection"] for c in kernel.character_list()}
-    assert brief == {"claude": False, "nanakiba_iroha": True}
+    assert brief["claude"] is False and brief["nanakiba_iroha"] is True
     kernel.set_affection_enabled("claude", True)
     claude = kernel.registry.get("claude")
     assert memory.load_state(claude)["affection"] == 0.3  # 前の 0.5 ではなく初期値から

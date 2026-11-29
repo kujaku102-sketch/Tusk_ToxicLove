@@ -25,7 +25,7 @@ from .paths import Paths
 EXIT_FORCE_STOP = 1
 EXIT_USER_STOP = 130
 
-MUTATING = {"char", "room", "workspace", "config", "import", "icon", "memory", "heartbeat", "reminder", "changes"}
+MUTATING = {"char", "room", "workspace", "config", "import", "icon", "memory", "heartbeat", "reminder", "changes", "persona"}
 
 
 def _out(line: str) -> None:
@@ -168,6 +168,21 @@ def build_parser() -> argparse.ArgumentParser:
     mod.add_argument("action", nargs="?", default="list", choices=["list", "on", "off"])
     mod.add_argument("id", nargs="?", help="モジュールID（ide_workspace / neutral_hub 等）")
 
+    ps = sub.add_parser("persona", help="ペルソナの閲覧・編集・バックアップ復元・同期")
+    ps.add_argument("action", choices=["files", "read", "write", "backups", "restore", "refresh", "sync"])
+    ps.add_argument("char", help="キャラID")
+    ps.add_argument("target", nargs="?", help="read/write：相対パス、restore：バックアップID")
+    ps.add_argument("--file", help="write の入力ファイル（- で標準入力）")
+    ps.add_argument("--reset-affection", action="store_true", help="refresh 時に好感度も初期化")
+    ps.add_argument("--mode", choices=["off", "pull", "bidirectional"], help="sync のモード")
+    ps.add_argument("--provider", choices=["github", "drive", "inherit"], help="sync の接続先種別（inherit で記憶同期先を流用）")
+    ps.add_argument("--repo", help="sync GitHub リポ（owner/repo）")
+    ps.add_argument("--branch", help="sync GitHub ブランチ")
+    ps.add_argument("--path", help="sync ローカル/Drive フォルダ")
+    ps.add_argument("--dir", help="sync サブディレクトリ（例: characters/domeki_kabane）")
+    ps.add_argument("--no-meta", action="store_true", help="character.json を同期対象から外す")
+    ps.add_argument("--config-only", action="store_true", help="設定保存だけして今すぐ同期しない")
+
     r = sub.add_parser("room", help="グループルームの一覧・作成")
     r.add_argument("action", choices=["list", "new", "set", "rm"])
     r.add_argument("id", nargs="?")
@@ -254,7 +269,7 @@ def _main(argv: Optional[list[str]] = None) -> int:
         except (AttributeError, ValueError):
             pass
     args = build_parser().parse_args(argv)
-    from .cli_cmds import auto_hub, char_room, chat, ide_ops, memory_ops, system
+    from .cli_cmds import auto_hub, char_room, chat, ide_ops, memory_ops, persona_cmd, system
 
     try:
         if args.command == "gui":
@@ -305,6 +320,7 @@ def _main(argv: Optional[list[str]] = None) -> int:
             "heartbeat": auto_hub.cmd_heartbeat,
             "reminder": auto_hub.cmd_reminder,
             "module": auto_hub.cmd_module,
+            "persona": persona_cmd.cmd_persona,
             "config": system.cmd_config,
             "setup": system.cmd_setup,
             "cache": system.cmd_cache,

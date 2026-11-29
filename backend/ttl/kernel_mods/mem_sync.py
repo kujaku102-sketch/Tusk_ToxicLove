@@ -143,8 +143,9 @@ class MemorySyncOps:
         data = memtargets.load_config(self.paths.user_data)
         out: dict[str, Any] = {"characters": {}, "groups": {}}
         failed: list[str] = []
-        jobs = [("character", k) for k in data["characters"]] + \
-               [("group", k) for k in data["groups"] if getattr(self.rooms.get(k), "kind", None) == "group"]
+        jobs = [("character", k) for k, v in data["characters"].items() if isinstance(v, dict) and v.get("provider")] + \
+               [("group", k) for k, v in data["groups"].items()
+                if isinstance(v, dict) and v.get("provider") and getattr(self.rooms.get(k), "kind", None) == "group"]
         for scope, key in jobs:
             try:
                 out["characters" if scope == "character" else "groups"][key] = \
@@ -213,9 +214,19 @@ class MemorySyncOps:
             exc.record()
             self.notice(exc.marker)
             return
-        for cid in list(data["characters"]):
-            if self.registry.get(cid) is not None:
+        for cid, entry in list(data["characters"].items()):
+            if self.registry.get(cid) is None:
+                continue
+            if isinstance(entry, dict) and entry.get("provider"):
                 await self.memory_pull(cid, force=True)
+            ps = entry.get("persona_sync") if isinstance(entry, dict) else None
+            if isinstance(ps, dict) and str(ps.get("mode") or "off") in ("pull", "bidirectional"):
+                try:
+                    await self.persona_sync_run(cid, mode_override="pull")
+                except errors.TTLError as exc:
+                    self.notice(exc.marker)
+                except ValueError:
+                    pass
         for rid in list(data["groups"]):
             if getattr(self.rooms.get(rid), "kind", None) != "group" or not res_is_target(self, "group", rid):
                 continue
@@ -225,6 +236,47 @@ class MemorySyncOps:
                 self.notice(exc.marker)
             except ValueError:
                 pass
+
+    # ------------------------------------------------------------------ ペルソナ同期（記憶同期と独立）
+
+    def persona_sync_config(self, char_id: str) -> dict[str, Any]:
+        from .. import memtargets
+
+        return memtargets.get_persona_sync_config(self.paths.user_data, char_id)
+
+    def set_persona_sync_config(self, char_id: str, cfg: dict[str, Any]) -> dict[str, Any]:
+        from .. import memtargets, persona_ops
+
+        persona_ops.char_root(self.paths, char_id)
+        out = memtargets.set_persona_sync_config(self.paths.user_data, char_id, cfg)
+        self.emit("memory.targets", {"scope": "persona", "id": char_id})
+        return out
+
+    async def persona_sync_run(self, char_id: str, *, mode_override: Optional[str] = None) -> dict[str, Any]:
+        from .. import memtargets, persona_ops
+
+        root = persona_ops.char_root(self.paths, char_id)
+        if self._memsync_lock is None:
+            self._memsync_lock = asyncio.Lock()
+        async with self._memsync_lock:
+            try:
+                res = await asyncio.to_thread(
+                    memtargets.sync_persona,
+                    self.paths.user_data,
+                    root,
+                    runtime=self.paths.runtime,
+                    mode_override=mode_override,
+                )
+            except errors.TTLError as exc:
+                exc.record()
+                memtargets.record(self.paths.runtime, "persona", char_id, None, exc.reason)
+                raise
+            if res.get("pulled"):
+                after = await persona_ops.apply_after_edit(self, char_id, "persona(sync): 取り込み")
+                res["eval"] = after.get("eval")
+            if res.get("conflicts"):
+                self.emit_memory_conflicts()
+            return res
 
     async def memory_pull_tick(self) -> list[str]:
         """見回り：話し中でなければ、間隔の過ぎたキャラを取り込む。"""
