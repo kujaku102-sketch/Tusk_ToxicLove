@@ -969,3 +969,10 @@ html[data-dev] .rail-btn .dev-mark { display: block; position: absolute; right: 
 .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 100; padding: 7px 14px; border-radius: 999px; background: var(--ui-text); color: var(--ui-bg); font-size: 12px; font-weight: 600; box-shadow: 0 6px 20px rgba(0,0,0,.28); pointer-events: none; }
 .toast.err { background: var(--ui-danger); color: #fff; }
 .toast[hidden] { display: none; }
+.brand-o { background: #10a37f; color: #fff; }
+.set-openai { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--ui-line); display: flex; flex-direction: column; gap: 6px; }
+.oai-presets { display: flex; flex-wrap: wrap; gap: 5px; }
+.oai-pre { padding: 3px 9px; border: 1px solid var(--ui-line); border-radius: 999px; background: var(--ui-bg); color: var(--ui-text); font-size: 11px; cursor: pointer; }
+.oai-pre.on { background: var(--talk-accent); border-color: var(--talk-accent); color: #fff; }
+.oai-fields { display: grid; grid-template-columns: 1.4fr 1fr; gap: 6px; }
+.oai-fields input { height: 28px; padding: 0 8px; border: 1px solid var(--ui-line); border-radius: 7px; background: var(--ui-bg); color: var(--ui-text); font: 11px var(--ui-mono); }

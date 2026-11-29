@@ -45,6 +45,7 @@ def main() -> int:
     if vs.exists():
         shutil.rmtree(vs)
     count = 0
+    skipped_nls = 0
     with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tar:
         for m in tar.getmembers():
             if not m.isfile() or not m.name.startswith(PREFIX):
@@ -52,12 +53,16 @@ def main() -> int:
             rel = Path(m.name[len(PREFIX):])
             if rel.is_absolute() or ".." in rel.parts:
                 continue
+            # 日本語・英語以外のローカライズバンドルは配布サイズ削減のため除外
+            if rel.name.startswith("nls.messages.") and rel.name != "nls.messages.ja.js":
+                skipped_nls += 1
+                continue
             out = vs / rel
             out.parent.mkdir(parents=True, exist_ok=True)
             with tar.extractfile(m) as src, open(out, "wb") as dst:
                 shutil.copyfileobj(src, dst)
             count += 1
-    print(f"置いた: {vs}（{count} ファイル）")
+    print(f"置いた: {vs}（{count} ファイル、不要ロケール {skipped_nls} 件除外）")
     return 0
 
 

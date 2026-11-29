@@ -26,6 +26,7 @@ DEFAULT_SLEEP_WORDS = ["おやすみ"]
 DEFAULT_MODELS: dict[str, tuple[str, str]] = {
     "gemini": ("gemini-3.5-flash-lite", "gemini-4-hydrogen"),
     "anthropic": ("claude-opus-5-5", "claude-opus-5-5"),
+    "openai_compat": ("gpt-4o-mini", "gpt-4o"),
     "mock": ("mock-chat", "mock-work"),
     "webhook": ("webhook-chat", "webhook-work"),
 }

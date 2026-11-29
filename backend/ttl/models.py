@@ -47,7 +47,17 @@ def _anthropic() -> list[str]:
     return [m.id for m in anthropic.Anthropic().models.list(limit=100)]
 
 
-FETCHERS: dict[str, Callable[[], list[str]]] = {"gemini": _gemini, "anthropic": _anthropic}
+def _openai_compat(options: Optional[dict[str, Any]] = None) -> list[str]:
+    from .adapters import openai_compat
+
+    return openai_compat.fetch_models(options)
+
+
+FETCHERS: dict[str, Callable[[], list[str]]] = {
+    "gemini": _gemini,
+    "anthropic": _anthropic,
+    "openai_compat": _openai_compat,
+}
 
 
 def _order(ids: list[str]) -> list[str]:
@@ -56,9 +66,13 @@ def _order(ids: list[str]) -> list[str]:
 
 
 def list_models(adapters: list[str], *, refresh: bool = False,
-                fetchers: Optional[dict[str, Callable[[], list[str]]]] = None) -> dict[str, Any]:
+                fetchers: Optional[dict[str, Callable[[], list[str]]]] = None,
+                openai_options: Optional[dict[str, Any]] = None) -> dict[str, Any]:
     """{adapter: {"models": [...], "error": 理由 or None}}。知らないアダプタ（mock など）は出さない。"""
-    fetchers = fetchers or FETCHERS
+    if fetchers is None:
+        fetchers = dict(FETCHERS)
+        if openai_options is not None:
+            fetchers["openai_compat"] = lambda opts=openai_options: _openai_compat(opts)
     now = time.time()
     out: dict[str, Any] = {}
     for a in adapters:

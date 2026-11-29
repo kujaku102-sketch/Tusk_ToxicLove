@@ -11,6 +11,7 @@ const Core = {
   ws: null,
   host: null,
   base: "",
+  token: "",
   nextId: 1,
   pending: new Map(),
   error: "",
@@ -19,6 +20,20 @@ const Core = {
   onEvent: () => {},
 
   inTauri() { return !!(window.__TAURI__ && window.__TAURI__.core); },
+
+  async loadToken() {
+    const q = new URLSearchParams(location.search).get("token");
+    if (q) { this.token = q.trim(); return this.token; }
+    const meta = document.querySelector('meta[name="ttl-token"]');
+    if (meta && meta.content) { this.token = meta.content.trim(); return this.token; }
+    if (this.inTauri()) {
+      try {
+        const tok = await window.__TAURI__.core.invoke("core_token");
+        if (tok) this.token = String(tok).trim();
+      } catch (_) { /* 古い殻 */ }
+    }
+    return this.token;
+  },
 
   async hosts(recheck) {
     const q = new URLSearchParams(location.search).get("port");
@@ -40,6 +55,7 @@ const Core = {
     let hosts;
     try {
       hosts = await this.hosts(recheck);
+      await this.loadToken();
     } catch (e) {
       // 殻がカーネルを立てられなかった（理由は接続の点に乗せる）
       this.fail(String(e && e.message ? e.message : e));
@@ -56,7 +72,8 @@ const Core = {
       return;
     }
     const host = hosts[0];
-    const ws = new WebSocket(`ws://${host}/ws`);
+    const qs = this.token ? `?token=${encodeURIComponent(this.token)}` : "";
+    const ws = new WebSocket(`ws://${host}/ws${qs}`);
     let opened = false;
     ws.onopen = () => {
       opened = true;
@@ -105,5 +122,9 @@ const Core = {
     if (msg.event) this.onEvent(msg.event, msg.data || {});
   },
 
-  url(path) { return this.base + path; },
+  url(path) {
+    const full = this.base + path;
+    if (!this.token || !String(path).startsWith("/api/")) return full;
+    return full + (full.includes("?") ? "&" : "?") + "token=" + encodeURIComponent(this.token);
+  },
 };

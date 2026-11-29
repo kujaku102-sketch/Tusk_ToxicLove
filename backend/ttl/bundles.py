@@ -517,3 +517,64 @@ def build_kit(kernel: Any, kind: str, icons: Optional[dict[str, str]] = None) ->
                 if p.is_file():
                     z.write(p, str(p.relative_to(top.parent)).replace("\\", "/"))
         return f"{top.name}.zip", buf.getvalue()
+
+
+# ---------------------------------------------------------------- キャラ配布用 ZIP 書き出し（記憶抜き）
+
+_EXPORT_SKIP_DIRS = {".git", "__pycache__", "long_term_memory", "sessions", "90_ARCHIVE"}
+_EXPORT_SKIP_FILES = {
+    "session_scratchpad.md",
+    "current_focus.md",
+    "state.json",
+    "clipboard.md",
+    "spillover_log.md",
+    ".DS_Store",
+}
+
+
+def export_character(char_root: Path, *, include_memory: bool = False) -> tuple[str, bytes]:
+    """キャラフォルダを配布用 ZIP にまとめる。既定（include_memory=False）では個人記憶・状態・パスを自動除外する。"""
+    import io
+    import zipfile
+
+    root = Path(char_root).resolve()
+    meta_path = root / "character.json"
+    if not meta_path.is_file():
+        raise FileNotFoundError(f"character.json が無い: {root}")
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    cid = str(meta.get("character_id") or root.name)
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for p in sorted(root.rglob("*")):
+            if not p.is_file():
+                continue
+            rel = p.relative_to(root)
+            parts = set(rel.parts[:-1])
+            if ".git" in parts or "__pycache__" in parts:
+                continue
+            if not include_memory:
+                if parts & _EXPORT_SKIP_DIRS:
+                    continue
+                if rel.name in _EXPORT_SKIP_FILES:
+                    continue
+            arc = f"{cid}/{rel.as_posix()}"
+            if rel.as_posix() == "character.json" and not include_memory:
+                cleaned = dict(meta)
+                cleaned.pop("workspace", None)
+                cleaned.pop("memory_git", None)
+                z.writestr(arc, json.dumps(cleaned, ensure_ascii=False, indent=2) + "\n")
+            else:
+                z.write(p, arc)
+        if not include_memory:
+            init_aff = float(((meta.get("affection") or {}).get("initial")) or 0.5)
+            clean_state = {
+                "current_mode": "default",
+                "affection": init_aff,
+                "private_mode_unlocked": False,
+                "last_chat_time": 0,
+            }
+            z.writestr(f"{cid}/focus_cache/state.json", json.dumps(clean_state, ensure_ascii=False, indent=2) + "\n")
+            z.writestr(f"{cid}/focus_cache/current_focus.md", "# 現在のフォーカス\n\n（初期状態）\n")
+            z.writestr(f"{cid}/long_term_memory/.keep", "")
+    suffix = "full" if include_memory else "share"
+    return f"{cid}-{suffix}.zip", buf.getvalue()

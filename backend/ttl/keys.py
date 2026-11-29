@@ -1,16 +1,16 @@
-"""API キーの保存と読み込み（`ttl setup` 用）。
+"""API キーの安全な保存と読み込み（`ttl setup` / 設定画面用）。
 
-キーは環境変数で渡す方針 [A8] は変えない。この窓は「環境変数を手で設定する」手間を肩代わりするだけ。
-
-* Windows：ユーザー環境変数（HKCU\\Environment）に書く。setx と同じ場所。
-  開いているターミナルには反映されないので、起動時にここから読み直す。
+キーは settings.json には絶対に書かない [A8]。
+* Windows：ユーザーデータの keys.dpapi へ Windows DPAPI（CryptProtectData）で
+  現在ユーザー専用に暗号化保存する（他人の HKCU\\Environment 環境変数を汚さない）。
+  既存の環境変数および旧版で HKCU\\Environment に保存済みのキーは読み取りフォールバックで互換維持する。
 * macOS / Linux：ユーザーデータの keys.env（権限 600）に書き、起動時に読む。
-
-settings.json には絶対に書かない。既に環境変数が入っていれば、そちらを優先する。
 """
 
 from __future__ import annotations
 
+import ctypes
+import json
 import os
 import sys
 from pathlib import Path
@@ -19,11 +19,12 @@ from typing import Optional
 KEYS: list[tuple[str, str]] = [
     ("GEMINI_API_KEY", "Gemini"),
     ("ANTHROPIC_API_KEY", "Claude"),
+    ("OPENAI_API_KEY", "OpenAI / 互換"),
+    ("OPENROUTER_API_KEY", "OpenRouter"),
 ]
 KEY_NAMES = {name for name, _ in KEYS}
 
 # 正式名が無い時だけ見る別名。他のツール用に別名で入れてあるキーをそのまま使えるように。
-# 読むだけで、正式名に書き写したりはしない（このプロセスの環境変数に入れるだけ）。
 ALIASES: dict[str, tuple[str, ...]] = {
     "GEMINI_API_KEY": ("GOOGLE_API_KEY",),
     "ANTHROPIC_API_KEY": ("CLAUDE_API_KEY", "FORGE_ANTHROPIC_API_KEY"),
@@ -36,9 +37,69 @@ def mask(value: Optional[str]) -> str:
     return "設定済み（…" + value[-4:] + "）" if len(value) > 8 else "設定済み"
 
 
-# ---------------------------------------------------------------- Windows
+# ---------------------------------------------------------------- Windows DPAPI + レガシー読込互換
 
-def _win_read(name: str) -> Optional[str]:
+class _DataBlob(ctypes.Structure):
+    _fields_ = [("cbData", ctypes.c_uint32), ("pbData", ctypes.POINTER(ctypes.c_char))]
+
+
+def dpapi_file(user_data: Path) -> Path:
+    return user_data / "keys.dpapi"
+
+
+def _dpapi_protect(raw: bytes) -> bytes:
+    crypt32 = ctypes.windll.crypt32
+    kernel32 = ctypes.windll.kernel32
+    buf = ctypes.create_string_buffer(raw, len(raw))
+    blob_in = _DataBlob(len(raw), ctypes.cast(buf, ctypes.POINTER(ctypes.c_char)))
+    blob_out = _DataBlob()
+    if not crypt32.CryptProtectData(ctypes.byref(blob_in), "TTLKeys", None, None, None, 0, ctypes.byref(blob_out)):
+        raise OSError("CryptProtectData failed")
+    try:
+        return ctypes.string_at(blob_out.pbData, blob_out.cbData)
+    finally:
+        kernel32.LocalFree(blob_out.pbData)
+
+
+def _dpapi_unprotect(blob: bytes) -> bytes:
+    crypt32 = ctypes.windll.crypt32
+    kernel32 = ctypes.windll.kernel32
+    buf = ctypes.create_string_buffer(blob, len(blob))
+    blob_in = _DataBlob(len(blob), ctypes.cast(buf, ctypes.POINTER(ctypes.c_char)))
+    blob_out = _DataBlob()
+    if not crypt32.CryptUnprotectData(ctypes.byref(blob_in), None, None, None, None, 0, ctypes.byref(blob_out)):
+        raise OSError("CryptUnprotectData failed")
+    try:
+        return ctypes.string_at(blob_out.pbData, blob_out.cbData)
+    finally:
+        kernel32.LocalFree(blob_out.pbData)
+
+
+def _dpapi_read_all(path: Path) -> dict[str, str]:
+    if not path.is_file():
+        return {}
+    try:
+        raw = _dpapi_unprotect(path.read_bytes())
+        data = json.loads(raw.decode("utf-8"))
+        return {k: str(v) for k, v in data.items() if k in KEY_NAMES and v} if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def _dpapi_write(path: Path, name: str, value: Optional[str]) -> None:
+    data = _dpapi_read_all(path)
+    if value:
+        data[name] = value
+    else:
+        data.pop(name, None)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    blob = _dpapi_protect(json.dumps(data, ensure_ascii=False).encode("utf-8"))
+    tmp = path.with_suffix(".tmp")
+    tmp.write_bytes(blob)
+    os.replace(tmp, path)
+
+
+def _win_read_legacy(name: str) -> Optional[str]:
     import winreg
 
     try:
@@ -49,23 +110,14 @@ def _win_read(name: str) -> Optional[str]:
         return None
 
 
-def _win_write(name: str, value: Optional[str]) -> None:
-    import ctypes
+def _win_delete_legacy(name: str) -> None:
     import winreg
 
-    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment", 0, winreg.KEY_SET_VALUE) as k:
-        if value:
-            winreg.SetValueEx(k, name, 0, winreg.REG_SZ, value)
-        else:
-            try:
-                winreg.DeleteValue(k, name)
-            except FileNotFoundError:
-                pass
-    # 新しく開くターミナルやアプリに変更を知らせる（setx と同じ）
-    HWND_BROADCAST, WM_SETTINGCHANGE, SMTO_ABORTIFHUNG = 0xFFFF, 0x1A, 0x2
-    ctypes.windll.user32.SendMessageTimeoutW(
-        HWND_BROADCAST, WM_SETTINGCHANGE, 0, "Environment", SMTO_ABORTIFHUNG, 5000, None
-    )
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment", 0, winreg.KEY_SET_VALUE) as k:
+            winreg.DeleteValue(k, name)
+    except OSError:
+        pass
 
 
 # ---------------------------------------------------------------- ファイル（Windows 以外）
@@ -114,19 +166,21 @@ def _use_windows() -> bool:
 
 
 def stored(name: str, user_data: Path) -> Optional[str]:
-    """保存先に入っている値（環境変数は見ない）。"""
+    """保存先に入っている値（環境変数は見ない）。Windows は DPAPI → 旧レジストリの順に読む。"""
     if _use_windows():
-        return _win_read(name)
+        return _dpapi_read_all(dpapi_file(user_data)).get(name) or _win_read_legacy(name)
     return _file_read_all(keys_file(user_data)).get(name)
 
 
 def save(name: str, value: Optional[str], user_data: Path) -> None:
-    """保存して、この プロセスの環境変数にも入れる。value が空なら消す。"""
+    """保存して、このプロセスの環境変数にも入れる。value が空なら消す。"""
     if name not in KEY_NAMES:
         raise ValueError(f"知らないキー: {name}")
     value = (value or "").strip() or None
     if _use_windows():
-        _win_write(name, value)
+        _dpapi_write(dpapi_file(user_data), name, value)
+        if value is None:
+            _win_delete_legacy(name)
     else:
         _file_write(keys_file(user_data), name, value)
     if value:
@@ -150,7 +204,7 @@ def load_into_env(user_data: Path) -> list[str]:
 
 def _from_alias(name: str) -> Optional[str]:
     for alias in ALIASES.get(name, ()):
-        value = os.environ.get(alias) or (_win_read(alias) if _use_windows() else None)
+        value = os.environ.get(alias) or (_win_read_legacy(alias) if _use_windows() else None)
         if value and value.strip():
             return value.strip()
     return None
@@ -158,5 +212,5 @@ def _from_alias(name: str) -> Optional[str]:
 
 def where(user_data: Path) -> str:
     if _use_windows():
-        return "Windows のユーザー環境変数"
+        return f"Windows DPAPI 暗号化 ({dpapi_file(user_data)})"
     return str(keys_file(user_data))

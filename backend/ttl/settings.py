@@ -13,7 +13,15 @@ from typing import Any
 DEFAULTS: dict[str, Any] = {
     "schema_version": 2,
     "characters": {"enabled": ["nanakiba_iroha", "claude"]},
-    "adapters": {"enabled": ["gemini", "anthropic"], "cache_disabled_models": []},
+    "adapters": {
+        "enabled": ["gemini", "anthropic", "openai_compat"],
+        "cache_disabled_models": [],
+        "openai_compat": {
+            "preset": "openai",
+            "base_url": "https://api.openai.com/v1",
+            "api_key_env": "OPENAI_API_KEY",
+        },
+    },
     "extensions": {"enabled": []},
     "router": {
         "a2a": {"enabled": True, "max_hops": 4},
@@ -94,7 +102,7 @@ DEFAULTS: dict[str, Any] = {
     # （null はトーク画面の形に合わせる）、colors は役ごとの上書き {"link": "#rrggbb", …}
     "gui": {"theme": None, "danmaku": True, "portrait": True, "fx": {"crt": True, "tint": True, "bubbles": True},
             "syntax": {"preset": None, "colors": {}}},
-    "server": {"host": "127.0.0.1", "port": 8765, "allowed_origins": []},
+    "server": {"host": "127.0.0.1", "port": 8765, "allowed_origins": [], "require_token": True},
     # 使いすぎの上限（1日のトークン数、0 で無し）。auto_daily_tokens を超えたら Heartbeat と放っておいた時の蒸留を止める。
     # daily_tokens を超えたら発言も受けない（F204）。数えるのは会話の応答だけ（埋め込み・検索・画像は入らない）
     "limits": {"auto_daily_tokens": 1_000_000, "daily_tokens": 0},

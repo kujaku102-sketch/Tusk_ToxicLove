@@ -126,6 +126,10 @@ class Paths:
         return self.runtime / "core.port"
 
     @property
+    def token_file(self) -> Path:
+        return self.runtime / "core.token"
+
+    @property
     def gui(self) -> Path:
         """ttl serve が / で配る仮 GUI の置き場（TTL_GUI で上書き）。"""
         return Path(os.environ.get("TTL_GUI") or _default_gui())

@@ -218,10 +218,18 @@ def _running_port(paths: Paths) -> Optional[int]:
 
 def _remote_call(port: int, cmd: str, args: Optional[dict[str, Any]] = None, timeout: float = 600.0) -> Any:
     """動いているカーネルに WebSocket で1回だけ頼む（返事が来るまで待つ）。"""
+    import urllib.parse
     import websockets
 
+    token = ""
+    try:
+        token = Paths.resolve().token_file.read_text(encoding="utf-8").strip()
+    except OSError:
+        pass
+    qs = f"?token={urllib.parse.quote(token)}" if token else ""
+
     async def run() -> Any:
-        async with websockets.connect(f"ws://127.0.0.1:{port}/ws", max_size=None) as ws:
+        async with websockets.connect(f"ws://127.0.0.1:{port}/ws{qs}", max_size=None) as ws:
             await ws.send(json.dumps({"id": 1, "cmd": cmd, "args": args or {}}, ensure_ascii=False))
             async with asyncio.timeout(timeout):
                 async for raw in ws:
@@ -593,6 +601,21 @@ def _char(args: argparse.Namespace) -> int:
         root = import_character(Path(args.id), kernel.paths.characters, args.new_id)
         _out(f"取り込んだ: {root}")
         return _enable_after_create(kernel, root.name, args.no_enable)
+    if args.action == "export":
+        from pathlib import Path
+
+        from . import bundles
+
+        cid = str(args.id or "").strip()
+        root = kernel.paths.characters / cid
+        if not cid or not (root / "character.json").is_file():
+            _out(errors.minor_line("M040", "cli", "char_export", cid or "-", "not_found"))
+            return 1
+        name, data = bundles.export_character(root, include_memory=bool(getattr(args, "include_memory", False)))
+        dest = Path(args.out) if getattr(args, "out", None) else Path.cwd() / name
+        dest.write_bytes(data)
+        _out(f"書き出した: {dest}（{len(data):,} bytes）")
+        return 0
     return 2
 
 
@@ -1307,14 +1330,16 @@ def build_parser() -> argparse.ArgumentParser:
     d = sub.add_parser("distill", help="手動蒸留")
     d.add_argument("--char", required=True)
     d.add_argument("--room")
-    ch = sub.add_parser("char", help="キャラの一覧・有効化・新規作成")
-    ch.add_argument("action", choices=["list", "enable", "disable", "new", "add", "refresh", "workspace", "model", "affection"],
-                    metavar="{list,enable,disable,new,add,refresh,workspace,model}")
+    ch = sub.add_parser("char", help="キャラの一覧・有効化・新規作成・配布書き出し")
+    ch.add_argument("action", choices=["list", "enable", "disable", "new", "add", "export", "refresh", "workspace", "model", "affection"],
+                    metavar="{list,enable,disable,new,add,export,refresh,workspace,model}")
     ch.add_argument("id", nargs="?", help="キャラID（add の時は取り込むフォルダ）")
     ch.add_argument("value", nargs="?", help=argparse.SUPPRESS)  # 裏コード：ttl char affection <キャラ> [値|on|off]
     ch.add_argument("value2", nargs="?", help=argparse.SUPPRESS)  # ttl char model <キャラ> chat|work <モデル>
     ch.add_argument("--name", help="表示名")
-    ch.add_argument("--adapter", help="gemini / anthropic")
+    ch.add_argument("--adapter", help="gemini / anthropic / openai_compat")
+    ch.add_argument("-o", "--out", help="export の保存先 ZIP パス")
+    ch.add_argument("--include-memory", action="store_true", help="export で個人記憶も含める（既定は記憶抜き）")
     ch.add_argument("--alias", action="append", help="@で呼ぶ別名（何回でも）")
     ch.add_argument("--model-chat")
     ch.add_argument("--model-work")

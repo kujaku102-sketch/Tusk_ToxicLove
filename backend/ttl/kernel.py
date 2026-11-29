@@ -544,9 +544,11 @@ class Kernel(RoomOps, CharOps, AttachOps, SpeakOps, MemorySyncOps, AutoOps, HubO
         system = context.build_system_context(
             char, room, member_names=self._member_names(room), recent=recent, model_kind=kind
         )
-        adapter = self.adapters.get(char.adapter_for(kind))
+        adapter_id = char.adapter_for(kind)
+        adapter = self.adapters.get(adapter_id)
         model = char.model_for(kind)
-        opts = dict(char.provider.get("options", {}))
+        opts = dict(self.settings.get("adapters.openai_compat") or {}) if adapter_id == "openai_compat" else {}
+        opts.update(char.provider.get("options", {}))
         if "context_cache" in char.provider and char.provider["context_cache"] is not None:
             opts["context_cache"] = bool(char.provider["context_cache"])
         effort_key = "effort_work" if kind == "work" else "effort_chat"

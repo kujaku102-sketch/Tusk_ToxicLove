@@ -91,6 +91,16 @@ async def dispatch(kernel: Kernel, cmd: str, args: dict[str, Any]) -> Any:
         if args.get("enable", True):
             _enable(kernel, root.name)
         return {"path": str(root), "character_id": root.name}
+    if cmd == "character.export":
+        import base64
+
+        from . import bundles
+
+        root = _char_root(kernel, str(args["character_id"]))
+        name, data = await asyncio.to_thread(
+            bundles.export_character, root, include_memory=bool(args.get("include_memory", False))
+        )
+        return {"name": name, "data": base64.b64encode(data).decode("ascii")}
     if cmd == "memory.status":
         # 同期先はキャラごと・グループごと（memtargets.py）。ネットにはつながない
         return await asyncio.to_thread(kernel.memory_sync_status)
@@ -152,7 +162,12 @@ async def dispatch(kernel: Kernel, cmd: str, args: dict[str, Any]) -> Any:
         from . import models
 
         adapters = [a for a in kernel.settings.get("adapters.enabled", []) if a in models.FETCHERS]
-        return await asyncio.to_thread(models.list_models, adapters, refresh=bool(args.get("refresh")))
+        return await asyncio.to_thread(
+            models.list_models,
+            adapters,
+            refresh=bool(args.get("refresh")),
+            openai_options=kernel.settings.get("adapters.openai_compat"),
+        )
     if cmd == "character.memory_git":
         return await _memory_git(kernel, args["character_id"], bool(args.get("on")))
     if cmd == "character.bond_snapshot":
@@ -1055,7 +1070,7 @@ async def _disable(kernel: Kernel, char_id: str) -> list[str]:
 BACKGROUND_CMDS = {"workspace.exec", "workspace.search"}  # 検索も待たない（打ち直したら前のを捨てる）
 
 
-def create_app(kernel: Kernel) -> Starlette:
+def create_app(kernel: Kernel, *, auth_token: Optional[str] = None) -> Starlette:
     async def ws_endpoint(ws: WebSocket) -> None:
         await ws.accept()
         screen = False  # 本番の画面は最初に gui.hello を送ってくる（gui.open を受けられる印）
@@ -1203,12 +1218,29 @@ def create_app(kernel: Kernel) -> Starlette:
         Route("/api/rooms/{room_id:path}/post", rest_post, methods=["POST"]),
         Route("/api/ext/event", rest_ext_event, methods=["POST"]),
     ]
+    async def gui_index(_: Request) -> Response:
+        idx = kernel.paths.gui / "index.html"
+        html = idx.read_text(encoding="utf-8")
+        if auth_token:
+            tag = f'<meta name="ttl-token" content="{auth_token}">'
+            html = html.replace("<head>", f"<head>\n{tag}", 1) if "<head>" in html else tag + html
+        return Response(html, media_type="text/html; charset=utf-8", headers={"Cache-Control": "no-store"})
+
     if kernel.paths.gui.is_dir():
-        routes += [Route("/", root), Mount("/gui", StaticFiles(directory=kernel.paths.gui, html=True), name="gui")]
+        routes += [
+            Route("/", root),
+            Route("/gui/", gui_index),
+            Route("/gui/index.html", gui_index),
+            Mount("/gui", StaticFiles(directory=kernel.paths.gui, html=True), name="gui"),
+        ]
     if monaco_local:
         routes.append(Mount("/vendor/monaco", StaticFiles(directory=kernel.paths.monaco), name="monaco"))
-    # 別のサイトのページからは話しかけさせない（guard.py）
-    guard = Middleware(OriginGuard, extra_origins=lambda: kernel.settings.get("server.allowed_origins") or [])
+    # 別のサイトのページと未認証ローカルプロセスからは話しかけさせない（guard.py）
+    guard = Middleware(
+        OriginGuard,
+        extra_origins=lambda: kernel.settings.get("server.allowed_origins") or [],
+        token_fn=lambda: auth_token,
+    )
     return Starlette(routes=routes, lifespan=lifespan, middleware=[guard])
 
 
@@ -1229,6 +1261,7 @@ def pick_port(host: str, preferred: int) -> int:
 
 
 def serve(kernel: Kernel, open_browser: bool = False) -> None:
+    import secrets
     import threading
     import webbrowser
 
@@ -1237,6 +1270,17 @@ def serve(kernel: Kernel, open_browser: bool = False) -> None:
     host = "127.0.0.1"  # LAN への公開はしない
     port = pick_port(host, int(kernel.settings.get("server.port", 8765)))
     kernel.paths.port_file.write_text(str(port), encoding="utf-8")
+    token: Optional[str] = None
+    if kernel.settings.get("server.require_token", True):
+        token = secrets.token_hex(32)
+        tp = kernel.paths.token_file
+        tp.parent.mkdir(parents=True, exist_ok=True)
+        tp.write_text(token, encoding="utf-8")
+        if os.name != "nt":
+            try:
+                os.chmod(tp, 0o600)
+            except OSError:
+                pass
     kernel.core_port = port  # 開発者モードの browser_open でも、ここだけは開かない
     print(f"ttl-core: http://{host}:{port}  (ws: /ws)", flush=True)
     if kernel.paths.gui.is_dir():
@@ -1245,9 +1289,10 @@ def serve(kernel: Kernel, open_browser: bool = False) -> None:
         if open_browser:
             threading.Timer(1.0, webbrowser.open, args=(url,)).start()
     try:
-        uvicorn.run(create_app(kernel), host=host, port=port, log_level="warning")
+        uvicorn.run(create_app(kernel, auth_token=token), host=host, port=port, log_level="warning")
     finally:
-        try:
-            kernel.paths.port_file.unlink()
-        except OSError:
-            pass
+        for f in (kernel.paths.port_file, kernel.paths.token_file):
+            try:
+                f.unlink()
+            except OSError:
+                pass

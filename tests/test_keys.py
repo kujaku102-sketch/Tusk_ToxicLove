@@ -54,8 +54,8 @@ def test_mask_never_shows_whole_key():
 
 
 def test_setup_cli_prompts_hidden(paths, monkeypatch, capsys):
-    answers = iter(["AIza-secret-9999", ""])
-    monkeypatch.setattr("getpass.getpass", lambda prompt="": next(answers))
+    answers = iter(["AIza-secret-9999"])
+    monkeypatch.setattr("getpass.getpass", lambda prompt="": next(answers, ""))
     assert main(["setup", "--cli"]) == 0
     out = capsys.readouterr().out
     assert "AIza-secret-9999" not in out and "…9999" in out

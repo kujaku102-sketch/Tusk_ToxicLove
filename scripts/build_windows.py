@@ -200,6 +200,12 @@ def main() -> int:
     stage_app.mkdir(parents=True, exist_ok=True)
     if not (REPO / "src" / "vendor" / "monaco" / "vs").is_dir():
         run(sys.executable, "scripts/fetch_monaco.py")
+    # 既存の Monaco 展開先からも日本語・英語以外の nls.messages.*.js を整理して配布サイズを抑える
+    monaco_vs = REPO / "src" / "vendor" / "monaco" / "vs"
+    if monaco_vs.is_dir():
+        for nls in monaco_vs.glob("nls.messages.*.js"):
+            if nls.name != "nls.messages.ja.js":
+                nls.unlink(missing_ok=True)
     gui = cargo(REPO / "src-tauri", "--features", "tauri/custom-protocol")
     shutil.copy2(gui / "tusk-toxiclove.exe", stage_app)
     wv2 = gui / "WebView2Loader.dll"

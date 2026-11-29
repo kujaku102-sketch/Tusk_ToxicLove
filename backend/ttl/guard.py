@@ -12,8 +12,9 @@ Host も 127.0.0.1 / localhost / [::1] 以外は断る（DNS リバインディ�
 
 from __future__ import annotations
 
-from typing import Any, Callable, Iterable
-from urllib.parse import urlsplit
+from typing import Any, Callable, Iterable, Optional
+from urllib.parse import parse_qs, urlsplit
+import hmac
 
 from . import errors
 
@@ -45,12 +46,38 @@ def origin_ok(origin: str | None, host: str, extra: Iterable[str] = ()) -> bool:
 
 
 class OriginGuard:
-    """ASGI ミドルウェア。HTTP も WebSocket も同じ規則で見る。"""
+    """ASGI ミドルウェア。HTTP も WebSocket も同じ規則で Origin・Host・ローカル認証トークンを見る。"""
 
-    def __init__(self, app: Any, extra_origins: Callable[[], Iterable[str]] = lambda: ()):
+    PUBLIC_PREFIXES = ("/api/health", "/gui", "/vendor")
+
+    def __init__(
+        self,
+        app: Any,
+        extra_origins: Callable[[], Iterable[str]] = lambda: (),
+        token_fn: Callable[[], Optional[str]] = lambda: None,
+    ):
         self.app = app
         self.extra_origins = extra_origins
+        self.token_fn = token_fn
         self._logged: set[str] = set()
+
+    @classmethod
+    def _is_public(cls, path: str) -> bool:
+        return path == "/" or any(path == p or path.startswith(p + "/") for p in cls.PUBLIC_PREFIXES)
+
+    @staticmethod
+    def _extract_token(headers: dict[str, str], query_bytes: bytes) -> str:
+        auth = headers.get("authorization", "")
+        if auth.lower().startswith("bearer "):
+            return auth[7:].strip()
+        if headers.get("x-ttl-token"):
+            return headers["x-ttl-token"].strip()
+        if query_bytes:
+            qs = parse_qs(query_bytes.decode("latin-1"))
+            vals = qs.get("token")
+            if vals:
+                return vals[0].strip()
+        return ""
 
     async def __call__(self, scope, receive, send) -> None:
         if scope["type"] not in ("http", "websocket"):
@@ -59,18 +86,38 @@ class OriginGuard:
         headers = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in scope.get("headers", [])}
         host = headers.get("host", "")
         origin = headers.get("origin")
-        if host_ok(host) and origin_ok(origin, host, self.extra_origins() or ()):
-            await self.app(scope, receive, send)
+        if not (host_ok(host) and origin_ok(origin, host, self.extra_origins() or ())):
+            key = f"{host}|{origin}"
+            if key not in self._logged:
+                self._logged.add(key)
+                errors.minor("M261", "server", "origin", origin or "-", f"host={host or '-'}")
+            if scope["type"] == "websocket":
+                await send({"type": "websocket.close", "code": 1008})
+                return
+            body = b'{"ok":false,"error":"M261"}'
+            await send({"type": "http.response.start", "status": 403,
+                        "headers": [(b"content-type", b"application/json"),
+                                    (b"content-length", str(len(body)).encode())]})
+            await send({"type": "http.response.body", "body": body})
             return
-        key = f"{host}|{origin}"
-        if key not in self._logged:
-            self._logged.add(key)
-            errors.minor("M261", "server", "origin", origin or "-", f"host={host or '-'}")
-        if scope["type"] == "websocket":
-            await send({"type": "websocket.close", "code": 1008})
-            return
-        body = b'{"ok":false,"error":"M261"}'
-        await send({"type": "http.response.start", "status": 403,
-                    "headers": [(b"content-type", b"application/json"),
-                                (b"content-length", str(len(body)).encode())]})
-        await send({"type": "http.response.body", "body": body})
+
+        expected = (self.token_fn() or "").strip()
+        path = str(scope.get("path") or "/")
+        if expected and not self._is_public(path):
+            got = self._extract_token(headers, scope.get("query_string") or b"")
+            if not got or not hmac.compare_digest(got, expected):
+                key = f"tok|{path}"
+                if key not in self._logged:
+                    self._logged.add(key)
+                    errors.minor("M262", "server", "auth", path, "missing_or_invalid_token")
+                if scope["type"] == "websocket":
+                    await send({"type": "websocket.close", "code": 1008})
+                    return
+                body = b'{"ok":false,"error":"M262"}'
+                await send({"type": "http.response.start", "status": 401,
+                            "headers": [(b"content-type", b"application/json"),
+                                        (b"content-length", str(len(body)).encode())]})
+                await send({"type": "http.response.body", "body": body})
+                return
+
+        await self.app(scope, receive, send)

@@ -224,9 +224,11 @@ async function renderChars() {
 }
 
 function brand(adapter) {
-  const ad = { gemini: ["g", "G"], anthropic: ["c", "C"] }[adapter] || ["x", String(adapter || "?").slice(0, 1).toUpperCase()];
+  const ad = { gemini: ["g", "G"], anthropic: ["c", "C"], openai_compat: ["o", "O"] }[adapter]
+    || ["x", String(adapter || "?").slice(0, 1).toUpperCase()];
   const b = el("span", "brand-" + ad[0], ad[1]);
-  b.title = adapter === "anthropic" ? "Claude" : adapter === "gemini" ? "Gemini" : String(adapter || "");
+  b.title = adapter === "anthropic" ? "Claude" : adapter === "gemini" ? "Gemini"
+    : adapter === "openai_compat" ? "OpenAI互換" : String(adapter || "");
   return b;
 }
 
@@ -235,7 +237,7 @@ function brand(adapter) {
 const ce = { id: null, models: null };
 const HB_PRESETS = ["clingy", "normal", "shy", "quiet"];
 const HB_WORDS = { clingy: "甘えん坊", normal: "普通", shy: "控えめ", quiet: "静か" };
-const ADAPTER_NAMES = { gemini: "Gemini", anthropic: "Claude" };
+const ADAPTER_NAMES = { gemini: "Gemini", anthropic: "Claude", openai_compat: "OpenAI互換 / ローカル" };
 
 async function openCharEdit(cid) {
   ce.id = cid;
@@ -549,10 +551,17 @@ function flash(node, cls) {
 async function checkOnboardingKeys() {
   try {
     state.keysStatus = await Core.call("keys.status");
+    state.openaiCompat = (await Core.call("settings.get", { key: "adapters.openai_compat" })) || {};
   } catch (_) {
     return;
   }
   renderRoomKeyBanner();
+}
+
+function isLocalOpenaiCompat() {
+  const cfg = state.openaiCompat || {};
+  const u = String(cfg.base_url || "").toLowerCase();
+  return u.startsWith("http://127.0.0.1") || u.startsWith("http://localhost");
 }
 
 function renderRoomKeyBanner() {
@@ -567,11 +576,11 @@ function renderRoomKeyBanner() {
     b.onclick = onClick;
     return b;
   };
-  if (setNames.size === 0) {
+  if (setNames.size === 0 && !isLocalOpenaiCompat()) {
     box.replaceChildren(
       icon("key"),
-      el("span", "grow", "APIキーがまだ設定されていないよ。まず Gemini か Claude のキーを入れてね。"),
-      mkBtn("APIキーを設定", () => openSettings("keys"))
+      el("span", "grow", "APIキーが未設定だよ。Gemini / Claude / OpenAI のキーを入れるか、Ollama 等のローカル LLM を設定してね。"),
+      mkBtn("キー・LLM設定", () => openSettings("keys"))
     );
     box.hidden = false;
     return;
@@ -580,9 +589,12 @@ function renderRoomKeyBanner() {
   if (r && r.kind === "private" && r.members && r.members[0]) {
     const c = state.chars.find((x) => x.character_id === r.members[0]);
     const ad = c ? (c.adapter_chat || c.adapter) : "";
-    const needKey = ad === "gemini" ? "GEMINI_API_KEY" : ad === "anthropic" ? "ANTHROPIC_API_KEY" : "";
+    const oaiEnv = String((state.openaiCompat || {}).api_key_env || "OPENAI_API_KEY");
+    const needKey = ad === "gemini" ? "GEMINI_API_KEY"
+      : ad === "anthropic" ? "ANTHROPIC_API_KEY"
+      : (ad === "openai_compat" && !isLocalOpenaiCompat() ? oaiEnv : "");
     if (needKey && !setNames.has(needKey)) {
-      const label = ad === "anthropic" ? "Claude" : "Gemini";
+      const label = ADAPTER_NAMES[ad] || ad;
       box.replaceChildren(
         icon("alert"),
         el("span", "grow", `${c.display_name} は ${label} を使う設定だけど、${needKey} が未設定だよ。`),
@@ -634,7 +646,56 @@ async function loadKeys() {
     row.append(dot, name, input, ok, del);
     return row;
   }));
+  await loadOpenaiCompatPanel();
   await loadUsagePanel();
+}
+
+const OAI_PRESETS = [
+  ["openai", "OpenAI", "https://api.openai.com/v1", "OPENAI_API_KEY"],
+  ["openrouter", "OpenRouter", "https://openrouter.ai/api/v1", "OPENROUTER_API_KEY"],
+  ["ollama", "Ollama", "http://127.0.0.1:11434/v1", ""],
+  ["lmstudio", "LM Studio", "http://127.0.0.1:1234/v1", ""],
+];
+
+async function loadOpenaiCompatPanel() {
+  const box = $("set-openai");
+  if (!box) return;
+  const cur = (await Core.call("settings.get", { key: "adapters.openai_compat" }).catch(() => null))
+    || { preset: "openai", base_url: "https://api.openai.com/v1", api_key_env: "OPENAI_API_KEY" };
+  state.openaiCompat = cur;
+  const head = el("div", "usage-head");
+  head.append(el("b", null, "OpenAI互換 / ローカル LLM 接続先"), el("small", null, "Ollama や LM Studio は API キー空欄で使えるよ"));
+  const presets = el("div", "oai-presets");
+  const urlIn = el("input");
+  urlIn.type = "text";
+  urlIn.value = cur.base_url || "";
+  urlIn.placeholder = "http://127.0.0.1:11434/v1";
+  const envIn = el("input");
+  envIn.type = "text";
+  envIn.value = cur.api_key_env != null ? cur.api_key_env : "";
+  envIn.placeholder = "キー環境変数名（ローカルは空）";
+  const saveCfg = async (presetName) => {
+    const next = { preset: presetName || cur.preset || "custom", base_url: urlIn.value.trim(), api_key_env: envIn.value.trim() };
+    state.openaiCompat = next;
+    await setKey("adapters.openai_compat", next, box);
+    renderRoomKeyBanner();
+  };
+  for (const [id, lbl, base, keyEnv] of OAI_PRESETS) {
+    const b = el("button", "oai-pre" + (cur.preset === id ? " on" : ""), lbl);
+    b.type = "button";
+    b.onclick = async () => {
+      urlIn.value = base;
+      envIn.value = keyEnv;
+      for (const x of presets.querySelectorAll(".oai-pre")) x.classList.toggle("on", x === b);
+      await saveCfg(id);
+    };
+    presets.append(b);
+  }
+  urlIn.onchange = () => saveCfg("custom");
+  envIn.onchange = () => saveCfg("custom");
+  const row = el("div", "oai-fields");
+  row.append(urlIn, envIn);
+  box.replaceChildren(head, presets, row);
 }
 
 async function loadUsagePanel() {
@@ -1303,6 +1364,24 @@ function setupPanels() {
   $("ni-cancel").onclick = () => showCharForm(null);
   $("form-char").onsubmit = createChar;
   $("form-char-edit").onsubmit = saveCharEdit;
+  if ($("ce-export")) {
+    $("ce-export").onclick = async () => {
+      if (!ce.id) return;
+      $("ce-err").textContent = "";
+      try {
+        const res = await Core.call("character.export", { character_id: ce.id, include_memory: false });
+        const bin = atob(res.data);
+        const bytes = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(new Blob([bytes], { type: "application/zip" }));
+        a.download = res.name || `${ce.id}-share.zip`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+        if (typeof showToast === "function") showToast(`記憶抜き配布ZIPを書き出したよ: ${a.download}`);
+      } catch (e) { $("ce-err").textContent = e.message; }
+    };
+  }
   $("ce-cancel").onclick = () => showCharForm(null);
   $("ce-refresh").onclick = () => fillCharEdit(true);
   $("form-char-edit").elements.chat.onchange = syncBrands;

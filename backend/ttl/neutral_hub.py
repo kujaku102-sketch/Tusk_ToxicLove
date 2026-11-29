@@ -46,7 +46,7 @@ SCOPE_OF = {
     "browser_private": "PRIVATE_CORE",
     "github": "PRIVATE_CORE",
 }
-DEFAULT_MODELS = {"anthropic": "claude-haiku-5-5", "gemini": "gemini-3.5-flash-lite"}
+DEFAULT_MODELS = {"anthropic": "claude-haiku-5-5", "gemini": "gemini-3.5-flash-lite", "openai_compat": "gpt-4o-mini"}
 INBOX_SUFFIXES = (".txt", ".md", ".json", ".eml")
 SABBATH_WHO = {"name": "サバスちゃん", "color": "#ff4da6"}
 
@@ -501,6 +501,8 @@ def pick_adapter(setting: str, environ: Optional[dict[str, str]] = None) -> Opti
         return "anthropic"
     if env.get("GEMINI_API_KEY") or env.get("GOOGLE_API_KEY"):
         return "gemini"
+    if env.get("OPENAI_API_KEY"):
+        return "openai_compat"
     return None
 
 

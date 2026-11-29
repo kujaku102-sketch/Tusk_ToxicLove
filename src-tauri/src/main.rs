@@ -25,6 +25,12 @@ async fn core_port(kernel: tauri::State<'_, kernel::Kernel>, recheck: Option<boo
         .map_err(|e| e.to_string())?
 }
 
+/// ttl-core のローカル認証トークンを返す（runtime/core.token）。
+#[tauri::command]
+fn core_token() -> Option<String> {
+    kernel::read_token()
+}
+
 /// 起動の引数で開く画面（`ttl setup` が `--settings keys` で立てる）。無ければ None。
 #[tauri::command]
 fn start_view() -> Option<serde_json::Value> {
@@ -98,6 +104,7 @@ fn main() {
     #[cfg(feature = "browser")]
     let builder = builder.manage(browser::Browser::new(kernel.clone())).invoke_handler(tauri::generate_handler![
         core_port,
+        core_token,
         start_view,
         pick_folder,
         browser::browser_exec,
@@ -105,7 +112,7 @@ fn main() {
         browser::browser_bar
     ]);
     #[cfg(not(feature = "browser"))]
-    let builder = builder.invoke_handler(tauri::generate_handler![core_port, start_view, pick_folder]);
+    let builder = builder.invoke_handler(tauri::generate_handler![core_port, core_token, start_view, pick_folder]);
     builder
         .setup(|app| {
             let kernel = app.state::<kernel::Kernel>().inner().clone();

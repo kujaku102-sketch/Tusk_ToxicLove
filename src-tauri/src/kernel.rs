@@ -162,6 +162,37 @@ fn sibling_core() -> Option<PathBuf> {
     p.is_file().then_some(p)
 }
 
+/// ttl-core が起動時に書いたローカル認証トークン（runtime/core.token）を読む。無ければ None。
+pub fn read_token() -> Option<String> {
+    let base = if let Ok(home) = std::env::var("TTL_HOME") {
+        PathBuf::from(home)
+    } else {
+        #[cfg(windows)]
+        {
+            let appdata = std::env::var("APPDATA").ok()?;
+            PathBuf::from(appdata).join("Tusk_ToxicLove")
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let home = std::env::var("HOME").ok()?;
+            PathBuf::from(home)
+                .join("Library")
+                .join("Application Support")
+                .join("Tusk_ToxicLove")
+        }
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            let data = std::env::var("XDG_DATA_HOME")
+                .map(PathBuf::from)
+                .unwrap_or_else(|_| PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".local/share"));
+            data.join("Tusk_ToxicLove")
+        }
+    };
+    let raw = std::fs::read_to_string(base.join("runtime").join("core.token")).ok()?;
+    let tok = raw.trim().to_string();
+    if tok.is_empty() { None } else { Some(tok) }
+}
+
 /// `ttl-core: http://127.0.0.1:8765  (ws: /ws)` からポートを取り出す。
 fn parse_port(line: &str) -> Option<u16> {
     let rest = line.trim().strip_prefix("ttl-core: http://127.0.0.1:")?;

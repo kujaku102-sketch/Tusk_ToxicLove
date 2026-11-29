@@ -339,6 +339,7 @@
     <div class="seg" title="アダプタ">
       <label title="Gemini"><input type="radio" name="adapter" value="gemini" checked><span class="brand-g">G</span></label>
       <label title="Claude"><input type="radio" name="adapter" value="anthropic"><span class="brand-c">C</span></label>
+      <label title="OpenAI互換 / Ollama"><input type="radio" name="adapter" value="openai_compat"><span class="brand-o">O</span></label>
     </div>
     <div class="row">
       <input name="first_person" placeholder="一人称" autocomplete="off" class="grow">
@@ -390,6 +391,8 @@
     </div>
     <div class="err" id="ce-err"></div>
     <div class="dlg-btns">
+      <button type="button" id="ce-export" class="plain" title="個人記憶・状態を抜いた配布用 ZIP を書き出す">配布ZIP書き出し</button>
+      <span class="grow"></span>
       <button type="button" id="ce-cancel" class="plain">戻る</button>
       <button type="submit" class="primary">保存</button>
     </div>
@@ -421,6 +424,7 @@
       <div id="set-err" class="set-err" hidden></div>
       <div data-pane="keys">
         <div id="set-keys"></div>
+        <div id="set-openai" class="set-openai"></div>
         <div id="set-usage" class="set-usage"></div>
       </div>
       <div data-pane="general" hidden>
