@@ -53,8 +53,8 @@ def test_falls_back_to_terminal(paths, monkeypatch, capsys):
     """画面もアプリも無い（Headless）時はターミナルで聞く。"""
     monkeypatch.setattr("ttl.cli._running_port", lambda _p: None)
     monkeypatch.setattr(setup_gui, "desktop_app", lambda: None)
-    answers = iter(["AIza-term-7777", ""])
-    monkeypatch.setattr("getpass.getpass", lambda _prompt="": next(answers))
+    answers = iter(["AIza-term-7777"])
+    monkeypatch.setattr("getpass.getpass", lambda _prompt="": next(answers, ""))
     assert main(["setup"]) == 0
     assert "AIza-term-7777" not in capsys.readouterr().out
     assert keys.stored("GEMINI_API_KEY", paths.user_data) == "AIza-term-7777"
