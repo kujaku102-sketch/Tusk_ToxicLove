@@ -40,7 +40,7 @@ class MemorySyncOps:
         return True
 
     async def memory_commit(self, char: Character, message: str, *, skip_state_only: bool = False) -> bool:
-        if not self.memory_git_on(char):
+        if not self.modules.is_enabled("memory_sync") or not self.memory_git_on(char):
             return False
         from .. import memgit
 
@@ -86,6 +86,8 @@ class MemorySyncOps:
         return st
 
     def memory_target(self, scope: str, key: str) -> Optional[dict[str, Any]]:
+        if not self.modules.is_enabled("memory_sync"):
+            return None
         from .. import memtargets
 
         return memtargets.get_target(self.paths.user_data, scope, key)

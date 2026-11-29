@@ -93,6 +93,9 @@ CODES: dict[str, str] = {
     "M371": "hub_crawl_failed",
     # 許可の白リスト（permissions.py）
     "M380": "always_allow_added",
+    # 着脱可能モジュール（module_host.py）
+    "F395": "module_disabled",
+    "M394": "module_lifecycle_failed",
 }
 
 RUN_ID = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:6]

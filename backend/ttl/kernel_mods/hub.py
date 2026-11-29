@@ -44,7 +44,7 @@ class HubOps:
             del rows[:-12]
 
     def hub_enabled(self) -> bool:
-        return bool(self.settings.get("neutral_hub.enabled", True))
+        return self.modules.is_enabled("neutral_hub") and bool(self.settings.get("neutral_hub.enabled", True))
 
     def _sabbath(self, state: str, text: str = "", **extra: Any) -> None:
         from ..neutral_hub import LINES

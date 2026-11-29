@@ -26,6 +26,7 @@ from typing import Any, Callable, Optional
 from . import characters as chars_mod
 from . import actions, context, errors, memory, split_reply, turn_meta
 from .extensions import ExtensionHost
+from .module_host import ModuleHost
 from .adapters import AdapterRegistry, ProviderSession, SessionSpec
 from .characters import Character, CharacterRegistry
 from .paths import Paths
@@ -121,32 +122,19 @@ class Kernel(RoomOps, CharOps, AttachOps, SpeakOps, MemorySyncOps, AutoOps, HubO
         self._mem_pull_tasks: dict[str, asyncio.Future] = {}
         self._mem_pull_noted: dict[str, bool] = {}
         self._limit_noted = ""  # 自動の上限に当たったことを知らせた日
-        from .os_notify import Notifier
-        from .reminders import ReminderStore
-
-        self.notifier = Notifier(self.paths.user_data, self.paths.workspace, self.paths.templates,
-                                 enabled=lambda: bool(self.settings.get("reminders.os_notify", True)))
-        self.reminders = ReminderStore(self.paths.user_data / "reminders.json", self.notifier)
         self._distill_lock = asyncio.Lock()
         self.approvals: dict[str, asyncio.Future] = {}
         self.approval_payloads: dict[str, dict[str, Any]] = {}  # 「常に許可」で白リストに足す中身（payload の always）
-        from .browser import BrowserHub
-
-        self.browser = BrowserHub()  # 内蔵ブラウザの口（窓は GUI の殻が持つ。browser.py）
-        from .changes import ChangeStore
-
-        # AI が書き換えたファイルの控え（発言ごと）。差分を見せて、その発言の分を戻す
-        self.changes = ChangeStore(self.paths.runtime / "changes",
-                                   keep_turns=int(self.settings.get("changes.keep_turns", 300)),
-                                   max_file_bytes=int(self.settings.get("changes.max_file_kb", 2048)) * 1024)
-        from .origins import OriginStore
-
-        # ファイルを作った会話窓（右画面の一覧で、横にルームのアイコンを出す）
-        self.origins = OriginStore(self.paths.runtime / "origins.json")
+        # 着脱可能モジュールが attach() で差し込むハンドル（無効時は None のまま）
+        self.notifier: Any = None
+        self.reminders: Any = None
+        self.browser: Any = None
+        self.changes: Any = None
+        self.origins: Any = None
+        self.mcp: Any = None
+        self._mcp_start: Optional[asyncio.Task] = None
         self.ext = ExtensionHost(self.paths.extensions, [])
-        from .mcp_client import MCPHost
-
-        self.mcp = MCPHost(self.paths.user_data / "mcp.json", enabled_fn=lambda: bool(self.settings.get("mcp.enabled", True)))
+        self.modules = ModuleHost(self)
         self.session_stores: dict[tuple[str, str], context.SessionStore] = {}
         self.last_assembled: dict[tuple[str, str], context.AssembledContext] = {}
         # ルーム履歴のどこまで受け取ったか（ルーム×キャラで1本。雑談⇄作業のセッションをまたいでも同じ位置）
@@ -162,33 +150,18 @@ class Kernel(RoomOps, CharOps, AttachOps, SpeakOps, MemorySyncOps, AutoOps, HubO
         self.rooms.load(list(self.registry))
         self.adapters = AdapterRegistry(self.settings.get("adapters.enabled", []))
         self.ext = ExtensionHost.load(self.paths.extensions, list(self.settings.get("extensions.enabled", [])))
+        self.modules.reload()
 
     async def start(self) -> None:
         if self._clock is None:
-            if self.settings.get("reminders.enabled", True):
-                try:  # 前に頼んだ分で、まだ OS に予約していないものを予約する
-                    await asyncio.to_thread(self.reminders.schedule_missing)
-                except Exception as exc:
-                    errors.minor("M321", "kernel", "reminder_sync", "-", repr(exc))
             self._clock = asyncio.create_task(self._clock_loop())
-            self._sabbath_clock = asyncio.create_task(self._sabbath_loop())
-            # 別の端末で育った記憶を先に取り込む（会話は待たせない。文脈を組む時に間に合っていなければ少しだけ待つ）
-            self._startup_pull = asyncio.create_task(self.memory_pull_startup())
-            # MCP サーバーがあれば裏で接続する（mcp.json が無ければ即終了・0コスト）
-            self._mcp_start = asyncio.create_task(self.mcp.start())
+            await self.modules.start()
 
     async def stop(self) -> None:
         if self._clock:
             self._clock.cancel()
             self._clock = None
-        if self._sabbath_clock:
-            self._sabbath_clock.cancel()
-            self._sabbath_clock = None
-        if self._startup_pull and not self._startup_pull.done():
-            self._startup_pull.cancel()
-        if getattr(self, "_mcp_start", None) and not self._mcp_start.done():
-            self._mcp_start.cancel()
-        await self.mcp.stop()
+        await self.modules.stop()
         for rid in list(self.runs):
             await self.cancel(rid)
         for live in list(self.sessions.values()):
@@ -542,8 +515,9 @@ class Kernel(RoomOps, CharOps, AttachOps, SpeakOps, MemorySyncOps, AutoOps, HubO
         live = self.sessions.get(key)
         if live is not None:
             return live
-        # 文脈を組む前に、別の端末で育った記憶を取り込む（間隔つき、memory.pull_wait_sec だけ待つ）
-        await self.memory_pull(char.character_id, wait=float(self.settings.get("memory.pull_wait_sec", 5)))
+        # 文脈を組む前に、別の端末で育った記憶を取り込む（memory_sync 有効時のみ）
+        if self.modules.is_enabled("memory_sync"):
+            await self.memory_pull(char.character_id, wait=float(self.settings.get("memory.pull_wait_sec", 5)))
         live = self.sessions.get(key)
         if live is not None:
             return live
@@ -623,43 +597,17 @@ class Kernel(RoomOps, CharOps, AttachOps, SpeakOps, MemorySyncOps, AutoOps, HubO
         fut.set_result(bool(approved))
         return True
 
-    # ------------------------------------------------------------------ 時計（見回りは kernel_mods/auto.py・mem_sync.py）
+    # ------------------------------------------------------------------ 時計（コアの放置蒸留だけ常駐。各モジュールの時計は modules/ が持つ）
 
     async def _clock_loop(self) -> None:
-        """メイン時計：リマインダー・蒸留チェック・裏の git・Heartbeat（サバスちゃんは専用クロック _sabbath_loop）。"""
-        last_distill = 0.0
-        last_hb = last_git = time.time()
+        """極小コア時計：放置蒸留チェックのみ。Heartbeat/リマインダー・サバスちゃん・記憶同期は各機能モジュールが独立所有する。"""
         while True:
-            now = time.time()
-            jobs = []
-            if self.settings.get("reminders.enabled", True):
-                jobs.append(("reminder_timer", self.fire_due_reminders))
-            if now - last_distill >= float(self.settings.get("distill.check_interval_sec", 3600)):
-                last_distill = now
-                jobs.append(("distill_timer", self.check_idle_distill))
-            if now - last_git >= float(self.settings.get("memory.git_interval_sec", 600)):
-                last_git = now
-                jobs.append(("memory_git", self.memory_git_tick))
-                jobs.append(("memory_pull", self.memory_pull_tick))
-            if now - last_hb >= float(self.settings.get("heartbeat.tick_sec", 60)):
-                dt, last_hb = now - last_hb, now
-                jobs.append(("heartbeat", lambda dt=dt: self.heartbeat_tick(dt=dt)))
-            for name, job in jobs:
-                try:
-                    await job()
-                except Exception as exc:  # 時計は止めない
-                    errors.minor("M000", "kernel", name, "-", repr(exc))
-            await asyncio.sleep(float(self.settings.get("reminders.check_interval_sec", 20)))
-
-    async def _sabbath_loop(self) -> None:
-        """サバスちゃん専用の独立クロック（Heartbeat / リマインダーとは別系統で自律巡回する）。"""
-        while True:
-            step = max(10.0, float(self.settings.get("neutral_hub.clock_sec", 60) or 60))
-            await asyncio.sleep(step)
             try:
-                await self.hub_tick()
-            except Exception as exc:
-                errors.minor("M371", "neutral_hub", "clock", "-", repr(exc)[:160])
+                await self.check_idle_distill()
+            except Exception as exc:  # 時計は止めない
+                errors.minor("M000", "kernel", "distill_timer", "-", repr(exc))
+            step = max(30.0, float(self.settings.get("distill.check_interval_sec", 3600) or 3600))
+            await asyncio.sleep(step)
 
     # ------------------------------------------------------------------ 配布テンプレート
 
