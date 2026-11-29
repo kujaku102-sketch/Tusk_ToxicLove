@@ -124,14 +124,18 @@ async function saveRoomSettings(ev) {
   ev.preventDefault();
   const r = rs.room;
   const f = $("form-rs").elements;
-  const changes = { purpose: f.purpose.value, talk_screen: rs.screen, workspace: f.workspace.value || "default" };
+  const changes = {
+    purpose: f.purpose.value,
+    talk_screen: rs.screen,
+    workspace: f.workspace.value || "default",
+    split_reply: f.split_reply.value === "" ? null : f.split_reply.value === "on",
+  };
   if (changes.purpose === "custom") changes.model = f.model.value;
   if (r.kind === "group") {
     changes.display_name = f.display_name.value.trim();
     changes.members = [...$("rs-members").querySelectorAll(".mtoggle.on")].map((b) => b.dataset.id);
     changes.order = f.order.value || null;
     changes.a2a = { enabled: f.a2a.checked, max_hops: Number(f.max_hops.value) || 0 };
-    changes.split_reply = f.split_reply.value === "" ? null : f.split_reply.value === "on";
   } else if (talkScreenName(r.talk_screen) === rs.screen) {
     delete changes.talk_screen;
   }
@@ -513,13 +517,23 @@ function setTab(name) {
   if (load) load().catch((e) => console.warn("[TTL]", e));
 }
 
-// 設定をすぐ書く（保存ボタンは置かない）。書けたら一瞬だけ印を出す
+function setErr(msg) {
+  const box = $("set-err");
+  if (!box) return;
+  box.textContent = msg || "";
+  box.hidden = !msg;
+}
+
+// 設定をすぐ書く（保存ボタンは置かない）。書けたら一瞬だけ印を出す。失敗時は見えるエラーを出す
 async function setKey(key, value, node) {
+  setErr("");
   try {
     await Core.call("settings.set", { key, value });
     if (node) flash(node, "ok");
   } catch (e) {
     if (node) { flash(node, "bad"); node.title = e.message; }
+    setErr(`設定を保存できなかった（${key}）: ${e.message}`);
+    if (typeof showToast === "function") showToast(`保存失敗: ${e.message}`, "err");
   }
 }
 
@@ -530,10 +544,65 @@ function flash(node, cls) {
   setTimeout(() => node.classList.remove(cls), 1200);
 }
 
-// --- キー（環境変数。値は画面に返ってこない）
+// --- 初回オンボーディング＆部屋ごとのキー未設定案内
+
+async function checkOnboardingKeys() {
+  try {
+    state.keysStatus = await Core.call("keys.status");
+  } catch (_) {
+    return;
+  }
+  renderRoomKeyBanner();
+}
+
+function renderRoomKeyBanner() {
+  const box = $("setup-banner");
+  if (!box) return;
+  const rows = state.keysStatus || [];
+  if (!rows.length) { box.hidden = true; return; }
+  const setNames = new Set(rows.filter((k) => k.set).map((k) => k.name));
+  const mkBtn = (label, onClick) => {
+    const b = el("button", "sb-act", label);
+    b.type = "button";
+    b.onclick = onClick;
+    return b;
+  };
+  if (setNames.size === 0) {
+    box.replaceChildren(
+      icon("key"),
+      el("span", "grow", "APIキーがまだ設定されていないよ。まず Gemini か Claude のキーを入れてね。"),
+      mkBtn("APIキーを設定", () => openSettings("keys"))
+    );
+    box.hidden = false;
+    return;
+  }
+  const r = roomOf(state.current);
+  if (r && r.kind === "private" && r.members && r.members[0]) {
+    const c = state.chars.find((x) => x.character_id === r.members[0]);
+    const ad = c ? (c.adapter_chat || c.adapter) : "";
+    const needKey = ad === "gemini" ? "GEMINI_API_KEY" : ad === "anthropic" ? "ANTHROPIC_API_KEY" : "";
+    if (needKey && !setNames.has(needKey)) {
+      const label = ad === "anthropic" ? "Claude" : "Gemini";
+      box.replaceChildren(
+        icon("alert"),
+        el("span", "grow", `${c.display_name} は ${label} を使う設定だけど、${needKey} が未設定だよ。`),
+        mkBtn("キー設定", () => openSettings("keys")),
+        mkBtn("モデル変更", () => { openChars().then(() => openCharEdit(c.character_id)); })
+      );
+      box.hidden = false;
+      return;
+    }
+  }
+  box.hidden = true;
+}
+
+// --- キー（環境変数。値は画面に返ってこない）＋使用量ダッシュボード
 
 async function loadKeys() {
+  setErr("");
   const rows = await Core.call("keys.status");
+  state.keysStatus = rows;
+  renderRoomKeyBanner();
   $("set-keys").replaceChildren(...rows.map((k) => {
     const row = el("form", "key-row" + (k.set ? " set" : ""));
     row.title = k.name;
@@ -555,16 +624,72 @@ async function loadKeys() {
     row.onsubmit = async (e) => {
       e.preventDefault();
       if (!input.value.trim()) return;
-      try { await Core.call("keys.set", { name: k.name, value: input.value.trim() }); input.value = ""; await loadKeys(); }
-      catch (err) { flash(row, "bad"); row.title = err.message; }
+      try { await Core.call("keys.set", { name: k.name, value: input.value.trim() }); input.value = ""; await loadKeys(); if (typeof showToast === "function") showToast(`${k.name} を保存したよ`); }
+      catch (err) { flash(row, "bad"); setErr(err.message); }
     };
     del.onclick = async () => {
       try { await Core.call("keys.set", { name: k.name, value: "" }); await loadKeys(); }
-      catch (err) { flash(row, "bad"); row.title = err.message; }
+      catch (err) { flash(row, "bad"); setErr(err.message); }
     };
     row.append(dot, name, input, ok, del);
     return row;
   }));
+  await loadUsagePanel();
+}
+
+async function loadUsagePanel() {
+  const box = $("set-usage");
+  if (!box) return;
+  try {
+    const u = await Core.call("usage.summary", { days: 7 });
+    const fmtN = (n) => Number(n || 0).toLocaleString("ja-JP");
+    const fmtUsd = (v) => `$${Number(v || 0).toFixed(3)}`;
+    const head = el("div", "usage-head");
+    head.append(el("b", null, "トークン使用量・コスト目安"), el("small", null, u.est_note || ""));
+    const cards = el("div", "usage-cards");
+    const mkCard = (title, b) => {
+      const c = el("div", "usage-card");
+      c.append(
+        el("div", "uc-lbl", title),
+        el("div", "uc-val", `${fmtN(b.total)} tok`),
+        el("div", "uc-sub", `${fmtUsd(b.est_usd)} · キャッシュ ${b.cache_pct}% · ${b.calls}回`)
+      );
+      return c;
+    };
+    cards.append(mkCard(`今日（${u.date}）`, u.today), mkCard(`直近 ${u.days} 日`, u.period));
+
+    const limRow = el("div", "usage-limits");
+    const mkLim = (lbl, key, val) => {
+      const wrap = el("label", "ul-field");
+      wrap.append(el("span", null, lbl));
+      const inp = el("input");
+      inp.type = "number";
+      inp.min = "0";
+      inp.step = "100000";
+      inp.value = String(val || 0);
+      inp.title = "0 で上限なし";
+      inp.onchange = () => setKey(`limits.${key}`, Math.max(0, Number(inp.value) || 0), wrap);
+      wrap.append(inp, el("small", null, "tok/日 (0=無制限)"));
+      return wrap;
+    };
+    limRow.append(
+      mkLim("自律動作上限", "auto_daily_tokens", u.limits.auto_daily_tokens),
+      mkLim("全体上限", "daily_tokens", u.limits.daily_tokens)
+    );
+
+    const list = el("ul", "usage-list");
+    for (const r of (u.by_char || []).slice(0, 6)) {
+      const li = el("li");
+      li.append(
+        el("span", "ul-who", `${r.who} · ${r.model}`),
+        el("span", "ul-num", `${fmtN(r.total)} tok (${r.cache_pct}% cache / ${fmtUsd(r.est_usd)})`)
+      );
+      list.append(li);
+    }
+    box.replaceChildren(head, cards, limRow, ...(list.childElementCount ? [list] : []));
+  } catch (e) {
+    box.replaceChildren(el("div", "ce-note", `使用量を読み込めなかった: ${e.message}`));
+  }
 }
 
 // --- 部屋の既定（ルームで上書きしていない時に使う）
@@ -620,9 +745,17 @@ async function loadGeneral() {
     setKey("neutral_hub.feeds", feeds, $("g-hub-feeds"));
   };
   if ($("g-hub-urls")) {
-    $("g-hub-urls").value = (hub.browser_urls || []).map((x) => (typeof x === "string" ? x : (x && x.url) || "")).filter(Boolean).join("\n");
+    $("g-hub-urls").value = (hub.browser_urls || []).map((x) => {
+      if (typeof x === "string") return x;
+      if (x && x.url) return (x.private ? "private " : "") + x.url;
+      return "";
+    }).filter(Boolean).join("\n");
     $("g-hub-urls").onchange = () => {
-      const urls = $("g-hub-urls").value.split(/\s+/).map((u) => u.trim()).filter((u) => /^https?:\/\//.test(u));
+      const urls = $("g-hub-urls").value.split("\n").map((line) => line.trim()).filter(Boolean).map((line) => {
+        const m = /^(?:private|ログイン)\s+(https?:\/\/\S+)/i.exec(line);
+        if (m) return { url: m[1], private: true };
+        return /^https?:\/\/\S+/.test(line) ? line.split(/\s+/)[0] : null;
+      }).filter(Boolean);
       setKey("neutral_hub.browser_urls", urls, $("g-hub-urls"));
     };
   }
@@ -696,6 +829,8 @@ async function syncDevMark() {
 // --- ワークスペース
 
 async function loadWs() {
+  const pickBtn = $("btn-ws-pick");
+  if (pickBtn) pickBtn.hidden = !Core.inTauri();
   const roots = await Core.call("workspace.roots");
   $("ws-list").replaceChildren(...Object.entries(roots).map(([n, p]) => {
     const li = el("li");
@@ -1189,6 +1324,20 @@ function setupPanels() {
   $("dlg-settings").addEventListener("close", endPreview);
   for (const b of document.querySelectorAll(".set-tabs [data-set]")) b.onclick = () => setTab(b.dataset.set);
   $("form-ws").onsubmit = addWs;
+  if ($("btn-ws-pick")) {
+    $("btn-ws-pick").onclick = async () => {
+      try {
+        const picked = await window.__TAURI__.core.invoke("pick_folder");
+        if (!picked) return;
+        const f = $("form-ws").elements;
+        f.path.value = picked;
+        if (!f.name.value.trim()) {
+          const base = picked.split(/[\\/]/).filter(Boolean).pop() || "proj";
+          f.name.value = base.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 24) || "proj";
+        }
+      } catch (e) { setErr(String(e)); }
+    };
+  }
   $("ts-save").onclick = saveScreen;
   $("ts-reset").onclick = () => editScreen(tse.creating ? tse.name : tse.name, tse.creating);
   $("ts-dup").onclick = () => { editScreen(tse.name || "vanilla", true); $("ts-newname").value = ""; $("ts-newname").focus(); };

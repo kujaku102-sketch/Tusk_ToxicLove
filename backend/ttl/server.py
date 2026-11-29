@@ -45,6 +45,12 @@ async def dispatch(kernel: Kernel, cmd: str, args: dict[str, Any]) -> Any:
         return {"accepted": True}
     if cmd == "room.history":
         return kernel.rooms.page(args["room_id"], args.get("before"), int(args.get("limit", 50)))
+    if cmd == "room.search":
+        return await asyncio.to_thread(
+            kernel.rooms.search, args["room_id"], str(args.get("query") or ""), int(args.get("limit") or 40)
+        )
+    if cmd == "room.rewind":
+        return await kernel.rewind_room(args["room_id"], regenerate=bool(args.get("regenerate")))
     if cmd == "room.cancel":
         return {"cancelled": await kernel.cancel(args["room_id"])}
     if cmd == "room.create":
@@ -316,6 +322,15 @@ async def dispatch(kernel: Kernel, cmd: str, args: dict[str, Any]) -> Any:
 
         return [{"name": n, "label": label, "set": bool(os.environ.get(n)), "hint": keys.mask(os.environ.get(n))}
                 for n, label in keys.KEYS]
+    if cmd == "usage.summary":
+        from . import usage_log
+
+        return await asyncio.to_thread(
+            usage_log.summary_json,
+            kernel.paths.cache_log,
+            days=int(args.get("days") or 7),
+            limits=dict(kernel.settings.get("limits") or {}),
+        )
     if cmd == "gui.open":
         # ttl setup などから「画面でここを開いて」。開いている画面の数を返す（0 ならアプリを立てる側へ）
         view = {"view": str(args.get("view") or "settings"), "tab": str(args.get("tab") or "keys")}

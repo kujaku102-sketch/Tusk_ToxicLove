@@ -31,13 +31,13 @@ def config(settings: Any) -> dict[str, Any]:
 
 
 def enabled(settings: Any, char_id: str, room: Any, kind: str = "chat") -> bool:
-    """この発言を吹き出しに分けるか。部屋で決めてあればそれ、無ければキャラ、無ければ全体。"""
-    if kind == "work":
-        return False
+    """この発言を吹き出しに分けるか。部屋で明示設定があれば最優先。無ければ個チャは work でもキャラ・全体設定に従い、グループは work 時は分けない。"""
     cfg = config(settings)
     over = getattr(room, "split_reply", None)
     if over is not None:
         return bool(over)
+    if kind == "work" and getattr(room, "kind", "") != "private":
+        return False
     if char_id in set(cfg.get("off_characters") or []):
         return False
     return bool(cfg.get("enabled", True))

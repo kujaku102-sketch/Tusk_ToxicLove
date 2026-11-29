@@ -247,7 +247,36 @@ class SpeakOps:
                 else:
                     steps += 1
                     used_tools.extend(c.name for c in calls)
-                    results = [await toolbox.run(c) for c in calls]
+                    results = []
+                    for c in calls:
+                        raw_b = str(
+                            (c.args or {}).get("path")
+                            or (c.args or {}).get("command")
+                            or (c.args or {}).get("query")
+                            or (c.args or {}).get("url")
+                            or (c.args or {}).get("glob")
+                            or ""
+                        ).strip()
+                        brief = raw_b.splitlines()[0][:60] if raw_b else ""
+                        self.emit("tool.status", {
+                            "room_id": room.room_id,
+                            "turn_id": turn_id,
+                            "speaker": char.character_id,
+                            "tool": c.name,
+                            "state": "start",
+                            "detail": brief,
+                        })
+                        r_one = await toolbox.run(c)
+                        results.append(r_one)
+                        self.emit("tool.status", {
+                            "room_id": room.room_id,
+                            "turn_id": turn_id,
+                            "speaker": char.character_id,
+                            "tool": c.name,
+                            "state": "end",
+                            "is_error": bool(r_one.is_error),
+                            "detail": brief,
+                        })
                     if toolbox.used_write_tool and room.purpose == "custom" and room.model == "auto":
                         self.work_sticky[room.room_id] = True
                 if split_on:

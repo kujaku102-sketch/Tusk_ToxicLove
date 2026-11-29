@@ -176,3 +176,14 @@ function talkScreenName(value) {
   if (name.endsWith(".css")) name = name.slice(0, -4);
   return name || "vanilla";
 }
+
+let _toastTimer = null;
+function showToast(msg, kind) {
+  const box = $("toast");
+  if (!box || !msg) return;
+  box.textContent = String(msg);
+  box.className = "toast" + (kind ? " " + kind : "");
+  box.hidden = false;
+  clearTimeout(_toastTimer);
+  _toastTimer = setTimeout(() => { box.hidden = true; }, kind === "err" ? 4200 : 2200);
+}

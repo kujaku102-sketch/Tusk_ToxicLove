@@ -57,6 +57,46 @@ class RoomOps:
             self.emit("room.deleted", {"room_id": room_id})
         return ok
 
+    async def rewind_room(self, room_id: str, *, regenerate: bool = False) -> dict[str, Any]:
+        """直前ターンを巻き戻し（regenerate=True なら直前ユーザー発言を再送して再生成する）。"""
+        room = self.rooms.get(room_id)
+        if room is None:
+            raise errors.TTLError("F280", "router", "rewind", f"room_not_found:{room_id}")
+        await self.cancel(room_id)
+        res = self.rooms.rewind_last_turn(room_id, pop_user=bool(regenerate))
+        removed = res.get("removed") or []
+        last_user = res.get("last_user")
+        removed_tids = [str(m["turn_id"]) for m in removed if m.get("turn_id")]
+        had_changes = any(bool(self.changes.load(tid)) for tid in removed_tids)
+        # セッションと既読位置を巻き戻し後に揃える
+        cur_count = self.rooms.count(room_id)
+        for key in [k for k in self.sessions if k[0] == room_id]:
+            try:
+                await self.sessions.pop(key).session.close()
+            except Exception:
+                pass
+        for key in [k for k in list(self.session_stores) if k[0] == room_id]:
+            st = self.session_stores.get(key)
+            if st is not None:
+                st.clear()
+        for key in [k for k in list(self.seen) if k[0] == room_id]:
+            self.seen[key] = min(self.seen[key], cur_count)
+        self.emit("room.rewound", {
+            "room_id": room_id,
+            "removed_ids": [m.get("id") for m in removed if m.get("id")],
+            "removed_turn_ids": removed_tids,
+            "had_changes": had_changes,
+            "regenerating": bool(regenerate and last_user),
+        })
+        if regenerate and last_user and str(last_user.get("text") or "").strip():
+            await self.post(room_id, str(last_user["text"]))
+        return {
+            "removed": len(removed),
+            "removed_turn_ids": removed_tids,
+            "had_changes": had_changes,
+            "regenerated": bool(regenerate and last_user),
+        }
+
     def focus_room(self, room_id: str) -> dict[str, Any]:
         """ユーザーが表示ルームを切り替えた。立ち絵の出し入れ用に表面ログへ room_change を書く（05 §3）。"""
         room = self.rooms.get(room_id)

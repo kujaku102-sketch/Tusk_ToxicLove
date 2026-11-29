@@ -126,12 +126,21 @@
       </div>
       <button id="btn-model" class="model-chip" hidden></button>
       <div id="emo" class="emo-strip"></div>
+      <button id="btn-chat-search" class="icon" title="会話を検索（Ctrl+F）"><svg class="ic"><use href="#i-search"/></svg></button>
       <button id="btn-portrait" class="icon" hidden title="立ち絵"><svg class="ic"><use href="#i-image"/></svg></button>
       <button id="btn-reminders" class="icon bell" hidden title="リマインダー"><svg class="ic"><use href="#i-bell"/></svg><b id="reminder-count"></b></button>
       <button id="btn-distill" class="icon" hidden title="蒸留"><svg class="ic"><use href="#i-moon"/></svg></button>
       <button id="btn-room-settings" class="icon" title="ルーム設定"><svg class="ic"><use href="#i-sliders"/></svg></button>
       <button id="btn-side" class="icon" title="右画面"><svg class="ic"><use href="#i-side"/></svg></button>
     </header>
+    <div id="setup-banner" class="setup-banner" hidden></div>
+    <div id="chat-search-bar" class="chat-search-bar" hidden>
+      <svg class="ic"><use href="#i-search"/></svg>
+      <input id="chat-search-in" type="search" placeholder="このルームの履歴を検索…" autocomplete="off">
+      <span id="chat-search-cnt" class="cs-cnt"></span>
+      <button id="chat-search-close" type="button" class="icon xs" title="閉じる"><svg class="ic"><use href="#i-x"/></svg></button>
+      <div id="chat-search-hits" class="cs-hits" hidden></div>
+    </div>
     <section id="talk-list" class="talk-list"></section>
     <div id="portrait-layer" class="portrait-layer" hidden aria-hidden="true"><img id="portrait-img" alt=""></div>
     <div id="reminder-pop" class="pop" hidden></div>
@@ -297,8 +306,8 @@
       <label class="switch" title="キャラ同士の掛け合い"><input type="checkbox" name="a2a"><span><svg class="ic"><use href="#i-link"/></svg></span></label>
       <label class="num" title="掛け合いの上限"><input type="number" name="max_hops" min="0" max="20"></label>
     </div>
-    <div class="row group-only">
-      <div class="seg grow" title="返事の吹き出し">
+    <div class="row">
+      <div class="seg grow" title="返事の吹き出し（短く連投）">
         <label title="キャラのまま"><input type="radio" name="split_reply" value=""><span>—</span></label>
         <label title="短く連投"><input type="radio" name="split_reply" value="on"><span><svg class="ic"><use href="#i-renpo"/></svg></span></label>
         <label title="1つにまとめる"><input type="radio" name="split_reply" value="off"><span><svg class="ic"><use href="#i-chat"/></svg></span></label>
@@ -397,19 +406,23 @@
 <dialog id="dlg-settings" class="wide tall">
   <div class="set-wrap">
     <nav class="set-tabs">
-      <button data-set="keys" class="active" title="API キー"><svg class="ic"><use href="#i-key"/></svg></button>
-      <button data-set="general" title="部屋の既定"><svg class="ic"><use href="#i-sliders"/></svg></button>
-      <button data-set="cmd" title="コマンド実行"><svg class="ic"><use href="#i-terminal"/></svg></button>
-      <button data-set="ws" title="ワークスペース"><svg class="ic"><use href="#i-folder"/></svg></button>
-      <button data-set="memory" title="同期先"><svg class="ic"><use href="#i-cloud"/></svg></button>
-      <button data-set="ext" title="拡張機能"><svg class="ic"><use href="#i-puzzle"/></svg></button>
-      <button data-set="screens" title="トーク画面"><svg class="ic"><use href="#i-palette"/></svg></button>
-      <button data-set="icons" title="アイコン"><svg class="ic"><use href="#i-shapes"/></svg></button>
+      <button data-set="keys" class="active" title="API キー・使用量"><svg class="ic"><use href="#i-key"/></svg><small>キー</small></button>
+      <button data-set="general" title="部屋の既定・Heartbeat・サバスちゃん"><svg class="ic"><use href="#i-sliders"/></svg><small>一般</small></button>
+      <button data-set="cmd" title="コマンド実行・権限"><svg class="ic"><use href="#i-terminal"/></svg><small>権限</small></button>
+      <button data-set="ws" title="ワークスペース"><svg class="ic"><use href="#i-folder"/></svg><small>場所</small></button>
+      <button data-set="memory" title="記憶の同期先"><svg class="ic"><use href="#i-cloud"/></svg><small>同期</small></button>
+      <button data-set="ext" title="拡張機能"><svg class="ic"><use href="#i-puzzle"/></svg><small>拡張</small></button>
+      <button data-set="screens" title="トーク画面・配色"><svg class="ic"><use href="#i-palette"/></svg><small>画面</small></button>
+      <button data-set="icons" title="UI アイコン"><svg class="ic"><use href="#i-shapes"/></svg><small>アイコン</small></button>
       <span class="grow"></span>
       <button id="set-close" title="閉じる"><svg class="ic"><use href="#i-x"/></svg></button>
     </nav>
     <section class="set-body">
-      <div data-pane="keys" id="set-keys"></div>
+      <div id="set-err" class="set-err" hidden></div>
+      <div data-pane="keys">
+        <div id="set-keys"></div>
+        <div id="set-usage" class="set-usage"></div>
+      </div>
       <div data-pane="general" hidden>
         <div class="row">
           <div class="seg grow" title="発言の順番">
@@ -463,6 +476,7 @@
         <form id="form-ws" class="row">
           <input name="name" required placeholder="名前" pattern="[A-Za-z0-9_\-]+" class="narrow" autocomplete="off">
           <input name="path" required placeholder="フォルダの絶対パス" class="grow" autocomplete="off">
+          <button type="button" id="btn-ws-pick" class="icon" hidden title="フォルダを選ぶ"><svg class="ic"><use href="#i-folder"/></svg></button>
           <button class="icon" title="足す"><svg class="ic"><use href="#i-plus"/></svg></button>
         </form>
       </div>
@@ -588,6 +602,8 @@
     <button data-answer="save" class="primary">保存</button>
   </div>
 </dialog>
+
+<div id="toast" class="toast" hidden></div>
 
 <script src="js/util.js"></script>
 <script src="js/core.js"></script>

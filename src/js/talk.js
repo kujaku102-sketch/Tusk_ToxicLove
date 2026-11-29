@@ -82,6 +82,8 @@ async function selectRoom(roomId) {
   renderRooms();
   renderBusy();
   store("room", roomId);
+  if (typeof closeChatSearch === "function") closeChatSearch();
+  if (typeof renderRoomKeyBanner === "function") renderRoomKeyBanner();
   await renderHistory();
   renderSurface();
   if (typeof refreshBondIfOpen === "function") refreshBondIfOpen();
@@ -199,11 +201,42 @@ function sysLine(ic, text, cls) {
   return line;
 }
 
+function msgActions(rawText, isChar) {
+  const bar = el("div", "msg-acts");
+  const cp = el("button", "icon xs");
+  cp.type = "button";
+  cp.title = "本文をコピー";
+  cp.append(icon("copy"));
+  cp.onclick = (e) => {
+    e.stopPropagation();
+    try { navigator.clipboard.writeText(String(rawText || "")); } catch (_) { /* 権限なし */ }
+    if (typeof showToast === "function") showToast("コピーしたよ");
+  };
+  bar.append(cp);
+  if (isChar) {
+    const reg = el("button", "icon xs act-last");
+    reg.type = "button";
+    reg.title = "直前ターンを再生成";
+    reg.append(icon("refresh"));
+    reg.onclick = (e) => { e.stopPropagation(); rewindLastTurn(true); };
+    const undo = el("button", "icon xs act-last");
+    undo.type = "button";
+    undo.title = "この返事を取り消す";
+    undo.append(icon("undo"));
+    undo.onclick = (e) => { e.stopPropagation(); rewindLastTurn(false); };
+    bar.append(reg, undo);
+  }
+  return bar;
+}
+
 function historyRow(m) {
   if (m.kind === "heartbeat") return null;  // 自発発話のきっかけ（ping）は見せない。キャラの返事だけ出す
   if (m.kind === "user") {
     const { body, atts } = splitAttachments(m.text);
-    return userRow(body, atts, m.ts);
+    const row = userRow(body, atts, m.ts);
+    const col = row.querySelector(".col");
+    if (col && body) col.append(msgActions(body, false));
+    return row;
   }
   if (m.kind === "char") {
     const { row, col } = msgRow(m.speaker, m.name || charName(m.speaker), "char" + (m.interrupted ? " cut" : ""));
@@ -221,19 +254,27 @@ function historyRow(m) {
     for (const a of atts) col.append(speechAttachment(a));
     if (m.interrupted) col.append(cutMark());
     stamp(col, m.ts);
+    col.append(msgActions(text, true));
     return row;
   }
   return sysLine(null, m.text);
 }
 
 // 今描いてあるルームと、描いた発言の id。turn.end では増えた分だけ足す（全部描き直さない）
-const shown = { room: null, ids: new Set(), seq: 0 };
-const HIST_MAX_ROWS = 200;
+const shown = { room: null, ids: new Set(), seq: 0, oldestId: null, hasMore: false, loadingOlder: false };
+const HIST_MAX_ROWS = 500;
 
 function rowOf(m) {
   const node = historyRow(m);
   if (node) { node.dataset.id = m.id; node.dataset.ts = m.ts || 0; }
   return node;
+}
+
+function makeOlderBtn() {
+  const b = el("button", "load-older", "もっと前の履歴を読む");
+  b.type = "button";
+  b.onclick = () => loadOlderHistory();
+  return b;
 }
 
 async function renderHistory() {
@@ -248,14 +289,199 @@ async function renderHistory() {
     const i = rows.findIndex((r) => r.ts > mk.ts);
     rows.splice(i < 0 ? rows.length : i, 0, mk);
   }
-  list.replaceChildren(...rows.map((r) => r.node));
+  const nodes = rows.map((r) => r.node);
   shown.room = roomId;
   shown.ids = new Set(items.map((m) => m.id));
+  shown.oldestId = items.length ? items[0].id : null;
+  shown.hasMore = items.length >= 100;
+  shown.loadingOlder = false;
+  if (shown.hasMore) nodes.unshift(makeOlderBtn());
+  list.replaceChildren(...nodes);
   // 生成中の発言は履歴にまだ無いので、生きている吹き出しを後ろに付け直す
   for (const t of state.live.values()) if (t.room_id === roomId) list.append(t.el);
   scrollDown(true);
   decorateChanges(roomId, list);
 }
+
+async function loadOlderHistory() {
+  const roomId = state.current;
+  if (!roomId || !shown.hasMore || shown.loadingOlder || !shown.oldestId) return false;
+  shown.loadingOlder = true;
+  const list = $("talk-list");
+  const btn = list.querySelector(".load-older");
+  if (btn) { btn.disabled = true; btn.textContent = "読み込み中…"; }
+  try {
+    const items = await Core.call("room.history", { room_id: roomId, before: shown.oldestId, limit: 80 });
+    if (roomId !== state.current) return false;
+    if (btn) btn.remove();
+    if (!items.length) {
+      shown.hasMore = false;
+      return false;
+    }
+    const prevH = list.scrollHeight;
+    const prevTop = list.scrollTop;
+    const freshNodes = [];
+    for (const m of items) {
+      if (shown.ids.has(m.id)) continue;
+      shown.ids.add(m.id);
+      const n = rowOf(m);
+      if (n) freshNodes.push(n);
+    }
+    shown.oldestId = items[0].id;
+    shown.hasMore = items.length >= 80;
+    const frag = document.createDocumentFragment();
+    if (shown.hasMore) frag.append(makeOlderBtn());
+    for (const n of freshNodes) frag.append(n);
+    list.prepend(frag);
+    list.scrollTop = prevTop + (list.scrollHeight - prevH);
+    if (freshNodes.length) decorateChanges(roomId, list, freshNodes);
+    return freshNodes.length > 0;
+  } catch (e) {
+    if (btn) { btn.disabled = false; btn.textContent = "もっと前の履歴を読む"; }
+    if (typeof showToast === "function") showToast(e.message, "err");
+    return false;
+  } finally {
+    shown.loadingOlder = false;
+  }
+}
+
+async function rewindLastTurn(regenerate) {
+  const roomId = state.current;
+  if (!roomId || !Core.ws) return;
+  try {
+    const res = await Core.call("room.rewind", { room_id: roomId, regenerate: !!regenerate });
+    if (res.had_changes && typeof showToast === "function") {
+      showToast("巻き戻したよ（ファイル変更がある時は右上の変更履歴から元に戻せるよ）");
+    } else if (typeof showToast === "function") {
+      showToast(regenerate ? "直前ターンを再生成中…" : "直前の返事を取り消したよ");
+    }
+    if (!regenerate) await renderHistory();
+  } catch (e) {
+    if (typeof showToast === "function") showToast(e.message, "err");
+  }
+}
+
+// ------------------------------------------------------------ ツール実行ステータス・履歴検索
+
+function onToolStatus(d) {
+  const t = state.live.get(d.turn_id);
+  if (!t) return;
+  let pill = t.col.querySelector(".tool-pill");
+  if (d.state === "start") {
+    if (!pill) {
+      pill = el("div", "tool-pill");
+      t.dots.after(pill);
+    }
+    const label = d.detail ? `${d.tool}: ${d.detail}` : d.tool;
+    pill.replaceChildren(icon("work"), el("span", null, `${label} 実行中…`));
+    if (d.room_id === state.current) scrollDown();
+  } else if (d.state === "end" && pill) {
+    pill.remove();
+  }
+}
+
+let _csTimer = null;
+function openChatSearch() {
+  const bar = $("chat-search-bar");
+  if (!bar) return;
+  bar.hidden = false;
+  const inp = $("chat-search-in");
+  inp.focus();
+  inp.select();
+}
+
+function closeChatSearch() {
+  const bar = $("chat-search-bar");
+  if (!bar) return;
+  bar.hidden = true;
+  const hits = $("chat-search-hits");
+  if (hits) { hits.hidden = true; hits.replaceChildren(); }
+  if ($("chat-search-cnt")) $("chat-search-cnt").textContent = "";
+}
+
+async function jumpToMessage(id) {
+  const list = $("talk-list");
+  let target = list.querySelector(`.msg[data-id="${CSS.escape(String(id))}"]`);
+  for (let tries = 0; !target && shown.hasMore && tries < 6; tries++) {
+    const ok = await loadOlderHistory();
+    if (!ok) break;
+    target = list.querySelector(`.msg[data-id="${CSS.escape(String(id))}"]`);
+  }
+  if (!target) {
+    if (typeof showToast === "function") showToast("古い履歴まで読み込めなかったよ", "err");
+    return;
+  }
+  target.scrollIntoView({ behavior: "smooth", block: "center" });
+  target.classList.remove("msg-flash");
+  void target.offsetWidth;
+  target.classList.add("msg-flash");
+  const hits = $("chat-search-hits");
+  if (hits) hits.hidden = true;
+}
+
+async function runChatSearch() {
+  const q = ($("chat-search-in").value || "").trim();
+  const hitsBox = $("chat-search-hits");
+  const cnt = $("chat-search-cnt");
+  if (!q || !state.current) {
+    hitsBox.hidden = true;
+    hitsBox.replaceChildren();
+    cnt.textContent = "";
+    return;
+  }
+  try {
+    const hits = await Core.call("room.search", { room_id: state.current, query: q, limit: 30 });
+    cnt.textContent = `${hits.length}件`;
+    if (!hits.length) {
+      hitsBox.replaceChildren(el("div", "cs-empty", "見つからなかったよ"));
+    } else {
+      hitsBox.replaceChildren(...hits.map((h) => {
+        const b = el("button", "cs-hit");
+        b.type = "button";
+        b.append(el("b", null, h.kind === "user" ? "自分" : (h.name || charName(h.speaker))),
+          el("span", "cs-ts", fmtTime(h.ts)),
+          el("span", "cs-snip", h.snippet));
+        b.onclick = () => jumpToMessage(h.id);
+        return b;
+      }));
+    }
+    hitsBox.hidden = false;
+  } catch (e) {
+    cnt.textContent = "";
+    if (typeof showToast === "function") showToast(e.message, "err");
+  }
+}
+
+(function setupChatUx() {
+  const btn = $("btn-chat-search");
+  if (btn) btn.onclick = () => ($("chat-search-bar").hidden ? openChatSearch() : closeChatSearch());
+  const cls = $("chat-search-close");
+  if (cls) cls.onclick = closeChatSearch;
+  const inp = $("chat-search-in");
+  if (inp) {
+    inp.addEventListener("input", () => {
+      clearTimeout(_csTimer);
+      _csTimer = setTimeout(runChatSearch, 200);
+    });
+    inp.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") { e.preventDefault(); closeChatSearch(); $("text").focus(); }
+      else if (e.key === "Enter") { e.preventDefault(); runChatSearch(); }
+    });
+  }
+  const list = $("talk-list");
+  if (list) {
+    list.addEventListener("scroll", () => {
+      if (list.scrollTop < 40 && shown.hasMore && !shown.loadingOlder) loadOlderHistory();
+    }, { passive: true });
+  }
+  window.addEventListener("keydown", (e) => {
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "f") {
+      if (e.target && e.target.closest && e.target.closest("#editor, dialog")) return;
+      e.preventDefault();
+      openChatSearch();
+    }
+  });
+})();
 
 // ts の順に、生きている吹き出しより前へ差し込む
 function placeRow(list, node, ts) {

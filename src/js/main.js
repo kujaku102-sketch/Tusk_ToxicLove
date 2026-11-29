@@ -64,6 +64,7 @@ Core.onOpen = async () => {
     refreshSyncBtn();
     refreshSabbath(true);
     syncDevMark();
+    if (typeof checkOnboardingKeys === "function") checkOnboardingKeys();
     openView(await startView());
   } catch (e) {
     console.warn("[TTL] 起動に失敗:", e);
@@ -186,6 +187,12 @@ Core.onEvent = (ev, d) => {
     refreshSyncBtn();
   } else if (ev === "ui_icons.changed") {
     applyUiIcons();
+  } else if (ev === "tool.status") {
+    if (typeof onToolStatus === "function") onToolStatus(d);
+    return;
+  } else if (ev === "room.rewound") {
+    if (rid === state.current) renderHistory();
+    refreshRooms();
   } else if (ev === "room.updated" || ev === "room.deleted") {
     refreshRooms().then(() => {
       if (!roomOf(state.current) && state.rooms[0]) selectRoom(state.rooms[0].room_id);

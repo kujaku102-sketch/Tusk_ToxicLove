@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Optional
 
 KEYS: list[tuple[str, str]] = [
-    ("GEMINI_API_KEY", "Gemini（いろは）"),
+    ("GEMINI_API_KEY", "Gemini"),
     ("ANTHROPIC_API_KEY", "Claude"),
 ]
 KEY_NAMES = {name for name, _ in KEYS}

@@ -27,7 +27,7 @@ ORDERS = ("member_order", "random", "mentioned_first")
 # room.update で変えられる項目。個チャは名前とメンバーを変えない（キャラの個室なので）
 GROUP_FIELDS = ("display_name", "members", "purpose", "model", "order", "a2a", "talk_screen", "workspace", "icon",
                 "split_reply")
-PRIVATE_FIELDS = ("purpose", "model", "order", "talk_screen", "workspace")
+PRIVATE_FIELDS = ("purpose", "model", "order", "talk_screen", "workspace", "split_reply")
 HISTORY_KEEP = 500
 
 
@@ -317,12 +317,97 @@ class RoomStore:
             fh.write(json.dumps(msg, ensure_ascii=False) + "\n")
         return msg
 
+    def _read_all_file(self, room_id: str) -> list[dict[str, Any]]:
+        """ファイル上の全履歴を読む（過去ログ遡り・全文検索用）。"""
+        p = self._path(room_id)
+        if not p.exists():
+            return []
+        items: list[dict[str, Any]] = []
+        for line in p.read_text(encoding="utf-8", errors="replace").splitlines():
+            try:
+                msg = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(msg, dict) and msg.get("kind") == "char" and isinstance(msg.get("text"), str):
+                msg["text"] = turn_meta.scrub(msg["text"])
+            if isinstance(msg, dict):
+                items.append(msg)
+        return items
+
     def page(self, room_id: str, before: Optional[str] = None, limit: int = 50) -> list[dict[str, Any]]:
+        limit = max(1, min(int(limit or 50), 200))
         hist = self.history(room_id)
-        end = len(hist)
-        if before:
-            for i, m in enumerate(hist):
-                if m["id"] == before:
-                    end = i
-                    break
-        return hist[max(0, end - limit) : end]
+        if not before:
+            return hist[max(0, len(hist) - limit) : len(hist)]
+        for i, m in enumerate(hist):
+            if m.get("id") == before:
+                if i >= limit or self._dropped.get(room_id, 0) == 0:
+                    return hist[max(0, i - limit) : i]
+                break
+        # メモリ窓より古い履歴を要求された時は JSONL 全体から遡る
+        full = self._read_all_file(room_id)
+        end = len(full)
+        for i, m in enumerate(full):
+            if m.get("id") == before:
+                end = i
+                break
+        return full[max(0, end - limit) : end]
+
+    def search(self, room_id: str, query: str, limit: int = 40) -> list[dict[str, Any]]:
+        """ルームの全履歴（JSONL）からキーワード一致を新しい順で返す。"""
+        q = str(query or "").strip().lower()
+        if not q:
+            return []
+        limit = max(1, min(int(limit or 40), 100))
+        full = self._read_all_file(room_id)
+        hits: list[dict[str, Any]] = []
+        for m in reversed(full):
+            if m.get("kind") == "heartbeat":
+                continue
+            text = str(m.get("text") or "")
+            idx = text.lower().find(q)
+            if idx < 0:
+                continue
+            start = max(0, idx - 36)
+            end = min(len(text), idx + len(q) + 64)
+            snip = ("…" if start > 0 else "") + " ".join(text[start:end].split()) + ("…" if end < len(text) else "")
+            hits.append({
+                "id": m.get("id"),
+                "ts": m.get("ts"),
+                "speaker": m.get("speaker"),
+                "name": m.get("name"),
+                "kind": m.get("kind"),
+                "snippet": snip,
+            })
+            if len(hits) >= limit:
+                break
+        return hits
+
+    def rewind_last_turn(self, room_id: str, *, pop_user: bool = False) -> dict[str, Any]:
+        """末尾のキャラ応答群を巻き戻す（pop_user=True なら直前のユーザー発言も一緒に抜いて返す）。"""
+        import os
+
+        full = self._read_all_file(room_id)
+        if not full:
+            return {"removed": [], "last_user": None}
+        cut = len(full)
+        # 末尾にある char / heartbeat 発言をまとめて抜く
+        while cut > 0 and full[cut - 1].get("kind") in ("char", "heartbeat"):
+            cut -= 1
+        last_user = full[cut - 1] if (cut > 0 and full[cut - 1].get("kind") == "user") else None
+        if pop_user and last_user is not None:
+            cut -= 1
+        elif cut == len(full) and last_user is not None:
+            # キャラ返答が無い状態で取り消しを呼んだ場合は末尾のユーザー発言を1件抜く
+            cut -= 1
+        removed = full[cut:]
+        if not removed:
+            return {"removed": [], "last_user": last_user}
+        kept = full[:cut]
+        p = self._path(room_id)
+        tmp = p.with_suffix(".jsonl.tmp")
+        tmp.write_text("".join(json.dumps(m, ensure_ascii=False) + "\n" for m in kept), encoding="utf-8")
+        os.replace(tmp, p)
+        self._dropped[room_id] = max(0, len(kept) - HISTORY_KEEP)
+        self._history[room_id] = kept[-HISTORY_KEEP:]
+        return {"removed": removed, "last_user": last_user}

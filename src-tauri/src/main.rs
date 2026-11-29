@@ -39,6 +39,58 @@ fn start_view() -> Option<serde_json::Value> {
     Some(serde_json::json!({ "view": "settings", "tab": tab }))
 }
 
+/// ネイティブのフォルダ選択ダイアログ（追加クレートなし）。選ばなければ None。
+#[tauri::command]
+async fn pick_folder() -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            let script = "Add-Type -AssemblyName System.Windows.Forms; \
+                $f = New-Object System.Windows.Forms.FolderBrowserDialog; \
+                $f.ShowNewFolderButton = $true; \
+                if ($f.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { \
+                    [Console]::OutputEncoding = [System.Text.Encoding]::UTF8; \
+                    Write-Output $f.SelectedPath \
+                }";
+            let out = std::process::Command::new("powershell")
+                .args(["-NoProfile", "-STA", "-Command", script])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output()
+                .map_err(|e| e.to_string())?;
+            let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            return Ok(if path.is_empty() { None } else { Some(path) });
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let out = std::process::Command::new("osascript")
+                .args(["-e", "POSIX path of (choose folder)"])
+                .output()
+                .map_err(|e| e.to_string())?;
+            if !out.status.success() {
+                return Ok(None);
+            }
+            let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            return Ok(if path.is_empty() { None } else { Some(path) });
+        }
+        #[cfg(all(unix, not(target_os = "macos")))]
+        {
+            let out = std::process::Command::new("zenity")
+                .args(["--file-selection", "--directory"])
+                .output()
+                .map_err(|e| e.to_string())?;
+            if !out.status.success() {
+                return Ok(None);
+            }
+            let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            return Ok(if path.is_empty() { None } else { Some(path) });
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 fn main() {
     let kernel = kernel::Kernel::default();
     let builder = tauri::Builder::default().manage(kernel.clone());
@@ -47,12 +99,13 @@ fn main() {
     let builder = builder.manage(browser::Browser::new(kernel.clone())).invoke_handler(tauri::generate_handler![
         core_port,
         start_view,
+        pick_folder,
         browser::browser_exec,
         browser::browser_show,
         browser::browser_bar
     ]);
     #[cfg(not(feature = "browser"))]
-    let builder = builder.invoke_handler(tauri::generate_handler![core_port, start_view]);
+    let builder = builder.invoke_handler(tauri::generate_handler![core_port, start_view, pick_folder]);
     builder
         .setup(|app| {
             let kernel = app.state::<kernel::Kernel>().inner().clone();

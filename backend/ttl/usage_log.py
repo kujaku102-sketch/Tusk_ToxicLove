@@ -151,3 +151,103 @@ def summary(rows: Iterable[dict[str, Any]]) -> list[str]:
                    f"  入力 {_n(a['prompt'])} のうちキャッシュ {_n(a['cached'])} ({pct})"
                    f"  作成 {a['create']} / 使い回し {a['reuse']} / 失敗 {a['fail']}")
     return out
+
+
+# 公開単価ベースの概算目安（USD / 1M tokens: input, cached_input, output）。厳密請求額ではない
+_PRICING_PER_M: list[tuple[str, tuple[float, float, float]]] = [
+    ("claude-opus", (15.0, 1.5, 75.0)),
+    ("claude-sonnet", (3.0, 0.3, 15.0)),
+    ("claude-haiku", (0.8, 0.08, 4.0)),
+    ("gemini-3.5-flash-lite", (0.10, 0.025, 0.40)),
+    ("gemini-2.5-flash-lite", (0.10, 0.025, 0.40)),
+    ("flash-lite", (0.10, 0.025, 0.40)),
+    ("flash", (0.30, 0.075, 2.50)),
+    ("gemini-4", (2.50, 0.625, 10.0)),
+    ("gemini-2.5-pro", (1.25, 0.31, 10.0)),
+    ("gpt-4o-mini", (0.15, 0.075, 0.60)),
+    ("gpt-4o", (2.50, 1.25, 10.0)),
+    ("mock", (0.0, 0.0, 0.0)),
+]
+
+
+def _est_usd(model: str, prompt: int, cached: int, output: int) -> float:
+    low = str(model or "").lower()
+    in_r, cache_r, out_r = 1.0, 0.25, 4.0
+    for key, rates in _PRICING_PER_M:
+        if key in low:
+            in_r, cache_r, out_r = rates
+            break
+    uncached = max(0, prompt - cached)
+    return (uncached * in_r + cached * cache_r + output * out_r) / 1_000_000.0
+
+
+def summary_json(
+    path: Path,
+    *,
+    days: int = 7,
+    limits: Optional[dict[str, Any]] = None,
+    now: Optional[float] = None,
+) -> dict[str, Any]:
+    """GUI 使用量パネル向けの構造化集計（本日 / 直近N日 / キャラ×モデル別 / 概算コスト / 上限）。"""
+    cur = time.time() if now is None else now
+    today_str = time.strftime("%Y-%m-%d", time.localtime(cur))
+    since_str = time.strftime("%Y-%m-%d", time.localtime(cur - max(1, int(days)) * 86400))
+
+    def _blank() -> dict[str, Any]:
+        return {"calls": 0, "prompt": 0, "cached": 0, "output": 0, "total": 0, "est_usd": 0.0}
+
+    today = _blank()
+    period = _blank()
+    by_key: dict[tuple[str, str], dict[str, Any]] = {}
+
+    for r in read(path):
+        if r.get("event") != "usage":
+            continue
+        day = str(r.get("t") or "")[:10]
+        if not day or day < since_str:
+            continue
+        prompt = int(r.get("prompt") or 0)
+        cached = int(r.get("cached") or 0)
+        output = int(r.get("output") or 0)
+        total = int(r.get("total") or (prompt + output))
+        who = str(r.get("who") or "-")
+        model = str(r.get("model") or "-")
+        cost = _est_usd(model, prompt, cached, output)
+
+        for bucket in (period, today) if day == today_str else (period,):
+            bucket["calls"] += 1
+            bucket["prompt"] += prompt
+            bucket["cached"] += cached
+            bucket["output"] += output
+            bucket["total"] += total
+            bucket["est_usd"] += cost
+
+        k = (who, model)
+        row = by_key.setdefault(k, {"who": who, "model": model, **_blank()})
+        row["calls"] += 1
+        row["prompt"] += prompt
+        row["cached"] += cached
+        row["output"] += output
+        row["total"] += total
+        row["est_usd"] += cost
+
+    def _finish(b: dict[str, Any]) -> dict[str, Any]:
+        p = int(b["prompt"])
+        b["cache_pct"] = round(int(b["cached"]) * 100 / p, 1) if p else 0.0
+        b["est_usd"] = round(float(b["est_usd"]), 4)
+        return b
+
+    rows = [_finish(v) for v in sorted(by_key.values(), key=lambda x: x["total"], reverse=True)]
+    lim = limits or {}
+    return {
+        "date": today_str,
+        "days": int(days),
+        "today": _finish(today),
+        "period": _finish(period),
+        "by_char": rows[:20],
+        "limits": {
+            "auto_daily_tokens": int(lim.get("auto_daily_tokens") or 0),
+            "daily_tokens": int(lim.get("daily_tokens") or 0),
+        },
+        "est_note": "公開単価ベースの概算目安（埋め込み・検索・画像生成は含まない）",
+    }

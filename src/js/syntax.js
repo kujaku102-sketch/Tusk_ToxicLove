@@ -210,10 +210,22 @@ function synHighlight(parent, text, lang) {
 // コードのカード（チャットの ```ブロック```・キャラが話したコード）
 function codeCard(code, lang) {
   const card = el("div", "syn-card");
+  const clean = String(code || "").replace(/\n$/, "");
+  const cp = el("button", "syn-copy");
+  cp.type = "button";
+  cp.title = "コードをコピー";
+  cp.append(icon("copy"));
+  cp.onclick = (e) => {
+    e.stopPropagation();
+    try { navigator.clipboard.writeText(clean); } catch (_) { /* 権限なし */ }
+    cp.replaceChildren(icon("check"));
+    cp.classList.add("copied");
+    setTimeout(() => { cp.replaceChildren(icon("copy")); cp.classList.remove("copied"); }, 1200);
+  };
   const pre = el("pre");
-  synHighlight(pre, String(code || "").replace(/\n$/, ""), lang);
+  synHighlight(pre, clean, lang);
   if (lang) card.dataset.lang = lang;
-  card.append(pre);
+  card.append(cp, pre);
   card.title = lang || "";
   return card;
 }
@@ -233,29 +245,144 @@ function synLink(url, label) {
   return a;
 }
 
-// 吹き出しの中身：```ブロック``` → `code` → **強調** → URL。それ以外は plain（@名前 チップなど）に任せる
-const RICH_RE = /```[ \t]*([\w+#.-]*)[^\n]*\n([\s\S]*?)(?:\n[ \t]*```|$(?![\s\S]))|`([^`\n]+)`|\*\*([^*\n][^\n]*?)\*\*|(https?:\/\/[^\s　「」『』（）()<>\]]+[^\s　「」『』（）()<>\].,、。!?！？:;'"])/g;
+// インライン要素（`code`・**強調**・URL・plain）
+const INLINE_RE = /`([^`\n]+)`|\*\*([^*\n][^\n]*?)\*\*|(https?:\/\/[^\s　「」『』（）()<>\]]+[^\s　「」『』（）()<>\].,、。!?！？:;'"])/g;
 
-function richText(parent, text, plain) {
+function richInline(parent, text, plain) {
   const s = String(text || "");
-  const re = new RegExp(RICH_RE.source, "g");
+  const re = new RegExp(INLINE_RE.source, "g");
   let last = 0, m;
   while ((m = re.exec(s))) {
-    const card = m[2] != null;
-    // カードの前後の改行は吹き出しの空白にしない（カード自体が行を取る）
-    let before = s.slice(last, m.index);
-    if (card) before = before.replace(/\n[ \t]*$/, "");
-    if (before) plain(parent, before);
-    if (card) {
-      parent.append(codeCard(m[2], m[1]));
-      if (s[re.lastIndex] === "\n") re.lastIndex++;
-    }
-    else if (m[3] != null) parent.append(el("code", "syn-code", m[3]));
-    else if (m[4] != null) { const b = el("strong", "syn-strong"); richText(b, m[4], plain); parent.append(b); }
-    else if (m[5]) parent.append(synLink(m[5]));
+    if (m.index > last) plain(parent, s.slice(last, m.index));
+    if (m[1] != null) parent.append(el("code", "syn-code", m[1]));
+    else if (m[2] != null) { const b = el("strong", "syn-strong"); richInline(b, m[2], plain); parent.append(b); }
+    else if (m[3]) parent.append(synLink(m[3]));
     last = re.lastIndex;
   }
   if (last < s.length) plain(parent, s.slice(last));
+}
+
+function isTableSep(line) {
+  return /^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$/.test(line);
+}
+
+function splitTableRow(line) {
+  return line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => c.trim());
+}
+
+// コードブロック以外のテキストを軽量 Markdown ブロック（見出し・箇条書き・番号・引用・表）＋インラインへ変換
+function richBlocks(parent, text, plain) {
+  const lines = String(text || "").split("\n");
+  let i = 0, plainBuf = [];
+  const flushPlain = () => {
+    if (!plainBuf.length) return;
+    richInline(parent, plainBuf.join("\n"), plain);
+    plainBuf = [];
+  };
+  const sep = () => { if (parent.childNodes.length && parent.lastChild.nodeType === 3) parent.append("\n"); };
+
+  while (i < lines.length) {
+    const line = lines[i];
+    // テーブル
+    if (line.includes("|") && i + 1 < lines.length && isTableSep(lines[i + 1])) {
+      flushPlain();
+      const tbl = el("table", "md-table");
+      const thead = document.createElement("thead");
+      const htr = document.createElement("tr");
+      for (const cell of splitTableRow(line)) {
+        const th = document.createElement("th");
+        richInline(th, cell, plain);
+        htr.append(th);
+      }
+      thead.append(htr);
+      tbl.append(thead);
+      i += 2;
+      const tbody = document.createElement("tbody");
+      while (i < lines.length && lines[i].includes("|") && lines[i].trim()) {
+        const tr = document.createElement("tr");
+        for (const cell of splitTableRow(lines[i])) {
+          const td = document.createElement("td");
+          richInline(td, cell, plain);
+          tr.append(td);
+        }
+        tbody.append(tr);
+        i++;
+      }
+      tbl.append(tbody);
+      parent.append(tbl);
+      continue;
+    }
+    // 見出し（#〜###）
+    const hm = /^(#{1,3})\s+(.+)$/.exec(line);
+    if (hm) {
+      flushPlain();
+      const h = el("div", `md-h md-h${hm[1].length}`);
+      richInline(h, hm[2].trim(), plain);
+      parent.append(h);
+      i++;
+      continue;
+    }
+    // 引用（> ）
+    if (/^\s*>\s?/.test(line)) {
+      flushPlain();
+      const q = el("blockquote", "md-quote");
+      const qlines = [];
+      while (i < lines.length && /^\s*>\s?/.test(lines[i])) {
+        qlines.push(lines[i].replace(/^\s*>\s?/, ""));
+        i++;
+      }
+      richInline(q, qlines.join("\n"), plain);
+      parent.append(q);
+      continue;
+    }
+    // 箇条書き（- / *）
+    if (/^\s*[-*]\s+/.test(line)) {
+      flushPlain();
+      const ul = el("ul", "md-list");
+      while (i < lines.length && /^\s*[-*]\s+/.test(lines[i])) {
+        const li = document.createElement("li");
+        richInline(li, lines[i].replace(/^\s*[-*]\s+/, ""), plain);
+        ul.append(li);
+        i++;
+      }
+      parent.append(ul);
+      continue;
+    }
+    // 番号付きリスト（1. ）
+    if (/^\s*\d+\.\s+/.test(line)) {
+      flushPlain();
+      const ol = el("ol", "md-list");
+      while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
+        const li = document.createElement("li");
+        richInline(li, lines[i].replace(/^\s*\d+\.\s+/, ""), plain);
+        ol.append(li);
+        i++;
+      }
+      parent.append(ol);
+      continue;
+    }
+    sep();
+    plainBuf.push(line);
+    i++;
+  }
+  flushPlain();
+}
+
+// 吹き出しの中身：```ブロック``` を最優先で分離し、それ以外を軽量 Markdown＋インライン装飾へ
+const FENCE_RE = /```[ \t]*([\w+#.-]*)[^\n]*\n([\s\S]*?)(?:\n[ \t]*```|$(?![\s\S]))/g;
+
+function richText(parent, text, plain) {
+  const s = String(text || "");
+  const re = new RegExp(FENCE_RE.source, "g");
+  let last = 0, m;
+  while ((m = re.exec(s))) {
+    const before = s.slice(last, m.index).replace(/\n[ \t]*$/, "");
+    if (before) richBlocks(parent, before, plain);
+    parent.append(codeCard(m[2], m[1]));
+    if (s[re.lastIndex] === "\n") re.lastIndex++;
+    last = re.lastIndex;
+  }
+  if (last < s.length) richBlocks(parent, s.slice(last), plain);
 }
 
 // ------------------------------------------------------------ 設定（テーマの画面）
