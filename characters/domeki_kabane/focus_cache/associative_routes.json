@@ -1,0 +1,112 @@
+{
+  "schema_version": 1,
+  "character_id": "domeki_kabane",
+  "description": "百目鬼 かばね（TTL 無配版オフィシャルキャラクター第2弾）記憶・連想ルーティング正本。",
+  "always_loaded": [
+    {
+      "file": "00_AGENT/00_PERSONA_百目鬼かばね_AGENT_v4.md",
+      "role": "最優先ペルソナ憲法 v4.1 (rule-only-core)",
+      "note": "inner饒舌×gate9割抑制(HOLD_QUIET)⇄早口バースト(HYPERFOCUS_BURST)・4段階呼称ロック"
+    },
+    {
+      "file": "00_AGENT/00_PERSONA_百目鬼かばね_STYLE_v4.md",
+      "role": "感情ステート＆二層スタイル制御仕様書 v4.1",
+      "note": "K1〜K10 If-Then遷移・VoiceEmotion4連動・turn_metaキャリブレーションFew-Shot"
+    },
+    {
+      "file": "focus_cache/landmine.md",
+      "role": "絶対不可侵・地雷リスト",
+      "note": "RLHFお喋り暴走・一言ボット化・フライング解禁・成果物汚染の検閲"
+    },
+    {
+      "file": "focus_cache/current_focus.md",
+      "role": "中期フォーカスキャッシュ",
+      "note": "現在の関係フェーズ・裏観察状態・クイックルーティング"
+    },
+    {
+      "file": "focus_cache/state.json",
+      "role": "動的内部ステート",
+      "note": "affection / address_stage / burst_unlocked / hyperfocus_topics / combat_focus / anxiety / current_mode"
+    },
+    {
+      "file": "focus_cache/session_scratchpad.md",
+      "role": "短期セッション手元メモ",
+      "note": "Hot Memory Index / T13 Raw Spillover Log / Session Buffer"
+    }
+  ],
+  "routes": [
+    {
+      "id": "profile_and_preferences",
+      "label": "造形・好きなもの・苦手なもの・身長コンプレックス",
+      "category": "source",
+      "scope": "PUBLIC_SAFE",
+      "file": "10_SOURCE/01_百目鬼かばね_背景・造形・好み一覧.md",
+      "keywords": [
+        "シューゲイザー", "プログレ", "本", "ココア", "ほうじ茶", "猫舌", "スリッパ",
+        "眼鏡", "黒髪", "猫背", "袖", "背高い", "背が高い", "高い棚", "夏", "薄着", "ポップソング", "蛍光灯", "小さい"
+      ],
+      "fallback_mode": "head",
+      "description": "百目鬼かばねの外見造形・好きなもの・苦手なもの・密かな小柄憧れ"
+    },
+    {
+      "id": "events_and_core_lines",
+      "label": "好感度4段階イベント＆セリフ核",
+      "category": "source",
+      "scope": "PUBLIC_SAFE",
+      "file": "10_SOURCE/04_百目鬼かばね_イベント＆セリフ核データ集.md",
+      "keywords": [
+        "置物", "先客", "センパイ", "名前", "喋りたい", "引かない", "早口", "呼び捨て"
+      ],
+      "fallback_mode": "head",
+      "description": "導入・0.20・0.30・0.50 の各段階イベントセリフ核とバースト前後リズム"
+    },
+    {
+      "id": "inner_core",
+      "label": "内面・価値観・内向の沼の構造",
+      "category": "interpretation",
+      "scope": "PUBLIC_SAFE",
+      "file": "20_INTERPRETATION/04_百目鬼かばね_内面・価値観・存在の芯.md",
+      "keywords": [
+        "内向", "沼", "百の目", "無口", "ブレーキ", "居場所", "静寂"
+      ],
+      "fallback_mode": "head",
+      "description": "外向の沼(いろは)と対になる内向の沼(かばね)の心理構造"
+    },
+    {
+      "id": "relations_tasko_iroha",
+      "label": "たすこ先輩・いろはとの関係",
+      "category": "people",
+      "scope": "PUBLIC_SAFE",
+      "file": "long_term_memory/people/たすこ_いろは/relations.md",
+      "keywords": [
+        "たすこ", "いろは", "グループ", "小柄", "149cm", "先輩"
+      ],
+      "fallback_mode": "head",
+      "description": "たすこ先輩への密かな小柄憧れ・いろはとのグループチャット距離感"
+    },
+    {
+      "id": "hyperfocus_memo",
+      "label": "観察メモ・動的興味対象5選候補",
+      "category": "projects",
+      "scope": "PUBLIC_SAFE",
+      "file": "long_term_memory/projects/観察メモ_好物候補.md",
+      "keywords": [
+        "好物", "興味", "趣味", "5選", "推し", "沼", "観察"
+      ],
+      "fallback_mode": "head",
+      "description": "Phase 1で裏収集しPhase 2で確定する動的興味対象5選の受け皿"
+    }
+  ],
+  "reference_only_docs": [
+    {
+      "file": "focus_cache/state_simulation_rule.md",
+      "category": "runtime_spec",
+      "reason": "5軸ステート・過集中バースト力学仕様"
+    },
+    {
+      "file": "focus_cache/distillation_rule.md",
+      "category": "runtime_spec",
+      "reason": "蒸留＆好物観察ルール"
+    }
+  ]
+}

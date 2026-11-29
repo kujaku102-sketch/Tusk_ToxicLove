@@ -1,0 +1,19 @@
+{
+  "apology_senpai_enabled": true,
+  "apology_senpai_min_affection": 0.2,
+  "ask_name_enabled": true,
+  "ask_name_min_affection": 0.3,
+  "burst_permission_enabled": true,
+  "burst_permission_min_affection": 0.5,
+  "burst_permission_retry_cooldown_sec": 3600,
+  "hyperfocus_count": 5,
+  "default_fallback_topics": [
+    "シューゲイザー",
+    "プログレッシブロック",
+    "分厚い本",
+    "深夜の作業環境",
+    "デバッグ"
+  ],
+  "topic_min_len": 2,
+  "topic_max_candidates": 40
+}

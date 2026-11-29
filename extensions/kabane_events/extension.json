@@ -1,0 +1,14 @@
+{
+  "extension_id": "kabane_events",
+  "name": "百目鬼かばね イベント＆動的興味5選機構",
+  "version": "1.0.0",
+  "kind": "module",
+  "entry": "main.py",
+  "speakers": [
+    "domeki_kabane"
+  ],
+  "core_compatibility": {
+    "ttl_surface_schema": 1
+  },
+  "description": "百目鬼かばね v4.1 向けの自然会話イベント（0.20 センパイ謝罪 / 0.30 Phase 1 名前呼び / 0.50 Phase 2 早口許可）、裏観察による動的『興味対象5選（hyperfocus_topics）』確定、早口バースト＆呼び捨て定着、直後クールダウン照れを制御する。"
+}
