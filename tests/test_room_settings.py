@@ -459,7 +459,7 @@ def test_gui_scripts_and_ids_are_wired():
     src = Path(__file__).resolve().parents[1] / "src"
     html = (src / "index.html").read_text(encoding="utf-8")
     scripts = re.findall(r'<script src="([^"]+)"', html)
-    assert "js/panels.js" in scripts and "js/voice.js" in scripts and "js/preview.js" in scripts
+    assert {"js/panel_screens.js", "js/panel_rooms.js", "js/panel_chars.js", "js/panel_settings.js", "js/voice.js", "js/preview.js"}.issubset(set(scripts))
     ids = set(re.findall(r'id="([^"]+)"', html))
     for name in scripts:
         js = (src / name).read_text(encoding="utf-8")

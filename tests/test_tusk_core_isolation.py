@@ -165,3 +165,20 @@ def test_ws_browser_attach_returns_f395_when_browser_module_disabled(paths):
         assert msg["id"] == 1
         assert msg["ok"] is False
         assert msg["error"] == "F395"
+
+
+def test_cli_module_list_on_off(paths, capsys):
+    """ttl module list / off / on で組み込みモジュールを CUI から着脱できる。"""
+    from ttl import cli
+
+    assert cli.main(["module", "list"]) == 0
+    out = capsys.readouterr().out
+    assert "ide_workspace" in out and "neutral_hub" in out
+
+    assert cli.main(["module", "off", "neutral_hub"]) == 0
+    out2 = capsys.readouterr().out
+    assert "neutral_hub" in out2 and "OFF" in out2
+    assert "neutral_hub" not in Settings(paths.settings_file).get("modules.enabled")
+
+    assert cli.main(["module", "on", "neutral_hub"]) == 0
+    assert "neutral_hub" in Settings(paths.settings_file).get("modules.enabled")
