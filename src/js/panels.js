@@ -1135,25 +1135,67 @@ async function railSync() {
 async function loadExt() {
   const rows = await Core.call("extension.list");
   const ul = $("ext-list");
-  if (!rows.length) { ul.replaceChildren(el("li", "empty", "—")); return; }
-  ul.replaceChildren(...rows.map((x) => {
-    const li = el("li");
-    li.append(icon(x.kind === "module" ? "puzzle" : "pulse"), el("b", null, x.extension_id));
-    if (x.problems.length) {
-      const a = el("span", "warn");
-      a.append(icon("alert"));
-      a.title = x.problems.join("\n");
-      li.append(a);
+  if (!rows.length) {
+    ul.replaceChildren(el("li", "empty", "—"));
+  } else {
+    ul.replaceChildren(...rows.map((x) => {
+      const li = el("li");
+      li.append(icon(x.kind === "module" ? "puzzle" : "pulse"), el("b", null, x.extension_id));
+      if (x.problems.length) {
+        const a = el("span", "warn");
+        a.append(icon("alert"));
+        a.title = x.problems.join("\n");
+        li.append(a);
+      }
+      const sw = el("label", "toggle");
+      const box = el("input");
+      box.type = "checkbox";
+      box.checked = x.enabled;
+      box.onchange = async () => { await Core.call("extension.set", { extension_id: x.extension_id, enabled: box.checked }); loadExt(); };
+      sw.append(box, el("i"));
+      li.append(el("span", "grow"), sw);
+      return li;
+    }));
+  }
+  await loadMcpPanel();
+}
+
+async function loadMcpPanel() {
+  const box = $("mcp-panel");
+  if (!box) return;
+  try {
+    const st = await Core.call("mcp.status");
+    const head = el("div", "mcp-head");
+    const rel = el("button", "icon xs");
+    rel.type = "button";
+    rel.title = "mcp.json を再読込";
+    rel.append(icon("refresh"));
+    rel.onclick = async () => {
+      rel.disabled = true;
+      try { await Core.call("mcp.reload"); await loadMcpPanel(); if (typeof showToast === "function") showToast("MCP を再読込したよ"); }
+      catch (e) { setErr(e.message); }
+      rel.disabled = false;
+    };
+    head.append(el("b", null, "MCP サーバー"), el("span", "grow"), rel);
+    const note = el("div", "ce-note mono", `設定ファイル: ${st.config_path}`);
+    const list = el("ul", "kv-list");
+    if (st.config_error) {
+      list.append(el("li", "err", st.config_error));
+    } else if (!(st.servers || []).length) {
+      list.append(el("li", "empty", st.config_exists ? "有効なサーバーなし" : "mcp.json 未作成（Claude Desktop 等と同じ mcpServers 形式を置くと自動接続）"));
+    } else {
+      for (const s of st.servers) {
+        const li = el("li");
+        const dot = el("i", "mcp-dot" + (s.connected ? " ok" : " err"));
+        const info = s.connected ? `${(s.tools || []).length} ツール` : (s.error || "未接続");
+        li.append(dot, el("b", null, s.name), el("span", "grow mono", info));
+        list.append(li);
+      }
     }
-    const sw = el("label", "toggle");
-    const box = el("input");
-    box.type = "checkbox";
-    box.checked = x.enabled;
-    box.onchange = async () => { await Core.call("extension.set", { extension_id: x.extension_id, enabled: box.checked }); loadExt(); };
-    sw.append(box, el("i"));
-    li.append(el("span", "grow"), sw);
-    return li;
-  }));
+    box.replaceChildren(head, note, list);
+  } catch (e) {
+    box.replaceChildren(el("div", "ce-note", `MCP 状態を取れなかった: ${e.message}`));
+  }
 }
 
 // --- トーク画面の編集（docs/spec/09）

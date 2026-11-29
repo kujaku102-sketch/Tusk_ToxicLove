@@ -355,6 +355,9 @@ class ToolContext:
     core_port: int = 0  # 開発者モードでも browser_open で開かない ttl-core 自身のポート
     hub_sticky: Optional[Callable[..., str]] = None  # サバスちゃんタスク付箋ツール
     hub_research: Optional[Callable[..., Awaitable[dict[str, Any]]]] = None  # サバスちゃん下調べサブエージェント
+    mcp: Any = None  # mcp_client.MCPHost（mcp.json に定義された外部 MCP ツール）
+    mcp_allow_servers: list[str] = field(default_factory=list)  # 承認を省く MCP サーバー名
+    extra_providers: list[Any] = field(default_factory=list)  # 将来の動的ツールプロバイダ差し込み口
 
 
 # 外のパスを聞く時の、ツールごとのパス引数と「何をするか」
@@ -552,6 +555,11 @@ class Toolbox:
             specs = specs + BROWSER_SPECS
         if self.ctx.hub_sticky is not None or self.ctx.hub_research is not None:
             specs = specs + SABBATH_SPECS
+        if self.ctx.mcp is not None:
+            specs = specs + list(self.ctx.mcp.tool_specs())
+        for prov in self.ctx.extra_providers or []:
+            if hasattr(prov, "tool_specs"):
+                specs = specs + list(prov.tool_specs())
         return specs
 
     def _tracked(self, name: str, fn: Callable[..., Any]) -> Callable[..., Any]:
@@ -603,7 +611,36 @@ class Toolbox:
 
         return cmd_tool if name == "run_cmd" else file_tool
 
+    async def _run_mcp(self, call: ToolCall) -> ToolResult:
+        hit = self.ctx.mcp.resolve_tool(call.name)
+        if hit is None:
+            return ToolResult(call.call_id, call.name, f"MCP ツールが見つからない: {call.name}", True)
+        client, remote = hit
+        allowed = {str(x).lower() for x in (self.ctx.mcp_allow_servers or [])}
+        if not self.ctx.developer_mode and client.name.lower() not in allowed:
+            if self.ctx.request_approval is None:
+                return ToolResult(call.call_id, call.name, f"F042 MCP 実行の確認ができない（{client.name}:{remote}）", True)
+            import json as _json
+
+            preview = _json.dumps(call.args or {}, ensure_ascii=False)[:600]
+            payload = self._ask_payload(
+                "mcp_tool",
+                server=client.name,
+                remote_tool=remote,
+                command=f"{client.name}/{remote}\n{preview}",
+                always={"kind": "mcp", "value": client.name},
+            )
+            if not await self.ctx.request_approval(payload):
+                return ToolResult(call.call_id, call.name, f"ユーザーが MCP 実行を止めた（{client.name}:{remote}）", True)
+        try:
+            out = await self.ctx.mcp.call_tool(call.name, call.args or {})
+            return ToolResult(call.call_id, call.name, self._redact(call.name, _truncate(str(out), MAX_OUTPUT_CHARS)))
+        except Exception as exc:
+            return ToolResult(call.call_id, call.name, self._redact(call.name, f"MCP 失敗: {exc}"), True)
+
     async def run(self, call: ToolCall) -> ToolResult:
+        if call.name.startswith("mcp__") and self.ctx.mcp is not None:
+            return await self._run_mcp(call)
         fn = getattr(self, f"_t_{call.name}", None)
         if fn is None:
             return ToolResult(call.call_id, call.name, f"そんなツールはない: {call.name}", True)

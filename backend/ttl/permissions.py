@@ -23,7 +23,12 @@ NO_ALWAYS_PROGRAMS = {"cmd", "powershell", "pwsh", "bash", "sh", "zsh", "fish", 
 # ワークスペースの外で、聞く前に止めるフォルダ（鍵・資格情報の置き場。secret_guard の並びに足す分）
 OUTSIDE_DENIED_SEGMENTS = {".ssh", ".gnupg", ".aws", ".azure", ".kube", ".docker", ".config/gcloud"}
 
-KEYS = {"program": "tools.run_cmd.allowlist", "site": "browser.allow_sites", "folder": "tools.files.allow_dirs"}
+KEYS = {
+    "program": "tools.run_cmd.allowlist",
+    "site": "browser.allow_sites",
+    "folder": "tools.files.allow_dirs",
+    "mcp": "mcp.allow_servers",
+}
 
 
 def normalize_program(head: str) -> str:

@@ -23,6 +23,7 @@ DEFAULTS: dict[str, Any] = {
         },
     },
     "extensions": {"enabled": []},
+    "mcp": {"enabled": True, "allow_servers": []},
     "router": {
         "a2a": {"enabled": True, "max_hops": 4},
         "order": "member_order",

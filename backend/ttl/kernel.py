@@ -144,6 +144,9 @@ class Kernel(RoomOps, CharOps, AttachOps, SpeakOps, MemorySyncOps, AutoOps, HubO
         # ファイルを作った会話窓（右画面の一覧で、横にルームのアイコンを出す）
         self.origins = OriginStore(self.paths.runtime / "origins.json")
         self.ext = ExtensionHost(self.paths.extensions, [])
+        from .mcp_client import MCPHost
+
+        self.mcp = MCPHost(self.paths.user_data / "mcp.json", enabled_fn=lambda: bool(self.settings.get("mcp.enabled", True)))
         self.session_stores: dict[tuple[str, str], context.SessionStore] = {}
         self.last_assembled: dict[tuple[str, str], context.AssembledContext] = {}
         # ルーム履歴のどこまで受け取ったか（ルーム×キャラで1本。雑談⇄作業のセッションをまたいでも同じ位置）
@@ -171,6 +174,8 @@ class Kernel(RoomOps, CharOps, AttachOps, SpeakOps, MemorySyncOps, AutoOps, HubO
             self._sabbath_clock = asyncio.create_task(self._sabbath_loop())
             # 別の端末で育った記憶を先に取り込む（会話は待たせない。文脈を組む時に間に合っていなければ少しだけ待つ）
             self._startup_pull = asyncio.create_task(self.memory_pull_startup())
+            # MCP サーバーがあれば裏で接続する（mcp.json が無ければ即終了・0コスト）
+            self._mcp_start = asyncio.create_task(self.mcp.start())
 
     async def stop(self) -> None:
         if self._clock:
@@ -181,6 +186,9 @@ class Kernel(RoomOps, CharOps, AttachOps, SpeakOps, MemorySyncOps, AutoOps, HubO
             self._sabbath_clock = None
         if self._startup_pull and not self._startup_pull.done():
             self._startup_pull.cancel()
+        if getattr(self, "_mcp_start", None) and not self._mcp_start.done():
+            self._mcp_start.cancel()
+        await self.mcp.stop()
         for rid in list(self.runs):
             await self.cancel(rid)
         for live in list(self.sessions.values()):

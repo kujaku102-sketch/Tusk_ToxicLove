@@ -976,3 +976,9 @@ html[data-dev] .rail-btn .dev-mark { display: block; position: absolute; right: 
 .oai-pre.on { background: var(--talk-accent); border-color: var(--talk-accent); color: #fff; }
 .oai-fields { display: grid; grid-template-columns: 1.4fr 1fr; gap: 6px; }
 .oai-fields input { height: 28px; padding: 0 8px; border: 1px solid var(--ui-line); border-radius: 7px; background: var(--ui-bg); color: var(--ui-text); font: 11px var(--ui-mono); }
+.mcp-panel { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--ui-line); display: flex; flex-direction: column; gap: 6px; }
+.mcp-head { display: flex; align-items: center; gap: 6px; font-size: 12px; }
+.mcp-head .grow { flex: 1; }
+.mcp-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--ui-dim); }
+.mcp-dot.ok { background: var(--ui-ok); }
+.mcp-dot.err { background: var(--ui-danger); }

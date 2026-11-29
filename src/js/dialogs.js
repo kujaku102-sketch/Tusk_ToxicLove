@@ -32,13 +32,16 @@ function showNextApproval() {
   const fileWrite = tool.endsWith("_artifact");
   const typing = tool === "browser_type";
   const outside = tool === "outside_path";
+  const isMcp = tool === "mcp_tool";
   $("ap-title").textContent = outside
     ? OUTSIDE_TITLE[req.op] || OUTSIDE_TITLE.read
-    : web
-      ? (typing ? "これ入力する？" : "これ押す？")
-      : fileWrite
-        ? "ファイル変更を反映する？"
-        : "コマンド実行する？";
+    : isMcp
+      ? "MCP ツールを実行する？"
+      : web
+        ? (typing ? "これ入力する？" : "これ押す？")
+        : fileWrite
+          ? "ファイル変更を反映する？"
+          : "コマンド実行する？";
   $("ap-yes").textContent = outside ? "今回だけ" : web ? (typing ? "入力" : "押す") : fileWrite ? "反映" : "実行";
   $("dlg-approval").classList.toggle("web", web);
   $("dlg-approval").classList.toggle("outside", outside);
@@ -50,7 +53,7 @@ function showNextApproval() {
         ? (req.diff || req.command || "")
         : req.command;
   if (web && typing && req.target) $("ap-cmd").dataset.into = req.target; else delete $("ap-cmd").dataset.into;
-  $("ap-cwd").textContent = outside ? "" : `場所: ${web ? req.url || "" : fileWrite ? req.path || "" : cwdPath(req.cwd)}`;
+  $("ap-cwd").textContent = outside ? "" : isMcp ? `MCP サーバー: ${req.server || ""}` : `場所: ${web ? req.url || "" : fileWrite ? req.path || "" : cwdPath(req.cwd)}`;
   $("ap-cwd").hidden = outside;
   // 「〜を常に許可」：プログラム名・サイト・フォルダを白リストへ（設定のコマンドの所で見て消せる）
   const al = req.always && req.always.value ? req.always : null;
@@ -83,7 +86,7 @@ function showNextApproval() {
 
 const OUTSIDE_TITLE = { read: "外のファイル読む？", write: "外のファイル書く？", delete: "外のファイル消す？",
   move: "外のファイル動かす？", run: "外でコマンド実行する？" };
-const ALWAYS_ICON = { program: "terminal", site: "globe", folder: "folder" };
+const ALWAYS_ICON = { program: "terminal", site: "globe", folder: "folder", mcp: "puzzle" };
 
 function closeApproval(requestId) {
   approvals.queue = approvals.queue.filter((a) => a.request_id !== requestId);

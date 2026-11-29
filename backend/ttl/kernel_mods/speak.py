@@ -606,6 +606,8 @@ class SpeakOps:
             core_port=int(getattr(self, "core_port", 0) or self.settings.get("server.port", 8765) or 0),
             hub_sticky=self.hub_sticky_tool if self.hub_enabled() else None,
             hub_research=self.hub_research if self.hub_enabled() else None,
+            mcp=getattr(self, "mcp", None),
+            mcp_allow_servers=list(self.settings.get("mcp.allow_servers") or []),
         )
         return Toolbox(ctx)
 

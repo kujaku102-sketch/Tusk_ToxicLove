@@ -35,8 +35,31 @@ from .tools import ToolError, _is_text, safe_path
 WORKSPACE_LIST_MAX = 2000
 WORKSPACE_READ_MAX = 2_000_000  # バイト。これより大きいファイルは画面に開かない
 
+# コマンドレジストリ（新機能や拡張 RPC は巨大 if 連鎖を伸ばさずここへ登録する）
+COMMANDS: dict[str, Callable[[Kernel, dict[str, Any]], Any]] = {}
+
+
+def register_command(name: str, fn: Callable[[Kernel, dict[str, Any]], Any]) -> None:
+    COMMANDS[str(name)] = fn
+
+
+async def _cmd_mcp_status(kernel: Kernel, _args: dict[str, Any]) -> dict[str, Any]:
+    return kernel.mcp.status()
+
+
+async def _cmd_mcp_reload(kernel: Kernel, _args: dict[str, Any]) -> dict[str, Any]:
+    return await kernel.mcp.reload()
+
+
+register_command("mcp.status", _cmd_mcp_status)
+register_command("mcp.reload", _cmd_mcp_reload)
+
 
 async def dispatch(kernel: Kernel, cmd: str, args: dict[str, Any]) -> Any:
+    handler = COMMANDS.get(cmd)
+    if handler is not None:
+        res = handler(kernel, args)
+        return await res if asyncio.iscoroutine(res) else res
     if cmd == "room.list":
         return kernel.room_list()
     if cmd == "room.post":
