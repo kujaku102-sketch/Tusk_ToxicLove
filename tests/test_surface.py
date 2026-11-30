@@ -45,10 +45,10 @@ def test_markdown_tags_urls_and_code_are_removed_from_speech():
     assert s.filtered == 1
 
 
-def test_leading_ellipsis_is_removed():
+def test_ellipsis_is_kept():
+    # 「……」は消さない（いろはの文頭 …… の地雷はキャラの思考側で守る）
     out, _ = shape("……べつに。……いいけど。")
-    assert not "".join(speech(out)).startswith("…")
-    assert "。……" not in "".join(speech(out))
+    assert "".join(speech(out)) == "……べつに。……いいけど。"
 
 
 def test_force_split_without_punctuation():
