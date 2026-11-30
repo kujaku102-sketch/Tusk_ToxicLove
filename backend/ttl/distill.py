@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 from typing import Any, Optional
 
-from . import errors, memory
+from . import errors, memory, turn_meta
 from .adapters import SessionSpec, one_shot
 from .characters import Character
 
@@ -213,12 +213,13 @@ async def distill(kernel: Any, char: Character, room_id: str, *, reason: str = "
         state["last_distill_time"] = int(time.time())
         state["boredom"] = 0.0
         state["curiosity_wait"] = 0.0
-        if distill_aff_delta and "affection" in state:
+        tmpl = kernel._template_meta(char.character_id) if hasattr(kernel, "_template_meta") else None
+        if distill_aff_delta and "affection" in state and turn_meta.affection_moves(char.meta, tmpl):
+            # ♡ を OFF にしたキャラ・turn_meta.affection_delta=false のキャラは、モデルが値を返しても動かさない
             from . import affection as aff_mod
             cur_aff = float(state.get("affection") or 0.0)
             clamped_delta = max(-0.05, min(0.05, distill_aff_delta))
             state["affection"] = round(max(0.0, min(1.0, cur_aff + clamped_delta)), 4)
-            tmpl = kernel._template_meta(char.character_id) if hasattr(kernel, "_template_meta") else None
             aff_mod.follow_mode(state, aff_mod.levels(char.meta, tmpl))
         memory.save_state(char, state)
     except OSError as exc:

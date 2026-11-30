@@ -20,11 +20,27 @@ from . import errors, secret_guard
 from .adapters import ToolSpec
 
 MCP_PROTOCOL_VERSION = "2024-11-05"
+# MCP の応答は1行の JSON。ファイルの中身やスクショ（base64）で 64KB（asyncio の既定）を軽く超えるので広げる
+STDIO_LINE_LIMIT = 32 * 1024 * 1024
 _SAFE_RE = re.compile(r"[^A-Za-z0-9_-]+")
 
 
 def _slug(name: str) -> str:
     return _SAFE_RE.sub("_", str(name or "").strip()).strip("_") or "srv"
+
+
+def resolve_command(cmd: str, env: Optional[dict[str, str]] = None) -> str:
+    """Windows で "npx" / "uvx" のような拡張子なしの名前を npx.cmd などの実パスに直す。
+
+    CreateProcess は .exe しか補わないので、Claude Desktop の mcp.json をそのまま写すと npx が見つからない。
+    見つからなければそのまま返す（起動失敗は M390 に残る）。
+    """
+    if os.name != "nt" or not cmd or os.path.dirname(cmd) or os.path.splitext(cmd)[1]:
+        return cmd
+    import shutil
+
+    path = (env or {}).get("PATH") or (env or {}).get("Path") or os.environ.get("PATH")
+    return shutil.which(cmd, path=path) or cmd
 
 
 def make_tool_name(server: str, tool: str) -> str:
@@ -60,13 +76,14 @@ class MCPServerClient:
         cwd = str(self.cfg.get("cwd") or "") or None
         try:
             self.proc = await asyncio.create_subprocess_exec(
-                cmd,
+                resolve_command(cmd, env),
                 *args,
                 stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.DEVNULL,
                 env=env,
                 cwd=cwd,
+                limit=STDIO_LINE_LIMIT,
             )
             await self._rpc(
                 "initialize",

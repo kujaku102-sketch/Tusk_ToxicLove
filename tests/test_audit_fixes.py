@@ -71,6 +71,15 @@ async def test_gemini_wraps_network_errors(monkeypatch):
     assert not gemini._is_network_error(ValueError("x"))
 
 
+def test_gemini_network_errors_from_httpx2():
+    """google-genai 3.6 は httpx2 で通信することがある。httpx2 の切れも待って打ち直す対象。"""
+    httpx2 = pytest.importorskip("httpx2")
+    from ttl.adapters import gemini
+
+    assert gemini._is_network_error(httpx2.ConnectError("x"))
+    assert gemini._is_network_error(httpx2.ReadTimeout("x"))
+
+
 # ---------------------------------------------------------------- 2・3・4：run_cmd とワークスペースの守り
 
 def _box(ws, allow=()):

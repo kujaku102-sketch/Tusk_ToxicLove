@@ -301,6 +301,7 @@ class HubOps:
         self._sabbath("powerup", nh.LINES["research"])
         gathered: list[str] = []
         source_url = u
+        via_browser = False  # 内蔵ブラウザ（ログイン中のページかもしれない）で読んだか
 
         # 1) URL 指定がある時：内蔵ブラウザが使えればブラウザ、無ければ web_fetch
         if u.startswith(("http://", "https://")):
@@ -309,6 +310,7 @@ class HubOps:
                     await self.browser.call("open", {"url": u}, who=nh.SABBATH_WHO, timeout=25.0)
                     page = await self.browser.call("read", {"scope": "view"}, who=nh.SABBATH_WHO, timeout=20.0)
                     gathered.append(f"URL: {page.get('url', u)}\nタイトル: {page.get('title', '')}\n{str(page.get('text') or '')[:3500]}")
+                    via_browser = True
                 except Exception:
                     pass
             if not gathered:
@@ -347,7 +349,8 @@ class HubOps:
 
         seed = None
         if save_seed and summary:
-            src = "browser" if u else "trend"
+            # 内蔵ブラウザで読んだページはユーザーのログインが乗っているかもしれないので PRIVATE_CORE（browser_private）
+            src = "browser_private" if via_browser else ("browser" if u else "trend")
             added = self.hub.add([{
                 "source": src,
                 "topic": (q or u)[:40],

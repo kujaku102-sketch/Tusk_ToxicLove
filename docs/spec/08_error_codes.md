@@ -63,6 +63,7 @@ Tusk_core `ERROR_POLICY.md` / `ERROR_CODES.md` に従う `[A5]`。共通コー�
 | `M260` | extension_error | 拡張機能が例外を出したので、その拡張だけ止めた |
 | `M261` | api_origin_refused | ローカル API に別のサイト（許可していない Origin / Host）から来たので断った |
 | `M262` | api_token_refused | ローカル API にトークン（runtime/core.token）が無い・違う接続が来たので断った |
+| `M270` | keys_store_unreadable | keys.dpapi が読めない（壊れた・別の Windows ユーザーで作った）。消さずに `keys.dpapi.unreadable-<日時>` へ退けてから新しく保存した |
 | `M280` | a2a_hop_limit | 掛け合いが上限に達して打ち切った |
 | `M281` | turn_cancelled | 割り込みで生成を止めた |
 | `M282` | tool_step_limit | 1回の発言でツールを呼べる回数（`agent.max_steps`）に達したので、言葉で答えさせた |

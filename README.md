@@ -35,6 +35,7 @@
 起動後、画面上部の案内バー（または左下の歯車 → **キー** タブ）から以下いずれかを設定します：
 - **Gemini** (`GEMINI_API_KEY`) / **Claude** (`ANTHROPIC_API_KEY`) / **OpenAI・OpenRouter**
 - **ローカル LLM（Ollama / LM Studio）**：キー不要。設定 → キー →「OpenAI互換接続先」で `Ollama` 等を選ぶだけ
+  - ローカルは窓が狭いので、TTL は 8,192 トークンとみなして古い履歴を外す。窓を広げたら（Ollama の `OLLAMA_CONTEXT_LENGTH` など）、キャラの `provider.options.context_limit` も同じ数にする
 
 ### 3. 話しかける・育てる・配る
 - 左バーからキャラを選んで会話開始（`Ctrl+F` で履歴検索、`Ctrl+Shift+P` でコマンドパレット、`Ctrl+L` でエディタ選択範囲を添付）

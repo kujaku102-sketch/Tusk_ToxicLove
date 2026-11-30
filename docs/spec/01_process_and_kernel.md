@@ -68,6 +68,10 @@ flowchart LR
   * Origin が無い（CUI・拡張などブラウザ以外）、カーネル自身が配った画面（Origin が `http://<Host>`）、Tauri の殻（`tauri://localhost` / `http(s)://tauri.localhost`）、`settings.json` の `server.allowed_origins` に書いたものだけ通す。
   * ファイル直開き（Origin `null`）は既定で断る。使うなら `server.allowed_origins` に `"null"` を足す（サンドボックスの iframe も `null` なので注意）。
   * 断ったら WebSocket は 1008 で閉じ、REST は 403 `{"error":"M261"}`。M261 は相手ごとに1回だけ残す。
+* ローカル認証トークン（`server.require_token`、既定 ON）：起動のたびに作って `runtime/core.token` に書く。
+  * `/api/health`・`/gui/`・`/vendor/` 以外は、`Authorization: Bearer <トークン>`・`X-TTL-Token`・`?token=` のどれかが要る（WebSocket は `/ws?token=`）。
+  * カーネルが配る画面には `<meta name="ttl-token">` で入れる。Tauri の殻は `core.token` を読んで渡す。CUI・拡張は `core.token` を読む。
+  * 無い・違う時は WebSocket は 1008 で閉じ、REST は 401 `{"error":"M262"}`。M262 はパスごとに1回だけ残す。
 
 **クライアント → カーネル（コマンド）**
 

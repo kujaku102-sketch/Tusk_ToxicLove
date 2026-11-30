@@ -62,6 +62,8 @@ CODES: dict[str, str] = {
     "M260": "extension_error",
     "M261": "api_origin_refused",
     "M262": "api_token_refused",
+    # API キーの保存先（keys.py）
+    "M270": "keys_store_unreadable",
     "M280": "a2a_hop_limit",
     "M281": "turn_cancelled",
     "M282": "tool_step_limit",

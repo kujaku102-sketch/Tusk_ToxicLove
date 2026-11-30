@@ -75,19 +75,44 @@ def _dpapi_unprotect(blob: bytes) -> bytes:
         kernel32.LocalFree(blob_out.pbData)
 
 
-def _dpapi_read_all(path: Path) -> dict[str, str]:
+class _Unreadable(Exception):
+    """keys.dpapi はあるのに読めない（壊れた・別の Windows ユーザーで暗号化された）。"""
+
+
+def _dpapi_load(path: Path) -> dict[str, str]:
+    """無ければ {}。あるのに読めなければ _Unreadable。"""
     if not path.is_file():
         return {}
     try:
         raw = _dpapi_unprotect(path.read_bytes())
         data = json.loads(raw.decode("utf-8"))
-        return {k: str(v) for k, v in data.items() if k in KEY_NAMES and v} if isinstance(data, dict) else {}
-    except Exception:
+    except Exception as exc:
+        raise _Unreadable(f"{type(exc).__name__}: {exc}") from exc
+    if not isinstance(data, dict):
+        raise _Unreadable("not_a_dict")
+    return {k: str(v) for k, v in data.items() if k in KEY_NAMES and v}
+
+
+def _dpapi_read_all(path: Path) -> dict[str, str]:
+    try:
+        return _dpapi_load(path)
+    except _Unreadable:
         return {}
 
 
 def _dpapi_write(path: Path, name: str, value: Optional[str]) -> None:
-    data = _dpapi_read_all(path)
+    try:
+        data = _dpapi_load(path)
+    except _Unreadable as exc:
+        # 黙って空から書き直すと他のキーが消える。元のファイルは消さずに退けておく（元のユーザーなら戻せる）
+        import time
+
+        from . import errors
+
+        aside = path.with_name(f"{path.name}.unreadable-{time.strftime('%Y%m%d-%H%M%S')}")
+        os.replace(path, aside)
+        errors.minor("M270", "keys", "dpapi_read", path.name, f"moved_to={aside.name} {str(exc)[:120]}")
+        data = {}
     if value:
         data[name] = value
     else:
