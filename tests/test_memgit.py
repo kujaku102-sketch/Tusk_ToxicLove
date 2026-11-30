@@ -9,7 +9,7 @@ from ttl import errors, memgit, memsync
 
 
 def git(cwd, *args):
-    return subprocess.run(["git", *args], cwd=str(cwd), capture_output=True, text=True, check=True).stdout
+    return subprocess.run(["git", *args], cwd=str(cwd), capture_output=True, text=True, encoding="utf-8", errors="replace", check=True).stdout
 
 
 def make_char(root, cid="iroha", **meta):

@@ -189,3 +189,15 @@ async def test_ws_exec_is_not_blocking_other_rpcs(kernel, paths):
                 got[msg["id"]] = msg
         assert got[2]["result"]["stopped"] is True
         assert got[1]["result"]["stopped"] is True
+
+
+def test_git_diff_ignores_autocrlf_only_line_endings(tmp_path: Path):
+    """HEAD は LF・手元は CRLF（Git for Windows の autocrlf）でも、全行が変わったように見せない。"""
+    git = ["git", "-c", "user.email=a@b", "-c", "user.name=t", "-c", "core.autocrlf=false"]
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    (tmp_path / "a.py").write_bytes(b"one\n")
+    subprocess.run(git + ["add", "-A"], cwd=tmp_path, check=True)
+    subprocess.run(git + ["commit", "-qm", "init"], cwd=tmp_path, check=True)
+    (tmp_path / "a.py").write_bytes(b"one\r\ntwo\r\n")
+    d = server._ws_git_diff(tmp_path, "a.py")
+    assert d["before"] == "one\n" and d["after"] == "one\ntwo\n"

@@ -510,6 +510,9 @@ def _ws_git_diff(root, rel: str) -> dict[str, Any]:
         return {"path": rel, "skipped": True}
     if b"\0" in before[:8192] or b"\0" in after[:8192]:
         return {"path": rel, "binary": True}
+    # Git for Windows の既定（core.autocrlf=true）だと HEAD は LF・手元は CRLF。そのまま並べると全行が変わって見える
+    if (b"\r\n" in before) != (b"\r\n" in after):
+        before, after = before.replace(b"\r\n", b"\n"), after.replace(b"\r\n", b"\n")
     return {
         "path": rel,
         "before": before.decode("utf-8", errors="replace"),
