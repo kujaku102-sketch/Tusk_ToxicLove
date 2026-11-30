@@ -27,7 +27,9 @@ DISTILL_SYSTEM = """\
 
 出力は JSON だけ。前置きもコードブロックも付けない。形はこれ：
 {{"diary": "日記の本文（{name}の口調で。感情が大きく動いた場面には [EMO: タグ] を付ける）",
-  "current_focus": "current_focus.md の新しい全文（Markdown。進行中の案件・次回の約束・関係のフェーズを残す）"}}
+  "current_focus": "current_focus.md の新しい全文（Markdown。進行中の案件・次回の約束・関係のフェーズを残す）",
+  "affection_delta": 0.0}}
+（affection_delta は規程で指示がある時だけ -0.05〜+0.05 の範囲で動かす。通常は 0.0）
 """
 
 DISTILL_USER = """\
@@ -40,9 +42,32 @@ DISTILL_USER = """\
 # クリップボード（必ず残す）
 {clips}
 
+# サバスちゃん経由の最近の話題（たまたま目に入った他所の話）
+{hub_seeds}
+
 # 手元メモの未蒸留分
 {buffer}
 """
+
+
+def _recent_hub_seeds(kernel: Any, limit: int = 8) -> str:
+    """サバスちゃん（中立ハブ）が最近集めたシードを短く整形する。無ければ空。"""
+    try:
+        if not hasattr(kernel, "hub_enabled") or not kernel.hub_enabled():
+            return "（なし）"
+        seeds = list(kernel.hub.seeds() or [])
+    except Exception:
+        return "（なし）"
+    if not seeds:
+        return "（なし）"
+    lines: list[str] = []
+    for s in seeds[-limit:]:
+        src = str(s.get("source") or "").strip()
+        title = str(s.get("title") or "").strip()
+        excerpt = str(s.get("excerpt") or "").strip().replace("\n", " ")[:180]
+        head = f"[{src}] {title}" if src and title else (title or src or "話題")
+        lines.append(f"- {head}: {excerpt}" if excerpt else f"- {head}")
+    return "\n".join(lines) or "（なし）"
 
 
 def _parse_json(text: str) -> dict[str, Any]:
@@ -59,11 +84,22 @@ def _parse_json(text: str) -> dict[str, Any]:
     return data
 
 
+def _parse_affection_delta(data: dict[str, Any]) -> float:
+    raw = data.get("affection_delta")
+    if raw is None or isinstance(raw, bool):
+        return 0.0
+    try:
+        return max(-0.05, min(0.05, float(raw)))
+    except (TypeError, ValueError):
+        return 0.0
+
+
 async def _generate(kernel: Any, char: Character, room_id: str, buffer: str, clips: list[str]) -> dict[str, Any]:
     rule = (char.focus / "distillation_rule.md")
     rule_text = rule.read_text(encoding="utf-8") if rule.exists() else "日記にまとめ、フォーカスを更新する。"
     focus_path = memory.current_focus_path(char)
     focus = focus_path.read_text(encoding="utf-8") if focus_path.exists() else ""
+    hub_seeds = _recent_hub_seeds(kernel)
     try:
         adapter = kernel.adapters.get(char.adapter_for("work"))
         spec = SessionSpec(
@@ -73,7 +109,8 @@ async def _generate(kernel: Any, char: Character, room_id: str, buffer: str, cli
             options=dict(char.provider.get("options", {})),
         )
         raw = await one_shot(adapter, spec, DISTILL_USER.format(room_id=room_id, focus=focus, buffer=buffer,
-                                                                 clips="\n".join(clips) or "（なし）"))
+                                                                 clips="\n".join(clips) or "（なし）",
+                                                                 hub_seeds=hub_seeds))
         return _parse_json(raw)
     except errors.TTLError as exc:
         raise errors.TTLError("F221", "distill", "generate", f"{exc.code}:{exc.reason}") from exc
@@ -105,6 +142,7 @@ async def distill(kernel: Any, char: Character, room_id: str, *, reason: str = "
     clips = memory.clipboard_entries(char)
     diary: Optional[Path] = None
     failure: Optional[errors.TTLError] = None
+    distill_aff_delta = 0.0
     try:
         for path in memory.pending_archives(char, room_id):
             buffer = memory.archive_buffer(path)
@@ -112,6 +150,7 @@ async def distill(kernel: Any, char: Character, room_id: str, *, reason: str = "
                 data = await _generate(kernel, char, room_id, buffer, clips)
                 try:
                     diary = _write(char, room_id, data)
+                    distill_aff_delta += _parse_affection_delta(data)
                     clips = _promote_clips(char, clips)
                 except OSError as exc:
                     raise errors.TTLError("F221", "distill", "write", str(exc)) from exc
@@ -124,6 +163,7 @@ async def distill(kernel: Any, char: Character, room_id: str, *, reason: str = "
             data = await _generate(kernel, char, room_id, buffer, clips)
             try:
                 diary = _write(char, room_id, data)
+                distill_aff_delta += _parse_affection_delta(data)
                 # Step 5：手元メモを初期テンプレートへ（生ログは distilled として退避に残す）。
                 # 昇格したクリップボードも空に戻す（ToxicPipes Phase 2）
                 # v2.1：最後の3往復（distill.keep_recent_turns）は日時つきで残して、再開の一言目につなぐ
@@ -148,6 +188,13 @@ async def distill(kernel: Any, char: Character, room_id: str, *, reason: str = "
         state["last_distill_time"] = int(time.time())
         state["boredom"] = 0.0
         state["curiosity_wait"] = 0.0
+        if distill_aff_delta and "affection" in state:
+            from . import affection as aff_mod
+            cur_aff = float(state.get("affection") or 0.0)
+            clamped_delta = max(-0.05, min(0.05, distill_aff_delta))
+            state["affection"] = round(max(0.0, min(1.0, cur_aff + clamped_delta)), 4)
+            tmpl = kernel._template_meta(char.character_id) if hasattr(kernel, "_template_meta") else None
+            aff_mod.follow_mode(state, aff_mod.levels(char.meta, tmpl))
         memory.save_state(char, state)
     except OSError as exc:
         raise errors.TTLError("F221", "distill", "write", str(exc)) from exc

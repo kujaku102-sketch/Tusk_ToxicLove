@@ -88,14 +88,17 @@ def affection_moves(meta: dict[str, Any], template_meta: Optional[dict[str, Any]
                     cfg: Optional[dict[str, Any]] = None) -> bool:
     """このターンの meta で affection を動かすか。
 
-    好感度の段階が ON なら動かす。段階を持たないキャラでも turn_meta.affection_delta が true なら、
+    好感度の段階が ON なら動かす（ただし turn_meta.affection_delta が明示的に false なら動かさない）。
+    段階を持たないキャラでも turn_meta.affection_delta が true なら、
     affection を状態値（親愛・共犯度）として delta だけで動かす。ただし ♡ を明示的に OFF にしたキャラは動かさない。
     """
     from . import affection as aff_mod
 
+    cfg = config(meta, template_meta) if cfg is None else cfg
+    if cfg.get("affection_delta") is False:
+        return False
     if aff_mod.enabled(meta, template_meta):
         return True
-    cfg = config(meta, template_meta) if cfg is None else cfg
     return bool(cfg.get("affection_delta")) and aff_mod.pick("enabled", meta, template_meta) is None
 
 
