@@ -115,7 +115,6 @@ CLOSERS = "」』）)】〕♪〜~ー♡！？!? 　"
 _SENTENCE_END_RE = re.compile(r"[。！？!?♡]+|…{2,}")
 _SENTENCE_ENDS = ("。", "！", "？", "!", "?", "♡", "……")
 _BUBBLE_TAIL = "」』）)】〕♪〜~ー 　"
-LEADING_ELLIPSIS_RE = re.compile(r"(^|(?<=[。！？!?\n]))\s*…{2,}")
 
 
 def _is_meta_english(line: str) -> bool:
@@ -376,8 +375,6 @@ class Shaper:
                 self.clean += "\n"
             return out
         self.clean += text.strip() + ("\n" if complete else "")
-        # 文頭・句点直後の「……」は地雷なので消す
-        self.clean = LEADING_ELLIPSIS_RE.sub(lambda m: m.group(1), self.clean)
         return out
 
     def _flush_table(self) -> list[dict[str, Any]]:
