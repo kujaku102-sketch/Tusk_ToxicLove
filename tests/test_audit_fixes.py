@@ -62,7 +62,7 @@ async def test_unexpected_error_is_reported_not_swallowed(kernel, paths, monkeyp
 
 async def test_gemini_wraps_network_errors(monkeypatch):
     pytest.importorskip("google.genai")
-    import httpx
+    httpx = pytest.importorskip("httpx")
 
     from ttl.adapters import gemini
 

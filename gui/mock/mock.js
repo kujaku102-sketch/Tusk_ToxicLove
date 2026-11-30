@@ -37,6 +37,19 @@ function candidateHosts() {
   return out;
 }
 
+// ttl-core が配った画面には <meta name="ttl-token"> が入る（server.require_token、既定ON）。?token= でも渡せる
+function ttlToken() {
+  const q = new URLSearchParams(location.search).get("token");
+  if (q) return q.trim();
+  const meta = document.querySelector('meta[name="ttl-token"]');
+  return meta && meta.content ? meta.content.trim() : "";
+}
+
+function withToken(path) {
+  const t = ttlToken();
+  return t ? path + (path.includes("?") ? "&" : "?") + "token=" + encodeURIComponent(t) : path;
+}
+
 function tryConnect(hosts) {
   if (!hosts.length) {
     setConn(false, "未接続");
@@ -44,7 +57,7 @@ function tryConnect(hosts) {
     return;
   }
   const host = hosts[0];
-  const ws = new WebSocket(`ws://${host}/ws`);
+  const ws = new WebSocket(`ws://${host}${withToken("/ws")}`);
   let opened = false;
   ws.onopen = () => { opened = true; state.ws = ws; state.host = host; setConn(true); boot(); };
   ws.onmessage = (ev) => onMessage(JSON.parse(ev.data));
@@ -732,7 +745,7 @@ editor.onSave = save;
 (async () => {
   let localBase = null;
   if (location.protocol.startsWith("http")) {
-    try { localBase = (await (await fetch("/api/gui/config")).json()).monaco_base; } catch (_) { /* CDN で読む */ }
+    try { localBase = (await (await fetch(withToken("/api/gui/config"))).json()).monaco_base; } catch (_) { /* CDN で読む */ }
   }
   tryConnect(candidateHosts());
   await editor.init(localBase);

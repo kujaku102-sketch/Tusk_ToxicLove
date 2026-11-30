@@ -62,6 +62,7 @@ Tusk_core `ERROR_POLICY.md` / `ERROR_CODES.md` に従う `[A5]`。共通コー�
 | `M243` | turn_meta_repaired | `<turn_meta>` が壊れていた（閉じタグ抜け `no_close`・JSON が読めない `bad_json`・長すぎ `overflow`）ので、中身を捨てて言葉だけ拾った。状態の書き込みに失敗した時も（`turn_meta_state`） |
 | `M260` | extension_error | 拡張機能が例外を出したので、その拡張だけ止めた |
 | `M261` | api_origin_refused | ローカル API に別のサイト（許可していない Origin / Host）から来たので断った |
+| `M262` | api_token_refused | ローカル API にトークン（runtime/core.token）が無い・違う接続が来たので断った |
 | `M280` | a2a_hop_limit | 掛け合いが上限に達して打ち切った |
 | `M281` | turn_cancelled | 割り込みで生成を止めた |
 | `M282` | tool_step_limit | 1回の発言でツールを呼べる回数（`agent.max_steps`）に達したので、言葉で答えさせた |
@@ -109,5 +110,6 @@ Tusk_core `ERROR_POLICY.md` / `ERROR_CODES.md` に従う `[A5]`。共通コー�
 
 | Code | Name | 条件 |
 | :--- | :--- | :--- |
+| `M390` | mcp_server_failed | mcp.json の MCP サーバーの設定が読めない・起動や接続に失敗した（そのサーバーだけ外して続行） |
 | `F395` | module_disabled | `settings.json` の `modules.enabled` で無効化されている機能モジュールの RPC コマンドが呼ばれた |
 | `M394` | module_lifecycle_failed | 機能モジュールの読み込み・起動・停止に失敗した（そのモジュールだけスキップしてコアは続行） |
