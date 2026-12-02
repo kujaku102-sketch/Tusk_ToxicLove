@@ -5,7 +5,12 @@
   "ask_name_min_affection": 0.3,
   "burst_permission_enabled": true,
   "burst_permission_min_affection": 0.5,
+  "burst_permission_min_topics": 3,
   "burst_permission_retry_cooldown_sec": 3600,
+  "height_lookup_enabled": true,
+  "height_lookup_min_affection": 0.65,
+  "unwritten_page_enabled": true,
+  "unwritten_page_min_affection": 0.8,
   "hyperfocus_count": 5,
   "default_fallback_topics": [
     "シューゲイザー",

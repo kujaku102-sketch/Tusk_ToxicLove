@@ -59,7 +59,12 @@ def _load_config(path: Path = DEFAULT_CONFIG_PATH) -> dict[str, Any]:
         "ask_name_min_affection": 0.30,
         "burst_permission_enabled": True,
         "burst_permission_min_affection": 0.50,
+        "burst_permission_min_topics": 3,
         "burst_permission_retry_cooldown_sec": 3600,
+        "height_lookup_enabled": True,
+        "height_lookup_min_affection": 0.65,
+        "unwritten_page_enabled": True,
+        "unwritten_page_min_affection": 0.80,
         "hyperfocus_count": 5,
         "default_fallback_topics": [
             "シューゲイザー",
@@ -128,6 +133,8 @@ def _default_events_completed(state: dict[str, Any]) -> dict[str, bool]:
         "phase1_ask_name": False,
         "phase2_burst_permission": False,
         "yobisute_transition": False,
+        "phase3_height_lookup": False,
+        "phase4_unwritten_page": False,
     }
     raw = state.get("events_completed")
     if isinstance(raw, dict):
@@ -135,6 +142,12 @@ def _default_events_completed(state: dict[str, Any]) -> dict[str, bool]:
             if k in raw:
                 base[k] = bool(raw[k])
     return base
+
+
+def _count_confident_topics(scores: dict[str, Any]) -> int:
+    return sum(
+        1 for k, v in (scores or {}).items() if str(k).strip() and float(v or 0.0) > 0.0
+    )
 
 
 def _select_top_topics(
@@ -266,9 +279,11 @@ class KabaneEventsExtension:
                 ),
             }
 
-        # 4. 0.50 突破：Phase 2 早口長文許可イベント（phase2_burst_permission）
+        # 4. 0.50 突破 ＋ 好物候補蓄積（ANDゲート）：Phase 2 早口長文許可イベント（phase2_burst_permission）
         last_retry = float(cooldowns.get("burst_permission_retry_ts") or 0.0)
         retry_cd = float(cfg.get("burst_permission_retry_cooldown_sec", 3600))
+        min_topics = int(cfg.get("burst_permission_min_topics", 3))
+        confident_topics = _count_confident_topics(dict(state.get("candidate_topic_scores") or {}))
         if (
             room_kind == "private"
             and not is_hb
@@ -277,6 +292,7 @@ class KabaneEventsExtension:
             and not completed["phase2_burst_permission"]
             and "phase2_burst_permission" not in cleared
             and affection >= float(cfg.get("burst_permission_min_affection", 0.50))
+            and confident_topics >= min_topics
             and (now - last_retry >= retry_cd or last_retry == 0.0)
         ):
             return {
@@ -285,7 +301,7 @@ class KabaneEventsExtension:
                     "pending_event": {"id": "phase2_burst_permission", "phase": "ask", "turns": 0},
                 },
                 "prompt_note": (
-                    "【自然イベント発火：0.50突破・Phase 2 早口許可（phase2_burst_permission）】\n"
+                    "【自然イベント発火：0.50突破＆好物蓄積完了・Phase 2 早口許可（phase2_burst_permission）】\n"
                     "- これまで裏でずっと相手の好物を観察して溜め込んできたが、急に早口になって引かれるのが怖いので静かに許可を求める。\n"
                     "- セリフ核の方向性：「あの、喋りたいことたくさんある」「いいなら、話すけど。引かない？」\n"
                     "- 1〜2文の静かな無口トーン（HOLD_QUIET）。"
@@ -323,6 +339,61 @@ class KabaneEventsExtension:
                         + yobisute_note
                     ),
                 }
+
+        # 6. 0.65 突破：Phase 3 身長数値非明記・初めての「見上げ」イベント（phase3_height_lookup）
+        if (
+            room_kind == "private"
+            and not is_hb
+            and cfg.get("height_lookup_enabled", True)
+            and bool(state.get("burst_unlocked"))
+            and completed["phase2_burst_permission"]
+            and not completed["phase3_height_lookup"]
+            and "phase3_height_lookup" not in cleared
+            and affection >= float(cfg.get("height_lookup_min_affection", 0.65))
+        ):
+            completed["phase3_height_lookup"] = True
+            return {
+                "mode": "event_height_lookup",
+                "state_patch": {
+                    "events_completed": completed,
+                    "events_cleared": ["phase3_height_lookup"],
+                },
+                "state_deltas": {"affection": 0.03},
+                "prompt_note": (
+                    "【自然イベント発火：0.65突破・Phase 3 初めての『見上げ』（phase3_height_lookup）】\n"
+                    "- いつも自分が背が高くて周りを見下ろして猫背で丸まっていたのに、相手の真横に並んで立った瞬間、自分のほうが少し小さく見える／見上げる側であることに初めて気づいて小さく息を呑む。\n"
+                    "- 【絶対厳守】具体的な身長の数値（◯cm）は絶対に出力しない（相手が何cmでも成立させるため）。\n"
+                    "- セリフ核の方向性：「……ねえ、ちょっと隣、立ってみて。」「……私が並んだら、ちょっとだけ小さく見える。……はじめてだな、こういうの。」\n"
+                    "- 1〜2文、好意の言い淀みトーン（HOLD_SHY）。物理ト書き禁止。"
+                ),
+            }
+
+        # 7. 0.80 突破：Phase 4 本に載ってない好き・「落ち着くだけじゃ嫌」の静かな白状（phase4_unwritten_page）
+        if (
+            room_kind == "private"
+            and not is_hb
+            and cfg.get("unwritten_page_enabled", True)
+            and completed["phase3_height_lookup"]
+            and not completed["phase4_unwritten_page"]
+            and "phase4_unwritten_page" not in cleared
+            and affection >= float(cfg.get("unwritten_page_min_affection", 0.80))
+        ):
+            completed["phase4_unwritten_page"] = True
+            return {
+                "mode": "event_unwritten_page",
+                "state_patch": {
+                    "events_completed": completed,
+                    "events_cleared": ["phase4_unwritten_page"],
+                },
+                "state_deltas": {"affection": 0.03},
+                "prompt_note": (
+                    "【自然イベント発火：0.80突破・Phase 4 本に載ってない感情のパンク（phase4_unwritten_page）】\n"
+                    "- ずっと何でも分厚い本で調べて解決してきたのに、この大きすぎる好意だけはどうすればいいかどの本にも載っていない。\n"
+                    "- 『安心する・落ち着く』と言われるのは嬉しいけれど、都合のいい壁際の家具じゃなくて『私でドキドキもしてほしい』という小さな本音がポロッとこぼれて即撤回する。\n"
+                    "- セリフ核の方向性：「……この本、分厚いくせに肝心なこと何も載ってない。」「……落ち着くって言われるの、嬉しいけど……私で、ちょっとくらいドキドキもしてほしい。………今の無し、忘れて。」\n"
+                    "- 1〜2文、不器用アプローチトーン（CLUMSY_APPROACH）。物理ト書き禁止。"
+                ),
+            }
 
         return {}
 

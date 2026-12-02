@@ -115,6 +115,58 @@ def test_full_kabane_progression_and_hyperfocus_burst():
     state = _apply_patch(state, r5)
     assert state["event_flags"]["burst_cooldown_pending"] is False
 
+    # 7. 0.65 突破 -> Phase 3 身長数値非明記・初めての「見上げ」イベント
+    state["affection"] = 0.65
+    r6 = ext.on_before_turn({"speaker": "domeki_kabane", "state": state, "user_messages": ["ちょっとコーヒー淹れに立とうか"]})
+    assert r6["mode"] == "event_height_lookup"
+    assert "具体的な身長の数値" in r6["prompt_note"]
+    state = _apply_patch(state, r6)
+    assert state["events_completed"]["phase3_height_lookup"] is True
+
+    # 一度完了したら再発火しない
+    r7 = ext.on_before_turn({"speaker": "domeki_kabane", "state": state, "user_messages": ["もう一回並ぼう"]})
+    assert r7 == {}
+
+    # 8. 0.80 突破 -> Phase 4 本に載ってない好き・「落ち着くだけじゃ嫌」の白状イベント
+    state["affection"] = 0.80
+    r8 = ext.on_before_turn({"speaker": "domeki_kabane", "state": state, "user_messages": ["かばねが隣にいると落ち着くなあ"]})
+    assert r8["mode"] == "event_unwritten_page"
+    assert "ドキドキもしてほしい" in r8["prompt_note"]
+    state = _apply_patch(state, r8)
+    assert state["events_completed"]["phase4_unwritten_page"] is True
+
+    r9 = ext.on_before_turn({"speaker": "domeki_kabane", "state": state, "user_messages": ["もう一回言ってみて"]})
+    assert r9 == {}
+
+
+def test_phase2_and_gate_waits_until_min_topics_collected():
+    mod = _load_mod()
+    ext = mod.create_module()
+    state = {
+        "affection": 0.52,
+        "address_stage": "kun",
+        "user_name": "をかず",
+        "active_target_person": "をかずくん",
+        "burst_unlocked": False,
+        "events_completed": {
+            "intro_oki_mono": True,
+            "apology_senpai": True,
+            "phase1_ask_name": True,
+            "phase2_burst_permission": False,
+            "yobisute_transition": False,
+            "phase3_height_lookup": False,
+        },
+        # まだ好物候補が 1 件しか溜まっていない -> 早漏暴発しない！
+        "candidate_topic_scores": {"シューゲイザー": 2.0},
+    }
+    r_wait = ext.on_before_turn({"speaker": "domeki_kabane", "state": state, "user_messages": ["今日も静かだね"]})
+    assert r_wait == {}
+
+    # 3 件以上溜まった瞬間に満を持して Phase 2 が発火する
+    state["candidate_topic_scores"] = {"シューゲイザー": 2.0, "エフェクター": 1.0, "メロコア": 1.0}
+    r_fire = ext.on_before_turn({"speaker": "domeki_kabane", "state": state, "user_messages": ["今日も静かだね"]})
+    assert r_fire["mode"] == "event_burst_permission"
+
 
 def test_urgent_work_suppresses_event_interruption():
     mod = _load_mod()
