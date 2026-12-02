@@ -25,9 +25,11 @@
 
 ```http
 POST http://127.0.0.1:<port>/api/ext/event
+Authorization: Bearer <runtime/core.token の中身>
 {"extension_id":"avatar-iroha","type":"touch","character_id":"nanakiba_iroha","part":"head","gesture":"pat"}
 ```
 
+* ポートは `runtime/core.port`、トークンは `runtime/core.token`（カーネルの起動ごとに変わる）を読む。トークンが無い・違うと 401 `{"error":"M262"}`（01 §2.1）。
 * カーネルはこれを、そのキャラ宛ての「文字ではないユーザー行動」として扱う（例：「（頭を撫でられた）」を添えて発言を依頼する）。
 * `type` は当面 `touch` と `voice_text`（拡張側で文字起こしした音声）の2つ。足す時は本書に追記する。
 

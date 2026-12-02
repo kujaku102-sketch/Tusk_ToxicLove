@@ -63,7 +63,13 @@ async def dispatch(kernel: Kernel, cmd: str, args: dict[str, Any]) -> Any:
     raise ValueError(f"unknown_command:{cmd}")
 
 
-BACKGROUND_CMDS = {"workspace.exec", "workspace.search"}  # 長時間コマンド・検索は待たずに並列処理
+# 待たずに並列で回すコマンド。ネット・モデル・外部プロセスを待つものをここに入れておかないと、
+# その間この画面の他の操作（承認の返事も）が全部止まる
+BACKGROUND_CMDS = {
+    "workspace.exec", "workspace.search",
+    "distill.run", "memory.sync", "memory.target", "persona.sync", "persona.eval",
+    "hub.crawl", "hub.command", "mcp.reload", "models.list", "character.models", "voice.transcribe",
+}
 
 
 def create_app(kernel: Kernel, *, auth_token: Optional[str] = None) -> Starlette:

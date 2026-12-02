@@ -338,3 +338,31 @@ def test_refresh_gives_icon_only_when_user_has_none(paths):
     (root / "icon.webp").write_bytes(b"mine")
     res = chars_mod.refresh_from_template(paths.templates, paths.characters, "nanakiba_iroha")
     assert "icon.png" not in res["changed"] and not (root / "icon.png").exists()
+
+
+async def test_distill_affection_delta_respects_heart_toggle(kernel):
+    """蒸留の affection_delta は、♡ を OFF にしたキャラでは動かさない（ON なら ±0.05 まで動く）。"""
+    from ttl import distill as distill_mod
+
+    reply = json.dumps({"diary": "話した。", "current_focus": "# 現在のフォーカス\n", "affection_delta": 0.05},
+                       ensure_ascii=False)
+    iroha = kernel.registry.get("nanakiba_iroha")
+    dm = "dm:nanakiba_iroha"
+
+    kernel.set_affection_enabled("nanakiba_iroha", False)
+    mock.SCRIPT.append("やほ")
+    await kernel.post(dm, "やほ")
+    await kernel.wait(dm)
+    before = memory.load_state(iroha)["affection"]
+    mock.SCRIPT.append(reply)
+    assert await distill_mod.distill(kernel, iroha, dm)
+    assert memory.load_state(iroha)["affection"] == before
+
+    kernel.set_affection_enabled("nanakiba_iroha", True)
+    mock.SCRIPT.append("またね")
+    await kernel.post(dm, "またね")
+    await kernel.wait(dm)
+    before = memory.load_state(iroha)["affection"]
+    mock.SCRIPT.append(reply)
+    assert await distill_mod.distill(kernel, iroha, dm)
+    assert abs(memory.load_state(iroha)["affection"] - (before + 0.05)) < 1e-6

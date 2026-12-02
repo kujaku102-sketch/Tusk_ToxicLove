@@ -468,3 +468,45 @@ async def test_dedicated_sabbath_clock_lifecycle(kernel):
     finally:
         await kernel.stop()
     assert kernel._sabbath_clock is None
+
+
+def test_distill_seeds_keep_private_out_of_locked_chars_and_groups(kernel):
+    """蒸留に渡すシード：PRIVATE_CORE は解禁済みキャラの個チャだけ。前回の蒸留より前のものは渡さない。"""
+    from ttl import distill
+
+    kernel.hub.add([
+        {"source": "chat", "topic": "基板探し", "summary": "別の部屋で基板を探していた。"},
+        {"source": "trend", "topic": "新作プリン発売", "summary": "コンビニで固めプリンが出た。"},
+    ])
+    char = kernel.registry.get("nanakiba_iroha")
+    dm = "dm:nanakiba_iroha"
+    text = distill._recent_hub_seeds(kernel, char, dm)
+    assert "固めプリン" in text and "[trend] 新作プリン発売" in text
+    assert "基板" not in text  # 解禁前は会話由来のシードを読ませない
+
+    _make_idle(kernel, "nanakiba_iroha", 0, private_mode_unlocked=True)
+    assert "基板" in distill._recent_hub_seeds(kernel, char, dm)
+    group = next((r for r in kernel.rooms.list() if r.kind == "group"), None)
+    if group is not None:
+        assert "基板" not in distill._recent_hub_seeds(kernel, char, group.room_id)
+
+    _make_idle(kernel, "nanakiba_iroha", 0, last_distill_time=int(time.time()) + 60)
+    assert distill._recent_hub_seeds(kernel, char, dm) == "（なし）"  # 前回の蒸留までに読んだ分は繰り返さない
+
+
+async def test_research_via_builtin_browser_saves_private_seed(kernel):
+    """内蔵ブラウザで読んだ下調べ（ログイン中のページかもしれない）は PRIVATE_CORE のシードにする。"""
+
+    class FakeBrowser:
+        available = True
+
+        async def call(self, op, args, who=None, timeout=0):
+            if op == "read":
+                return {"url": "https://mail.example.com/inbox", "title": "受信箱", "text": "請求書が届いています"}
+            return {}
+
+    kernel.browser = FakeBrowser()
+    kernel.settings.set("neutral_hub.adapter", "off")
+    res = await kernel.hub_research("受信箱", url="https://mail.example.com/inbox", save_seed=True)
+    assert res["seed"] is not None
+    assert res["seed"]["scope"] == "PRIVATE_CORE" and res["seed"]["source"] == "browser"

@@ -61,6 +61,9 @@ CODES: dict[str, str] = {
     "M243": "turn_meta_repaired",
     "M260": "extension_error",
     "M261": "api_origin_refused",
+    "M262": "api_token_refused",
+    # API キーの保存先（keys.py）
+    "M270": "keys_store_unreadable",
     "M280": "a2a_hop_limit",
     "M281": "turn_cancelled",
     "M282": "tool_step_limit",
@@ -93,6 +96,8 @@ CODES: dict[str, str] = {
     "M371": "hub_crawl_failed",
     # 許可の白リスト（permissions.py）
     "M380": "always_allow_added",
+    # MCP クライアント（mcp_client.py）
+    "M390": "mcp_server_failed",
     # 着脱可能モジュール（module_host.py）
     "F395": "module_disabled",
     "M394": "module_lifecycle_failed",

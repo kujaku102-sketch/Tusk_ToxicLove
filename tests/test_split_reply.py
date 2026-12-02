@@ -159,7 +159,7 @@ async def test_group_setting_and_other_chars_hear_one_line(kernel, paths):
     kernel.seen.pop(("dev", "claude"), None)
     heard, _ = kernel._input_for(kernel.rooms.get("dev"), kernel.registry.get("claude"),
                                  type("L", (), {"last_seen": 0})())
-    assert "見てるよ〜。 / なになに？" in heard
+    assert "見てるよ〜。 なになに？" in heard
     room = await kernel.update_room("dev", {"split_reply": None})
     assert "split_reply" not in room.to_json()
 

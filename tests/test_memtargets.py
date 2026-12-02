@@ -338,7 +338,9 @@ def test_both_changed_goes_to_conflict_screen_and_resolve_is_sent(tmp_path):
     rows = memgit.conflicts(c)  # 裏の git が無くても記録は残る
     assert [r["path"] for r in rows] == ["long_term_memory/note.md"]
     one = memgit.conflict(c, "long_term_memory/note.md")
-    assert one["ours"] == "手元で書いた長いほう\n" and one["theirs"] == "向こうで書いた\n"
+    # Windows では write_text が CRLF で書くので改行は揃えて比べる
+    assert one["ours"].replace("\r\n", "\n") == "手元で書いた長いほう\n"
+    assert one["theirs"].replace("\r\n", "\n") == "向こうで書いた\n"
     with pytest.raises(ValueError):
         memgit.resolve(c, "long_term_memory/note.md", pick="base")  # 前の版は無い：消さない
     assert note.is_file()

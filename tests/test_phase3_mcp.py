@@ -105,3 +105,41 @@ async def test_command_registry_and_mcp_rpc(kernel):
         assert out == {"pong": 123}
     finally:
         server.COMMANDS.pop("test.ping_reg", None)
+
+
+BIG_MCP_SERVER = FAKE_MCP_SERVER.replace(
+    'res = {"content": [{"type": "text", "text": f"sum={total}"}]}',
+    'res = {"content": [{"type": "text", "text": "x" * 300000 + f"sum={total}"}]}',
+)
+
+
+async def test_mcp_big_single_line_reply(tmp_path):
+    """1行 64KB を超える応答（ファイルの中身・スクショ等）でも落ちない。"""
+    from ttl.mcp_client import MCPServerClient
+
+    script = tmp_path / "big_mcp.py"
+    script.write_text(BIG_MCP_SERVER, encoding="utf-8")
+    c = MCPServerClient("big", {"command": sys.executable, "args": [str(script)]})
+    await c.start()
+    try:
+        assert c.connected, c.error
+        out = await c.call_tool("echo_sum", {"a": 1, "b": 2})
+        assert out.endswith("sum=3") and len(out) > 300000
+    finally:
+        await c.close()
+
+
+def test_mcp_command_resolves_cmd_shims_on_windows(monkeypatch, tmp_path):
+    """Windows で "npx" を npx.cmd の実パスに直す（CreateProcess は .exe しか補わない）。"""
+    import shutil
+
+    from ttl import mcp_client
+
+    monkeypatch.setattr(mcp_client.os, "name", "nt")
+    shim = str(tmp_path / "npx.CMD")
+    monkeypatch.setattr(shutil, "which", lambda cmd, path=None: shim if cmd == "npx" else None)
+    assert mcp_client.resolve_command("npx") == shim
+    assert mcp_client.resolve_command("nothere") == "nothere"
+    assert mcp_client.resolve_command(r"C:\tools\node.exe") == r"C:\tools\node.exe"
+    monkeypatch.setattr(mcp_client.os, "name", "posix")
+    assert mcp_client.resolve_command("npx") == "npx"

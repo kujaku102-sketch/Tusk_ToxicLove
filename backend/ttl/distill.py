@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 from typing import Any, Optional
 
-from . import errors, memory
+from . import errors, memory, turn_meta
 from .adapters import SessionSpec, one_shot
 from .characters import Character
 
@@ -50,21 +50,46 @@ DISTILL_USER = """\
 """
 
 
-def _recent_hub_seeds(kernel: Any, limit: int = 8) -> str:
-    """サバスちゃん（中立ハブ）が最近集めたシードを短く整形する。無ければ空。"""
+def _recent_hub_seeds(kernel: Any, char: Optional[Character] = None, room_id: str = "", limit: int = 8) -> str:
+    """サバスちゃん（中立ハブ）が前回の蒸留より後に集めたシードを短く整形する。無ければ「（なし）」。
+
+    Heartbeat と同じ規則で絞る：PRIVATE_CORE（会話・inbox・GitHub など）は、個チャで解禁済みのキャラの時だけ。
+    グループや解禁前のキャラの日記に、よその部屋でユーザーが打った文が混ざらないように。
+    """
     try:
         if not hasattr(kernel, "hub_enabled") or not kernel.hub_enabled():
             return "（なし）"
         seeds = list(kernel.hub.seeds() or [])
     except Exception:
         return "（なし）"
-    if not seeds:
-        return "（なし）"
+    private_ok = False
+    since = 0.0
+    if char is not None:
+        try:
+            state = memory.load_state(char)
+        except Exception:
+            state = {}
+        room = kernel.rooms.get(room_id) if room_id and hasattr(kernel, "rooms") else None
+        private_ok = getattr(room, "kind", "") == "private" and bool(state.get("private_mode_unlocked"))
+        try:
+            since = float(state.get("last_distill_time") or 0.0)
+        except (TypeError, ValueError):
+            since = 0.0
+    from . import neutral_hub as nh
+
+    now = time.time()
+    picked: list[dict[str, Any]] = []
+    for s in seeds:
+        if s.get("scope") != "PUBLIC_SAFE" and not private_ok:
+            continue
+        if since and now - nh._age_days(s, now) * 86400.0 <= since:
+            continue  # 前回の蒸留までに出ていたもの（毎回同じシードを読ませない）
+        picked.append(s)
     lines: list[str] = []
-    for s in seeds[-limit:]:
+    for s in picked[-limit:]:
         src = str(s.get("source") or "").strip()
-        title = str(s.get("title") or "").strip()
-        excerpt = str(s.get("excerpt") or "").strip().replace("\n", " ")[:180]
+        title = str(s.get("topic") or s.get("title") or "").strip()
+        excerpt = str(s.get("summary") or s.get("excerpt") or "").strip().replace("\n", " ")[:180]
         head = f"[{src}] {title}" if src and title else (title or src or "話題")
         lines.append(f"- {head}: {excerpt}" if excerpt else f"- {head}")
     return "\n".join(lines) or "（なし）"
@@ -99,7 +124,7 @@ async def _generate(kernel: Any, char: Character, room_id: str, buffer: str, cli
     rule_text = rule.read_text(encoding="utf-8") if rule.exists() else "日記にまとめ、フォーカスを更新する。"
     focus_path = memory.current_focus_path(char)
     focus = focus_path.read_text(encoding="utf-8") if focus_path.exists() else ""
-    hub_seeds = _recent_hub_seeds(kernel)
+    hub_seeds = _recent_hub_seeds(kernel, char, room_id)
     try:
         adapter = kernel.adapters.get(char.adapter_for("work"))
         spec = SessionSpec(
@@ -188,12 +213,13 @@ async def distill(kernel: Any, char: Character, room_id: str, *, reason: str = "
         state["last_distill_time"] = int(time.time())
         state["boredom"] = 0.0
         state["curiosity_wait"] = 0.0
-        if distill_aff_delta and "affection" in state:
+        tmpl = kernel._template_meta(char.character_id) if hasattr(kernel, "_template_meta") else None
+        if distill_aff_delta and "affection" in state and turn_meta.affection_moves(char.meta, tmpl):
+            # ♡ を OFF にしたキャラ・turn_meta.affection_delta=false のキャラは、モデルが値を返しても動かさない
             from . import affection as aff_mod
             cur_aff = float(state.get("affection") or 0.0)
             clamped_delta = max(-0.05, min(0.05, distill_aff_delta))
             state["affection"] = round(max(0.0, min(1.0, cur_aff + clamped_delta)), 4)
-            tmpl = kernel._template_meta(char.character_id) if hasattr(kernel, "_template_meta") else None
             aff_mod.follow_mode(state, aff_mod.levels(char.meta, tmpl))
         memory.save_state(char, state)
     except OSError as exc:

@@ -15,9 +15,9 @@ import json
 import os
 import urllib.error
 import urllib.request
-from typing import Any, AsyncIterator, Optional
+from typing import Any, AsyncIterator, Callable, Optional
 
-from .. import errors, usage_log
+from .. import context, errors, usage_log
 from . import Delta, SessionSpec, ToolCall, ToolResult, ToolSpec
 
 PRESETS: dict[str, dict[str, str]] = {
@@ -28,6 +28,10 @@ PRESETS: dict[str, dict[str, str]] = {
 }
 
 DEFAULT_CONTEXT_LIMIT = 128_000
+# ローカル（Ollama / LM Studio）の窓は既定で数千トークンしかない。黙って頭（人格）が切られないよう、
+# provider.options.context_limit が無ければ小さめに見て、7割判定・前判定（M203/M204）を効かせる。
+# 窓を広げた時（Ollama の OLLAMA_CONTEXT_LENGTH / LM Studio のロード設定）は context_limit も合わせる。
+LOCAL_CONTEXT_LIMIT = 8_192
 DEFAULT_TIMEOUT_SEC = 180.0
 
 
@@ -155,8 +159,17 @@ def _stream_chat_sync(
     payload: dict[str, Any],
     timeout: float,
     cancel_flag: list[bool],
+    on_text: Optional[Callable[[str], None]] = None,
 ) -> tuple[list[str], list[ToolCall], dict[str, int], str]:
-    """同期 HTTP 呼び出し（SSE ストリーム / JSON 非ストリーム両対応）。"""
+    """同期 HTTP 呼び出し（SSE ストリーム / JSON 非ストリーム両対応）。
+
+    on_text は文字が届くたびに（別スレッドから）呼ばれる。画面へ逐次流すのに使う。
+    """
+    def emit(chunk: str) -> None:
+        texts.append(chunk)
+        if on_text is not None:
+            on_text(chunk)
+
     raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     req = urllib.request.Request(url, data=raw, headers=_headers(api_key), method="POST")
     texts: list[str] = []
@@ -171,7 +184,7 @@ def _stream_chat_sync(
                 choice = (body.get("choices") or [{}])[0]
                 msg = choice.get("message") or {}
                 if msg.get("content"):
-                    texts.append(str(msg["content"]))
+                    emit(str(msg["content"]))
                 for i, tc in enumerate(msg.get("tool_calls") or []):
                     fn = tc.get("function") or {}
                     tc_acc[i] = {
@@ -219,7 +232,7 @@ def _stream_chat_sync(
                         finish = str(ch["finish_reason"])
                     delta = ch.get("delta") or {}
                     if delta.get("content"):
-                        texts.append(str(delta["content"]))
+                        emit(str(delta["content"]))
                     for tc in delta.get("tool_calls") or []:
                         idx = int(tc.get("index") or 0)
                         slot = tc_acc.setdefault(idx, {"id": f"oai_{idx}", "name": "", "arguments": ""})
@@ -287,14 +300,35 @@ class OpenAICompatSession:
             payload["stream_options"] = {"include_usage": True}
 
         timeout = float(self.spec.options.get("timeout_sec") or DEFAULT_TIMEOUT_SEC)
-        texts, calls, usage, finish = await asyncio.to_thread(
-            _stream_chat_sync, f"{base_url}/chat/completions", api_key, payload, timeout, self._cancel
-        )
-        full_text = "".join(texts)
-        for chunk in texts:
-            if self._cancel[0]:
+        loop = asyncio.get_running_loop()
+        queue: asyncio.Queue = asyncio.Queue()
+
+        def on_text(chunk: str) -> None:
+            loop.call_soon_threadsafe(queue.put_nowait, chunk)
+
+        job = asyncio.ensure_future(asyncio.to_thread(
+            _stream_chat_sync, f"{base_url}/chat/completions", api_key, payload, timeout, self._cancel, on_text
+        ))
+        try:
+            # 届いた分から流す（全部受け取ってから一気に出すと、ローカル LLM では長く黙ったままになる）
+            while True:
+                getter = asyncio.ensure_future(queue.get())
+                done, _ = await asyncio.wait({getter, job}, return_when=asyncio.FIRST_COMPLETED)
+                if getter in done:
+                    if not self._cancel[0]:
+                        yield Delta("text", text=getter.result())
+                    continue
+                getter.cancel()
                 break
-            yield Delta("text", text=chunk)
+            while not queue.empty():  # 終わる直前に届いた分
+                chunk = queue.get_nowait()
+                if not self._cancel[0]:
+                    yield Delta("text", text=chunk)
+            texts, calls, usage, finish = job.result()
+        finally:
+            if not job.done():  # 途中で読むのをやめられた
+                self._cancel[0] = True
+        full_text = "".join(texts)
         for c in calls:
             yield Delta("tool_call", tool_call=c)
 
@@ -310,7 +344,13 @@ class OpenAICompatSession:
             ]
         self._messages.append(asst_msg)
 
-        if usage:
+        if not usage:
+            # usage を返さないサーバー（ローカルは stream_options を送らない）は概算で数える。0 のままだと 7割判定が効かない
+            est = sum(context.estimate_tokens(json.dumps(m.get("content"), ensure_ascii=False)) for m in self._messages)
+            if est:
+                self._tokens = est
+                yield Delta("usage", tokens=self._tokens)
+        else:
             self._tokens = usage.get("total") or (usage.get("prompt", 0) + usage.get("output", 0))
             usage_log.record(
                 "usage",
@@ -350,7 +390,10 @@ class OpenAICompatSession:
         return self._tokens
 
     def context_limit(self) -> int:
-        return int(self.spec.options.get("context_limit") or DEFAULT_CONTEXT_LIMIT)
+        if self.spec.options.get("context_limit"):
+            return int(self.spec.options["context_limit"])
+        base_url, _, _ = resolve_config(self.spec.options)
+        return LOCAL_CONTEXT_LIMIT if _is_local_url(base_url) else DEFAULT_CONTEXT_LIMIT
 
     async def cancel(self) -> None:
         self._cancel[0] = True

@@ -62,13 +62,22 @@ async def test_unexpected_error_is_reported_not_swallowed(kernel, paths, monkeyp
 
 async def test_gemini_wraps_network_errors(monkeypatch):
     pytest.importorskip("google.genai")
-    import httpx
+    httpx = pytest.importorskip("httpx")
 
     from ttl.adapters import gemini
 
     assert gemini._is_network_error(httpx.ConnectError("x"))
     assert gemini._is_network_error(ConnectionResetError())
     assert not gemini._is_network_error(ValueError("x"))
+
+
+def test_gemini_network_errors_from_httpx2():
+    """google-genai 3.6 は httpx2 で通信することがある。httpx2 の切れも待って打ち直す対象。"""
+    httpx2 = pytest.importorskip("httpx2")
+    from ttl.adapters import gemini
+
+    assert gemini._is_network_error(httpx2.ConnectError("x"))
+    assert gemini._is_network_error(httpx2.ReadTimeout("x"))
 
 
 # ---------------------------------------------------------------- 2・3・4：run_cmd とワークスペースの守り

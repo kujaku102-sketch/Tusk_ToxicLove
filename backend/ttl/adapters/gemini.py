@@ -111,14 +111,20 @@ def _append_content(contents: list[Any], role: str, parts: list[Any]) -> None:
 
 
 def _is_network_error(exc: BaseException) -> bool:
-    """ネットの一時的な切れか（httpx の通信系・OS の接続エラー）。待てば直るかもしれないものだけ。"""
-    try:
-        import httpx
+    """ネットの一時的な切れか（httpx / httpx2 の通信系・OS の接続エラー）。待てば直るかもしれないものだけ。
 
-        if isinstance(exc, (httpx.TransportError,)):
+    google-genai 3.6 以降は httpx2 を使うことがある。httpx2 の例外は httpx の例外の子ではないので両方見る。
+    """
+    import importlib
+
+    for mod_name in ("httpx", "httpx2"):
+        try:
+            mod = importlib.import_module(mod_name)
+        except ImportError:
+            continue
+        transport = getattr(mod, "TransportError", None)
+        if isinstance(transport, type) and isinstance(exc, transport):
             return True
-    except ImportError:
-        pass
     return isinstance(exc, (ConnectionError, TimeoutError))
 
 class GeminiSession:

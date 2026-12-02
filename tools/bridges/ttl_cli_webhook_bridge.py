@@ -234,6 +234,8 @@ class BridgeRuntime:
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 stdin=subprocess.DEVNULL,
+                # 出力は utf-8 で読む。Python 製の CLI も utf-8 で書くように（Windows の既定は cp932 / cp1252）
+                env={**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"},
                 text=True,
                 encoding="utf-8",
                 errors="replace",
