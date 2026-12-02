@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Optional
 
 from . import characters as chars_mod
-from . import actions, context, errors, memory, split_reply, turn_meta
+from . import actions, context, corpus_log, errors, memory, split_reply, turn_meta
 from .extensions import ExtensionHost
 from .module_host import ModuleHost
 from .adapters import AdapterRegistry, ProviderSession, SessionSpec
@@ -302,6 +302,19 @@ class Kernel(RoomOps, CharOps, AttachOps, SpeakOps, MemorySyncOps, AutoOps, HubO
                     elif who:
                         c = self.registry.resolve(who)
                         target = c.character_id if c is not None and c.character_id in room.members else None
+                # 学習用コーパス：直前のキャラ応答に対する正のフィードバック（/pat = reward +1 等）を紐づける
+                fb_targets = [target] if target else list(room.members)
+                hist_now = self.rooms.history(room_id)
+                for cid in fb_targets:
+                    c_fb = self.registry.get(cid)
+                    if c_fb is None:
+                        continue
+                    tid = corpus_log.find_recent_char_turn_id(hist_now, cid)
+                    if tid:
+                        corpus_log.record_feedback(
+                            self.paths.corpus_dir, c_fb, self.settings,
+                            room_id=room_id, target_turn_id=tid, kind=key, source="slash_action",
+                        )
                 text, kind = actions.ACTIONS[key]["text"], "action"
         attachments = list(attachments or [])
         images = self._attachment_images(room, attachments)
@@ -373,6 +386,13 @@ class Kernel(RoomOps, CharOps, AttachOps, SpeakOps, MemorySyncOps, AutoOps, HubO
         if etype == "touch":
             part = payload.get("part", "")
             gesture = payload.get("gesture", "")
+            tid = corpus_log.find_recent_char_turn_id(self.rooms.history(room_id), char.character_id)
+            if tid:
+                corpus_log.record_feedback(
+                    self.paths.corpus_dir, char, self.settings,
+                    room_id=room_id, target_turn_id=tid,
+                    kind=str(gesture or "tap"), source=f"ext_touch:{ext}", detail=str(part or ""),
+                )
             desc = {"pat": "撫でられた", "poke": "つつかれた", "tap": "触られた"}.get(gesture, gesture or "触られた")
             where = {"head": "頭を", "cheek": "ほっぺを", "hand": "手を"}.get(part, f"{part}を" if part else "")
             return await self.post(room_id, f"（{where}{desc}）", kind="action", target=char.character_id)

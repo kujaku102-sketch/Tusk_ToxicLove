@@ -6,7 +6,7 @@ import re
 from pathlib import Path
 from typing import Any, Optional
 
-from .. import bundles, errors
+from .. import bundles, corpus_log, errors
 from ..rooms import Room
 
 
@@ -67,6 +67,18 @@ class RoomOps:
         removed = res.get("removed") or []
         last_user = res.get("last_user")
         removed_tids = [str(m["turn_id"]) for m in removed if m.get("turn_id")]
+        # 学習用コーパス：取り消し・再生成でボツになったキャラ発言を DPO 負例（reject）として追記する
+        for m in removed:
+            if m.get("kind") == "char" and m.get("turn_id"):
+                c_rej = self.registry.get(str(m.get("speaker") or ""))
+                if c_rej is not None:
+                    corpus_log.record_reject(
+                        self.paths.corpus_dir, c_rej, self.settings,
+                        room_id=room_id,
+                        target_turn_id=str(m["turn_id"]),
+                        reason="regenerate" if regenerate else "undo",
+                        rejected_speech=str(m.get("text") or ""),
+                    )
         had_changes = self.changes is not None and any(bool(self.changes.load(tid)) for tid in removed_tids)
         # セッションと既読位置を巻き戻し後に揃える
         cur_count = self.rooms.count(room_id)
