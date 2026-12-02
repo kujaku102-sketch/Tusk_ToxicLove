@@ -982,3 +982,49 @@ html[data-dev] .rail-btn .dev-mark { display: block; position: absolute; right: 
 .mcp-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--ui-dim); }
 .mcp-dot.ok { background: var(--ui-ok); }
 .mcp-dot.err { background: var(--ui-danger); }
+
+/* ---------------------------------------------------------- ペルソナ編集・同期（Persona Studio） */
+dialog.persona-dlg { width: min(980px, 94vw); height: min(760px, 90vh); padding: 0; border-radius: 14px; overflow: hidden; }
+dialog.persona-dlg[open] { display: flex; flex-direction: column; }
+.ps-head { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--ui-line); background: var(--ui-sub); flex: none; }
+.ps-title-wrap { display: flex; flex-direction: column; min-width: 0; }
+.ps-title-wrap b { font-size: 14px; }
+.ps-title-wrap span { font-size: 11px; color: var(--ui-dim); }
+.ps-eval-badge { font: 11px var(--ui-mono); padding: 3px 8px; border-radius: 999px; border: 1px solid var(--ui-line); background: var(--ui-panel); color: var(--ui-dim); margin-right: auto; }
+.ps-eval-badge.ok { border-color: color-mix(in srgb, var(--ui-ok) 55%, var(--ui-line)); color: var(--ui-ok); }
+.ps-eval-badge.warn { border-color: color-mix(in srgb, var(--ui-danger) 55%, var(--ui-line)); color: var(--ui-danger); }
+.ps-tabs { display: flex; gap: 4px; }
+.ps-tabs button { padding: 5px 11px; border: 1px solid var(--ui-line); border-radius: 8px; background: var(--ui-panel); color: var(--ui-dim); font-size: 12px; cursor: pointer; }
+.ps-tabs button.active { background: var(--talk-accent); border-color: var(--talk-accent); color: #fff; font-weight: 600; }
+.ps-body { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+.ps-pane { flex: 1; min-height: 0; overflow: auto; padding: 14px; }
+.ps-pane[hidden] { display: none; }
+.ps-files-pane { padding: 0; display: flex; }
+.ps-files-wrap { flex: 1; display: grid; grid-template-columns: 240px 1fr; min-height: 0; }
+.ps-sidebar { border-right: 1px solid var(--ui-line); background: var(--ui-sub); display: flex; flex-direction: column; min-height: 0; }
+.ps-side-head { display: flex; align-items: center; gap: 6px; padding: 8px 10px; font-size: 12px; font-weight: 600; border-bottom: 1px solid var(--ui-line); }
+.ps-file-list { list-style: none; margin: 0; padding: 6px; overflow: auto; flex: 1; display: flex; flex-direction: column; gap: 2px; }
+.ps-fgroup { font-size: 10px; font-weight: 700; color: var(--ui-dim); padding: 8px 6px 2px; }
+.ps-fbtn { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 5px 8px; border: 0; border-radius: 6px; background: transparent; color: var(--ui-text); font-size: 12px; cursor: pointer; text-align: left; }
+.ps-fbtn:hover { background: var(--ui-panel); }
+.ps-fitem.on .ps-fbtn { background: color-mix(in srgb, var(--talk-accent) 18%, var(--ui-panel)); font-weight: 600; }
+.ps-fname { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ps-editor-col { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.ps-ed-bar { display: flex; align-items: center; gap: 8px; padding: 7px 12px; border-bottom: 1px solid var(--ui-line); background: var(--ui-panel); flex: none; font-size: 12px; }
+.ps-dirty { font-size: 11px; color: var(--talk-accent); font-weight: 600; }
+.ps-editor-host { flex: 1; min-height: 0; position: relative; display: flex; }
+.ps-monaco-box { position: absolute; inset: 0; }
+.ps-textarea { flex: 1; width: 100%; height: 100%; border: 0; padding: 12px; resize: none; background: var(--ui-bg); color: var(--ui-text); font-size: 13px; line-height: 1.55; outline: none; }
+.ps-meta-form, .ps-sync-pane { display: flex; flex-direction: column; gap: 12px; }
+.ps-card { border: 1px solid var(--ui-line); border-radius: 10px; padding: 12px; background: var(--ui-panel); display: flex; flex-direction: column; gap: 8px; }
+.ps-card h4 { margin: 0; font-size: 12px; color: var(--ui-dim); }
+.ps-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ps-card label { display: flex; flex-direction: column; gap: 3px; font-size: 11px; color: var(--ui-dim); }
+.ps-card input, .ps-card textarea, .ps-card select { padding: 6px 8px; border: 1px solid var(--ui-line); border-radius: 7px; background: var(--ui-bg); color: var(--ui-text); font-size: 12px; }
+.ps-card label.ps-chk { flex-direction: row; align-items: center; gap: 6px; color: var(--ui-text); font-size: 12px; }
+.ps-grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.ps-levels { display: flex; flex-direction: column; gap: 8px; }
+.ps-lvl-row { border: 1px solid var(--ui-line); border-radius: 8px; padding: 8px; background: var(--ui-bg); display: flex; flex-direction: column; gap: 6px; }
+.ps-lvl-top { display: grid; grid-template-columns: 74px 1fr 140px auto; gap: 6px; align-items: center; }
+.ps-sync-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+button.sm { padding: 4px 10px; font-size: 11px; }

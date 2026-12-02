@@ -69,7 +69,7 @@ class AutoOps:
         割り込み禁止：どこかの部屋が話し中、またはユーザーが直近 recent_input_guard_sec 以内に打っていたら鳴らさない。
         同時発火防止：1 Tick で鳴るのは1人だけ。誰かが鳴ったら global_cooldown_sec は誰も鳴らさない。
         """
-        if not self.settings.get("heartbeat.enabled", True) or self.auto_over_limit("heartbeat"):
+        if not self.modules.is_enabled("autonomy") or not self.settings.get("heartbeat.enabled", True) or self.auto_over_limit("heartbeat"):
             return []
         hb = importlib.import_module("ttl.heartbeat")  # 呼ばれた時だけ読み込む
         now = now or time.time()
@@ -97,7 +97,11 @@ class AutoOps:
             if v.fire:
                 hb.mark_fired(state, v, now)
                 # 中立ハブのシード（サバスちゃんが拾ってきた最近のネタ）を先に。無ければ自分の思い出
-                recall = self.hub_seed_for(char, state, rng=rng, mode=v.mode, exclude_recent_room=room.room_id) or hb.pick_recall_snippet(
+                recall = (
+                    self.hub_seed_for(char, state, rng=rng, mode=v.mode, exclude_recent_room=room.room_id)
+                    if self.modules.is_enabled("neutral_hub")
+                    else None
+                ) or hb.pick_recall_snippet(
                     char.root,
                     state,
                     rule=rule,
@@ -120,6 +124,8 @@ class AutoOps:
 
     async def fire_due_reminders(self, now: Optional[float] = None) -> list[str]:
         """時刻が来たリマインダーを、そのキャラに話してもらう。話し中のルームは次の見回りで。"""
+        if getattr(self, "reminders", None) is None:
+            return []
         now = now or time.time()
         fired = []
         for r in self.reminders.pop_due(now, busy=set(self.runs)):

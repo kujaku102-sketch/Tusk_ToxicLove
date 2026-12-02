@@ -108,7 +108,7 @@ def _section(scope: str) -> str:
 
 def get_target(user_data: Path, scope: str, key: str) -> Optional[dict[str, Any]]:
     t = load_config(user_data)[_section(scope)].get(key)
-    return t if isinstance(t, dict) and t.get("enabled", True) is not False else None
+    return t if isinstance(t, dict) and t.get("enabled", True) is not False and t.get("provider") else None
 
 
 def parse_repo(text: str) -> Optional[tuple[str, str]]:
@@ -151,17 +151,23 @@ def normalize(target: dict[str, Any], user_data: Optional[Path] = None) -> dict[
 
 
 def set_target(user_data: Path, scope: str, key: str, target: Optional[dict[str, Any]]) -> Optional[dict[str, Any]]:
-    """送り先を書く（None で外す＝手元だけ）。外部ツールの項目（mappings など）は残す。"""
+    """送り先を書く（None で外す＝手元だけ）。外部ツールの項目（mappings など）や persona_sync は残す。"""
     data = load_config(user_data)
     sec = data[_section(scope)]
+    old = sec.get(key) if isinstance(sec.get(key), dict) else {}
+    ps = old.get("persona_sync")
     if target is None:
-        sec.pop(key, None)
+        if ps:
+            sec[key] = {"persona_sync": ps}
+        else:
+            sec.pop(key, None)
         save_config(user_data, data)
         return None
     t = normalize(target, user_data)
-    old = sec.get(key) if isinstance(sec.get(key), dict) else {}
     if old.get("provider") == t["provider"]:
         t = {**{k: v for k, v in old.items() if k not in ("enabled",)}, **t}
+    if ps and "persona_sync" not in t:
+        t["persona_sync"] = ps
     sec[key] = t
     save_config(user_data, data)
     return t
@@ -706,9 +712,13 @@ def status(user_data: Path, runtime: Path, chars: list[str], groups: list[dict[s
     st = load_state(runtime)
 
     def row(scope: str, key: str) -> dict[str, Any]:
-        t = data[_section(scope)].get(key)
-        t = t if isinstance(t, dict) and t.get("enabled", True) is not False else None
-        return {"target": t, "label": label(t), "last": st.get(f"{scope}:{key}")}
+        raw = data[_section(scope)].get(key)
+        t = raw if isinstance(raw, dict) and raw.get("enabled", True) is not False and raw.get("provider") else None
+        out: dict[str, Any] = {"target": t, "label": label(t), "last": st.get(f"{scope}:{key}")}
+        if scope == "character":
+            out["persona_sync"] = get_persona_sync_config(user_data, key)
+            out["persona_last"] = st.get(f"persona:{key}")
+        return out
 
     return {
         "gh": bool(shutil.which("gh")),
@@ -719,3 +729,317 @@ def status(user_data: Path, runtime: Path, chars: list[str], groups: list[dict[s
         "groups": [{"room_id": g["room_id"], "display_name": g.get("display_name"), **row("group", g["room_id"])}
                    for g in groups],
     }
+
+
+# ---------------------------------------------------------------- ペルソナ同期（記憶同期と独立）
+
+PERSONA_SYNC_MODES = ("off", "pull", "bidirectional")
+
+
+def get_persona_sync_config(user_data: Path, cid: str) -> dict[str, Any]:
+    raw = load_config(user_data)["characters"].get(cid)
+    ps = raw.get("persona_sync") if isinstance(raw, dict) and isinstance(raw.get("persona_sync"), dict) else {}
+    mode = str(ps.get("mode") or "off").lower()
+    if mode not in PERSONA_SYNC_MODES:
+        mode = "off"
+    out: dict[str, Any] = {
+        "mode": mode,
+        "include_character_json": bool(ps.get("include_character_json", True)),
+        "provider": ps.get("provider") or None,
+        "repo": ps.get("repo") or None,
+        "branch": ps.get("branch") or "main",
+        "path": ps.get("path") or None,
+        "dir": ps.get("dir") if ps.get("dir") is not None else None,
+        "allow_public": bool(ps.get("allow_public", False)),
+    }
+    return out
+
+
+def normalize_persona_sync(cfg: dict[str, Any], cid: str, user_data: Optional[Path] = None) -> dict[str, Any]:
+    mode = str(cfg.get("mode") or "off").lower().strip()
+    if mode not in PERSONA_SYNC_MODES:
+        raise _fail("persona_sync", f"bad_mode:{mode}")
+    out: dict[str, Any] = {
+        "mode": mode,
+        "include_character_json": bool(cfg.get("include_character_json", True)),
+    }
+    prov = str(cfg.get("provider") or "").lower().strip()
+    if prov:
+        if prov == "github":
+            parsed = parse_repo(str(cfg.get("repo") or cfg.get("url") or ""))
+            if not parsed:
+                raise _fail("persona_sync", "bad_repo")
+            is_dist = parsed[1].lower() in DISTRIBUTION_REPOS
+            if is_dist and mode == "bidirectional":
+                raise _fail("persona_sync", f"distribution_repo_pull_only:{parsed[0]}/{parsed[1]}")
+            out["provider"] = "github"
+            out["repo"] = f"{parsed[0]}/{parsed[1]}"
+            out["branch"] = str(cfg.get("branch") or "main").strip() or "main"
+            if cfg.get("dir") is not None and str(cfg.get("dir")).strip():
+                out["dir"] = str(cfg["dir"]).strip().strip("/")
+            elif is_dist:
+                out["dir"] = f"characters/{cid}"
+            if cfg.get("allow_public") or is_dist:
+                out["allow_public"] = True
+        elif prov == "drive":
+            raw_path = str(cfg.get("path") or "").strip().strip('"')
+            if not raw_path:
+                raise _fail("persona_sync", "no_path")
+            if user_data is not None:
+                try:
+                    Path(raw_path).resolve().relative_to(Path(user_data).resolve())
+                    raise _fail("persona_sync", "inside_user_data")
+                except ValueError:
+                    pass
+            out["provider"] = "drive"
+            out["path"] = raw_path
+            if cfg.get("dir") is not None and str(cfg.get("dir")).strip():
+                out["dir"] = str(cfg["dir"]).strip().strip("/")
+        else:
+            raise _fail("persona_sync", f"unsupported_provider:{prov}")
+    return out
+
+
+def set_persona_sync_config(user_data: Path, cid: str, cfg: dict[str, Any]) -> dict[str, Any]:
+    data = load_config(user_data)
+    sec = data["characters"]
+    norm = normalize_persona_sync(cfg, cid, user_data)
+    cur = dict(sec.get(cid)) if isinstance(sec.get(cid), dict) else {}
+    if norm["mode"] == "off" and not norm.get("provider"):
+        cur.pop("persona_sync", None)
+        if cur:
+            sec[cid] = cur
+        else:
+            sec.pop(cid, None)
+    else:
+        cur["persona_sync"] = norm
+        sec[cid] = cur
+    save_config(user_data, data)
+    return get_persona_sync_config(user_data, cid)
+
+
+def _persona_effective_target(user_data: Path, cid: str, cfg: dict[str, Any]) -> tuple[Optional[dict[str, Any]], bool]:
+    """ペルソナ同期の実効接続先と is_distribution_repo フラグを返す。"""
+    if cfg.get("provider"):
+        t = dict(cfg)
+    else:
+        mem_t = get_target(user_data, "character", cid)
+        if not mem_t or mem_t.get("provider") not in ("github", "drive"):
+            return None, False
+        t = dict(mem_t)
+    is_dist = False
+    if t.get("provider") == "github":
+        parsed = parse_repo(str(t.get("repo") or ""))
+        if parsed and parsed[1].lower() in DISTRIBUTION_REPOS:
+            is_dist = True
+            t.setdefault("dir", f"characters/{cid}")
+            t["allow_public"] = True
+    return t, is_dist
+
+
+def _persona_meta_hash(raw_text: str) -> str:
+    """character.json の人格定義部分だけの正規化ハッシュ（端末固有の provider/workspace 変更で誤発火しない）。"""
+    from . import persona_ops
+
+    try:
+        obj = json.loads(raw_text)
+        if isinstance(obj, dict):
+            canon = json.dumps(persona_ops.extract_persona_meta(obj), ensure_ascii=False, sort_keys=True)
+            return text_hash(canon)
+    except ValueError:
+        pass
+    return text_hash(raw_text)
+
+
+def sync_persona(
+    user_data: Path,
+    char_root: Path,
+    *,
+    api: GhRunner = gh_api,
+    runtime: Optional[Path] = None,
+    mode_override: Optional[str] = None,
+    message: Optional[str] = None,
+) -> dict[str, Any]:
+    """キャラのペルソナ定義（00_AGENT / 10_SOURCE / 20_INTERPRETATION / ルール / character.json 人格部分）を安全同期する。
+
+    * mode=pull: 外部の変更だけをローカルへ取り込む（配布リポ Tusk_ToxicLove からの読み取りも可）。
+    * mode=bidirectional: 双方向同期（配布リポへの書き込みは F223 で絶対拒否）。
+    * 衝突時：記憶同期の「長い方優先」は使わず、手元を保護しつつぶつかり画面（memgit）へ登録する。
+    """
+    from . import persona_ops
+
+    cid = char_root.name
+    cfg = get_persona_sync_config(user_data, cid)
+    mode = str(mode_override or cfg.get("mode") or "off").lower().strip()
+    if mode not in PERSONA_SYNC_MODES:
+        raise _fail("persona_sync", f"bad_mode:{mode}")
+    if mode == "off":
+        return {"result": "off", "mode": "off", "pulled": [], "pushed": [], "conflicts": [], "backup_id": None}
+
+    t, is_dist = _persona_effective_target(user_data, cid, cfg)
+    if t is None:
+        raise _fail("persona_sync", "no_sync_target")
+    if is_dist and mode == "bidirectional":
+        raise _fail("persona_sync", f"distribution_repo_pull_only:{t.get('repo')}")
+
+    include_cj = bool(cfg.get("include_character_json", True))
+
+    def ok(rel: str) -> bool:
+        if rel == "character.json" and not include_cj:
+            return False
+        return persona_ops.is_persona_rel(rel)
+
+    default_dir = "" if t.get("provider") == "github" else cid
+    if t.get("provider") == "drive" and (Path(str(t["path"])) / "character.json").is_file():
+        default_dir = ""  # キャラフォルダ直指定（例: D:\Download\...\characters\nanakiba_iroha）に対応
+    store = make_store(t, default_dir, api=api, who=cid)
+    store.check()
+
+    rt = runtime if runtime is not None else Path(user_data) / "runtime"
+    old_base = load_base(rt, "persona", cid, t)
+    local_map = char_files(char_root, ok)
+
+    pulled: list[str] = []
+    pushed: list[str] = []
+    conflicts: list[dict[str, Any]] = []
+    backup_targets: list[str] = []
+    pending_local_writes: list[tuple[str, Path, str]] = []
+    new_base = dict(old_base)
+
+    for attempt in range(2):
+        pulled, pushed, conflicts = [], [], []
+        backup_targets, pending_local_writes = [], []
+        new_base = dict(old_base)
+        remote = {k: v for k, v in store.list().items() if ok(k)}
+        for rel in sorted(set(local_map) | set(remote)):
+            lp = local_map.get(rel) or (char_root / rel)
+            lb = lp.read_bytes() if lp.is_file() else None
+            rsha = remote.get(rel)
+            if lb is None and rsha is None:
+                continue
+            if lb is not None and rsha is not None and blob_sha(lb) == rsha:
+                new_base[rel] = _persona_meta_hash(_text(lb)) if rel == "character.json" else text_hash(_text(lb))
+                continue
+            rb = store.read(rel) if rsha is not None else None
+            lt, rt_text = _text(lb), _text(rb)
+
+            if rel == "character.json":
+                lh = _persona_meta_hash(lt) if lb is not None else None
+                rh = _persona_meta_hash(rt_text) if rb is not None else None
+                if lh is not None and rh is not None and lh == rh:
+                    new_base[rel] = lh
+                    continue
+                b = old_base.get(rel)
+                if lb is None and rb is not None:
+                    continue  # character.json は既存キャラの枠を守る
+                if rb is None:
+                    if mode == "bidirectional" and lb is not None:
+                        lobj = json.loads(lt)
+                        out_remote = json.dumps(persona_ops.extract_persona_meta(lobj), ensure_ascii=False, indent=2) + "\n"
+                        store.write(rel, out_remote)
+                        pushed.append(rel)
+                        new_base[rel] = lh or ""
+                    continue
+                # 両方あり、人格定義部分に差分がある
+                lobj = json.loads(lt)
+                try:
+                    robj = json.loads(rt_text)
+                    if not isinstance(robj, dict):
+                        raise ValueError("not_object")
+                except ValueError:
+                    raise _sync_fail("pull", f"invalid_remote_json:{rel}")
+                if (b is not None and b == lh) or (mode == "pull" and b is None):
+                    # リモートから安全部分マージして取り込む（ローカル固有キーは絶対に壊さない）
+                    merged_obj = persona_ops.merge_persona_meta(lobj, robj)
+                    persona_ops.validate_character_meta(merged_obj, expected_id=cid)
+                    merged_txt = json.dumps(merged_obj, ensure_ascii=False, indent=2) + "\n"
+                    if _norm(merged_txt) != _norm(lt):
+                        backup_targets.append(rel)
+                        pending_local_writes.append((rel, lp, merged_txt))
+                        pulled.append(rel)
+                    new_base[rel] = _persona_meta_hash(merged_txt)
+                elif b is not None and b == rh:
+                    # 手元だけ変更 → bidirectional ならリモートへ人格部分だけ書き戻す（pull 時は手元編集を守る）
+                    if mode == "bidirectional":
+                        merged_remote = persona_ops.merge_persona_meta(robj, persona_ops.extract_persona_meta(lobj))
+                        out_remote = json.dumps(merged_remote, ensure_ascii=False, indent=2) + "\n"
+                        store.write(rel, out_remote)
+                        pushed.append(rel)
+                        new_base[rel] = lh or ""
+                else:
+                    conflicts.append({"path": rel, "ours": lt, "theirs": rt_text, "merged": lt, "how": "persona", "first": b is None})
+                    errors.minor("M232", "memtargets", "persona_conflict", cid, rel)
+                continue
+
+            # 通常ペルソナテキストファイル（.md / .txt / .json）
+            if lb is not None and rb is not None and _norm(lt) == _norm(rt_text):
+                new_base[rel] = text_hash(lt)
+                continue
+            b = old_base.get(rel)
+            if lb is None and rb is not None:
+                pending_local_writes.append((rel, lp, rt_text))
+                pulled.append(rel)
+                new_base[rel] = text_hash(rt_text)
+            elif rb is None and lb is not None:
+                if mode == "bidirectional":
+                    store.write(rel, lt)
+                    pushed.append(rel)
+                    new_base[rel] = text_hash(lt)
+            else:
+                lh, rh = text_hash(lt), text_hash(rt_text)
+                if b is not None and b == lh:
+                    backup_targets.append(rel)
+                    pending_local_writes.append((rel, lp, rt_text))
+                    pulled.append(rel)
+                    new_base[rel] = rh
+                elif b is not None and b == rh:
+                    if mode == "bidirectional":
+                        store.write(rel, lt)
+                        pushed.append(rel)
+                        new_base[rel] = lh
+                elif mode == "pull" and b is None:
+                    # 初回の明示 pull：バックアップを取った上でリモートを取り込む
+                    backup_targets.append(rel)
+                    pending_local_writes.append((rel, lp, rt_text))
+                    pulled.append(rel)
+                    new_base[rel] = rh
+                else:
+                    # 両側同時変更（または bidirectional 初回不一致）：長い方優先にせず手元保護＋ぶつかり画面へ
+                    conflicts.append({
+                        "path": rel, "ours": lt, "theirs": rt_text, "merged": lt,
+                        "how": "persona", "first": b is None,
+                    })
+                    errors.minor("M232", "memtargets", "persona_conflict", cid, rel)
+
+        try:
+            if pushed:
+                store.flush(message or f"persona(ttl): {cid}")
+        except Retry:
+            if attempt:
+                raise _sync_fail("push", "remote_moved")
+            continue
+        break
+
+    backup_id = persona_ops.backup_files(user_data, char_root, backup_targets, reason="persona_sync") if backup_targets else None
+    for rel, lp, text in pending_local_writes:
+        lp.parent.mkdir(parents=True, exist_ok=True)
+        tmp = lp.with_name(lp.name + ".tmp")
+        tmp.write_text(text, encoding="utf-8", newline="")
+        os.replace(tmp, lp)
+
+    save_base(rt, "persona", cid, t, new_base)
+    res: dict[str, Any] = {
+        "mode": mode,
+        "pulled": pulled,
+        "pushed": pushed,
+        "kept": [c["path"] for c in conflicts],
+        "conflicts": conflicts,
+        "backup_id": backup_id,
+    }
+    _keep_conflicts(char_root, res)
+    if res["conflicts"] and not res["pulled"] and not res["pushed"]:
+        res["result"] = "conflict"
+    else:
+        _done(res)
+    record(rt, "persona", cid, res)
+    return res

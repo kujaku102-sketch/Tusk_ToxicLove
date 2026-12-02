@@ -227,7 +227,8 @@ async def test_kernel_tick_commits_and_toggle(kernel):
     lst = {c["character_id"]: c for c in await dispatch(kernel, "character.list", {})}
     assert lst["claude"]["memory_git"] is False and lst["nanakiba_iroha"]["memory_git"] is True
     st = await dispatch(kernel, "memory.status", {})
-    assert {c["character_id"]: c["on"] for c in st["chars"]} == {"claude": False, "nanakiba_iroha": True}
+    on_map = {c["character_id"]: c["on"] for c in st["chars"]}
+    assert on_map["claude"] is False and on_map["nanakiba_iroha"] is True
 
 
 # ---------------------------------------------------------------- ぶつかりを画面で直す

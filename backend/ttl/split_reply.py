@@ -19,8 +19,8 @@ from typing import Any, Optional
 DEFAULT_MAX_BUBBLES = 4
 DEFAULT_SENTENCES = 2
 
-NOTE = ("[TTLの吹き出し] 1つの吹き出しは1〜2文。言い足りない時は空行で区切って、次の吹き出しとして連投する"
-        "（多くても{max}つ）。<turn_meta> は最初に1回だけ。コード・表はそのままでいい。")
+NOTE = ("[TTLの吹き出し] 1つの吹き出しは1〜2文。短く済む時は1つだけで終えていい。"
+        "言い足りない時だけ空行で区切って連投する（多くても{max}つ）。<turn_meta> は最初に1回だけ。コード・表はそのままでいい。")
 
 _SPLIT_RE = re.compile(r"\n[ \t　]*\n+")
 
@@ -66,7 +66,7 @@ def parts(text: str) -> list[str]:
     return [p.strip() for p in _SPLIT_RE.split(str(text or "")) if p.strip()]
 
 
-def one_line(text: str, sep: str = " / ") -> str:
+def one_line(text: str, sep: str = " ") -> str:
     """吹き出しの区切りを1行にする（グループで他のキャラへ渡す時など、「名前: 発言」を1行に保つ）。"""
     ps = parts(text)
     return sep.join(ps) if len(ps) > 1 else str(text or "")

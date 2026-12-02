@@ -23,6 +23,18 @@ DEFAULTS: dict[str, Any] = {
         },
     },
     "extensions": {"enabled": []},
+    # 着脱可能モジュール（Tusk_core 準拠）。空配列 [] にすると極小コア（対話＋3層記憶＋表面ログ＋認証）だけで動く
+    "modules": {
+        "enabled": [
+            "ide_workspace",
+            "neutral_hub",
+            "autonomy",
+            "browser_agent",
+            "memory_sync",
+            "mcp_bridge",
+            "media_web",
+        ],
+    },
     "mcp": {"enabled": True, "allow_servers": []},
     "router": {
         "a2a": {"enabled": True, "max_hops": 4},

@@ -100,7 +100,7 @@ def test_enabled_resolution():
 
 
 def test_one_line_for_group_input():
-    assert split_reply.one_line("あ。\n\nい。") == "あ。 / い。"
+    assert split_reply.one_line("あ。\n\nい。") == "あ。 い。"
     assert split_reply.one_line("あ。") == "あ。"
 
 

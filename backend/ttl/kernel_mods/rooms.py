@@ -67,7 +67,7 @@ class RoomOps:
         removed = res.get("removed") or []
         last_user = res.get("last_user")
         removed_tids = [str(m["turn_id"]) for m in removed if m.get("turn_id")]
-        had_changes = any(bool(self.changes.load(tid)) for tid in removed_tids)
+        had_changes = self.changes is not None and any(bool(self.changes.load(tid)) for tid in removed_tids)
         # セッションと既読位置を巻き戻し後に揃える
         cur_count = self.rooms.count(room_id)
         for key in [k for k in self.sessions if k[0] == room_id]:

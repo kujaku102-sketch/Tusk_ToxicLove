@@ -161,8 +161,8 @@
       }
     ],
     "growth": {
-      "per_message": 0.01,
-      "per_day_max": 0.0
+      "per_message": 0.001,
+      "per_day_max": 0.01
     }
   },
   "greetings": {
@@ -178,6 +178,6 @@
       "quiet_cling"
     ],
     "public_fallback_mode": "quiet_fixture",
-    "affection_delta": true
+    "affection_delta": false
   }
 }

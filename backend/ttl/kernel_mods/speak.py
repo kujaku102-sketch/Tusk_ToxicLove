@@ -120,7 +120,7 @@ class SpeakOps:
             note = turn_meta.state_note(pre, scope="PRIVATE_CORE" if private else "PUBLIC_SAFE", target=who)
             tone = "\n".join(p for p in (tone, note) if p)
         # 久々の会話（コールドスタート）：Heartbeat OFF のキャラにもサバスちゃんの未消費シードを1枚だけ裏から渡す
-        if not is_heartbeat:
+        if not is_heartbeat and self.modules.is_enabled("neutral_hub"):
             pre_el = turn.pre_states.get(char.character_id) or turn_meta.compute_elapsed_pre_state(state)
             elapsed_m = float(pre_el.get("_elapsed_min") or 0.0)
             chat_seed = self.hub_seed_for_chat(char, room, state, elapsed_m)
@@ -203,7 +203,7 @@ class SpeakOps:
         )
         self.surface.write({"type": "turn_start", "room_id": room.room_id, "turn_id": turn_id,
                             "speaker": char.character_id, "speaker_name": char.display_name})
-        if self.settings.get("changes.enabled", True):
+        if self.changes is not None and self.settings.get("changes.enabled", True):
             toolbox.changes = self.changes.turn(room.room_id, turn_id, char.character_id, self.workspace_for(room))
         reason = "done"
         # <turn_meta> は ON/OFF に関わらず必ず抜く（中身＝本心を画面・声・拡張・履歴へ出さない）
@@ -360,7 +360,7 @@ class SpeakOps:
                     memory.apply_state_deltas(char, ops)
                 if after_res.get("mode"):
                     memory.set_mode(char, after_res["mode"])
-            if toolbox.changes is not None:
+            if toolbox.changes is not None and self.origins is not None:
                 ws_root = self.workspace_for(room)
                 for rel in toolbox.changes.created:  # run_cmd で増えた分も（ツールの分は Toolbox が先に付けている）
                     self.origins.mark(ws_root, rel, room.room_id, char.character_id)
@@ -594,10 +594,10 @@ class SpeakOps:
             web_fetch_max_chars=int(self.settings.get("tools.web.fetch_max_chars", 20000)),
             image_enabled=bool(self.settings.get("tools.image.enabled", True)),
             image_model=str(self.settings.get("tools.image.model") or "gemini-3.1-flash-image"),
-            reminders=self.reminders if self.settings.get("reminders.enabled", True) else None,
+            reminders=self.reminders if (self.reminders is not None and self.settings.get("reminders.enabled", True)) else None,
             on_console=self.emit,
             origins=self.origins,
-            browser=self.browser if self.settings.get("browser.enabled", True) else None,
+            browser=self.browser if (self.browser is not None and self.settings.get("browser.enabled", True)) else None,
             browser_write_policy=str(self.settings.get("browser.write_policy", "ask")),
             write_policy=str(self.settings.get("tools.write.policy", "auto")),
             browser_allow_sites=list(self.settings.get("browser.allow_sites") or []),
@@ -608,6 +608,7 @@ class SpeakOps:
             hub_research=self.hub_research if self.hub_enabled() else None,
             mcp=getattr(self, "mcp", None),
             mcp_allow_servers=list(self.settings.get("mcp.allow_servers") or []),
+            module_host=self.modules,
         )
         return Toolbox(ctx)
 
