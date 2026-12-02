@@ -199,7 +199,7 @@ class ExtensionHost:
 
     def on_before_turn(self, ctx: dict[str, Any]) -> dict[str, Any]:
         """ターン開始前フック（docs/spec/10）。プロット指示・添付画像・イベント状態更新を集約する。"""
-        out: dict[str, Any] = {"prompt_notes": [], "images": [], "state_patch": {}, "mode": None}
+        out: dict[str, Any] = {"prompt_notes": [], "images": [], "state_patch": {}, "state_deltas": {}, "mode": None}
         if not self.modules:
             return out
         for _ext, res in self._call("on_before_turn", dict(ctx), speaker=ctx.get("speaker")):
@@ -221,6 +221,13 @@ class ExtensionHost:
             patch = res.get("state_patch")
             if isinstance(patch, dict):
                 out["state_patch"].update(patch)
+            deltas = res.get("state_deltas")
+            if isinstance(deltas, dict):
+                for k, v in deltas.items():
+                    try:
+                        out["state_deltas"][str(k)] = out["state_deltas"].get(str(k), 0.0) + float(v)
+                    except (TypeError, ValueError):
+                        pass
             mode = res.get("mode")
             if isinstance(mode, str) and mode.strip():
                 out["mode"] = mode.strip()

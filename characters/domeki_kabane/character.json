@@ -242,6 +242,8 @@
       "quiet_cling"
     ],
     "public_fallback_mode": "quiet_fixture",
-    "affection_delta": false
+    "affection_delta": false,
+    "inner_hint": "絶対に省エネせず、観察・分析・好意・照れを具体的に3〜5文で饒舌に",
+    "gate_hint": "HOLD_QUIET / HOLD_SHY / CLUMSY_APPROACH / HYPERFOCUS_BURST / COOLDOWN_BLUSH / WORK_OUTPUT"
   }
 }

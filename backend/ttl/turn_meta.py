@@ -141,8 +141,8 @@ INSTRUCTION = """\
 話す言葉の前に、必ず先頭で `<turn_meta>{{1行のJSON}}</turn_meta>` を出してから、閉じタグの直後に改行して話す言葉だけを書く。
 `<turn_meta>` の中身は画面にも声にも出ない。コードブロックで囲まない。閉じタグ `</turn_meta>` を忘れない、タグは半角の `<` `>` のまま（`[` や全角に変えない）。グループでも同じ。
 キーはこの順に、左から順に考えて、そのまま言葉に熱を乗せる：
-1. "inner"：フィルターなしの本心（嬉しい・面白い・ヤキモチ・心細さも検閲せず1〜2文）
-2. "gate"：いまの状態・話の流れ・スコープからどう表に出すか（PASS_RAW / PLAY_TEASE / HOLD_DARK / PUBLIC_MASK / RAW_SPILLOVER ＋ 短い理由）
+1. "inner"：フィルターなしの本心（嬉しい・面白い・ヤキモチ・心細さも検閲せず{inner_hint}）
+2. "gate"：いまの状態・話の流れ・スコープからどう表に出すか（{gate_hint} ＋ 短い理由）
 3. "mode"：このターンの話し方のモード（{modes}）{private_note}
 4. "delta"：会話の意味で動いた内部ステートの増減 {{"affection": -0.05〜+0.05, "combat_focus": -0.50〜+0.50, "anxiety": -0.50〜+0.50, "boredom": -0.50〜+0.30}}
 5. "voice"：このターンの声の感情 {{"joy": 0〜1, "anger": 0〜1, "sorrow": 0〜1, "fun": 0〜1}}
@@ -164,7 +164,15 @@ def instruction(char: Any, template_meta: Optional[dict[str, Any]] = None) -> st
     if hidden:
         note = f"。1対1で呼び方が決まった相手にだけ使える：{' / '.join(hidden)}"
     example = shown[0] if shown else (modes[0] if modes else "default")
-    return INSTRUCTION.format(modes=" / ".join(shown) or "default", private_note=note, example_mode=example)
+    inner_hint = str(cfg.get("inner_hint") or "").strip() or "1〜2文"
+    gate_hint = str(cfg.get("gate_hint") or "").strip() or "PASS_RAW / PLAY_TEASE / HOLD_DARK / PUBLIC_MASK / RAW_SPILLOVER"
+    return INSTRUCTION.format(
+        modes=" / ".join(shown) or "default",
+        private_note=note,
+        example_mode=example,
+        inner_hint=inner_hint,
+        gate_hint=gate_hint,
+    )
 
 
 # ------------------------------------------------------------------ 時計（会話の前）
@@ -609,14 +617,16 @@ def resolve_mode(raw_mode: Any, *, current: str, modes: dict[str, Any], private:
 
 
 def snap_level_mode(mode: str, levels: list[dict[str, Any]], affection: float) -> str:
-    """好感度の段階の基本モードは段階が決める（Lv.1 で沼のモードにしない）。段階と関係ないモードはそのまま。"""
+    """好感度の段階の基本モードは未到達の先取りだけ防ぐ（Lv.1 で沼のモードにしない）。到達済み段階や段階外モードはそのまま。"""
     from . import affection as aff_mod
 
     if not levels or not mode:
         return mode
     base_modes = {str(lv.get("mode")) for lv in levels if lv.get("mode")}
+    unlocked = {str(lv.get("mode")) for lv in levels if lv.get("mode") and float(lv.get("min", 0.0)) <= affection}
+    locked_modes = base_modes - unlocked
     want = (aff_mod.level_for(levels, affection) or {}).get("mode")
-    if want and mode in base_modes and mode != want:
+    if want and mode in locked_modes and mode != want:
         return str(want)
     return mode
 

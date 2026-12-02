@@ -229,6 +229,32 @@ def test_instruction_is_character_generic(kernel):
     assert turn_meta.enabled(iroha) and not turn_meta.enabled(claude)
 
 
+def test_instruction_supports_inner_and_gate_hints(kernel):
+    from conftest import REPO
+    from ttl import characters
+
+    kabane = characters.load_character(REPO / "characters" / "domeki_kabane")
+    assert kabane is not None
+    text = turn_meta.instruction(kabane)
+    assert "3〜5文で饒舌に" in text
+    assert "HOLD_SHY" in text and "CLUMSY_APPROACH" in text
+    iroha = kernel.registry.get("nanakiba_iroha")
+    assert "1〜2文" in turn_meta.instruction(iroha)
+
+
+def test_snap_level_mode_blocks_locked_but_allows_unlocked():
+    levels = [
+        {"min": 0.0, "mode": "quiet_fixture"},
+        {"min": 0.3, "mode": "quiet_warm"},
+        {"min": 0.55, "mode": "shy_hesitate"},
+        {"min": 0.76, "mode": "clumsy_affection"},
+    ]
+    assert turn_meta.snap_level_mode("clumsy_affection", levels, 0.2) == "quiet_fixture"
+    assert turn_meta.snap_level_mode("shy_hesitate", levels, 0.50) == "quiet_warm"
+    assert turn_meta.snap_level_mode("quiet_warm", levels, 0.80) == "quiet_warm"
+    assert turn_meta.snap_level_mode("shy_hesitate", levels, 0.80) == "shy_hesitate"
+
+
 # ------------------------------------------------------------------ カーネルで通す
 
 

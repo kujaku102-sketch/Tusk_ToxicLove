@@ -178,3 +178,21 @@ def test_urgent_work_suppresses_event_interruption():
         "user_messages": ["pytest で Traceback が出た、コード見て修正して"],
     })
     assert r == {}
+
+
+def test_extension_host_collects_before_turn_state_deltas(tmp_path):
+    import shutil
+    from ttl import extensions
+
+    ext_base = tmp_path / "extensions"
+    shutil.copytree(ROOT / "extensions" / "kabane_events", ext_base / "kabane_events")
+    host = extensions.ExtensionHost.load(ext_base, ["kabane_events"])
+    res = host.on_before_turn({
+        "speaker": "domeki_kabane",
+        "room_kind": "private",
+        "state": {"affection": 0.50, "event_flags": {"burst_cooldown_pending": True}},
+        "user_messages": ["すごい早口だったな"],
+        "is_heartbeat": False,
+    })
+    assert res["mode"] == "burst_cooldown_blush"
+    assert res["state_deltas"]["anxiety"] == 0.15

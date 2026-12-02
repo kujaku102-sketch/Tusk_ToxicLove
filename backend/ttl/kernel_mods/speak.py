@@ -102,6 +102,9 @@ class SpeakOps:
             before_res = await asyncio.to_thread(self.ext.on_before_turn, before_ctx)
             if before_res.get("state_patch"):
                 state = memory.merge_event_state(char, before_res["state_patch"])
+            if before_res.get("state_deltas"):
+                ops = {k: ("+", float(v)) for k, v in before_res["state_deltas"].items()}
+                state = memory.apply_state_deltas(char, ops)
             if before_res.get("mode"):
                 memory.set_mode(char, before_res["mode"])
                 state = memory.load_state(char)
