@@ -122,6 +122,11 @@ class Paths:
         return self.runtime / "cache.jsonl"
 
     @property
+    def corpus_dir(self) -> Path:
+        """ファインチューニング用の追記専用（Append-Only）月別 JSONL コーパス置き場（完全ローカル専用）。"""
+        return self.runtime / "corpus"
+
+    @property
     def port_file(self) -> Path:
         return self.runtime / "core.port"
 

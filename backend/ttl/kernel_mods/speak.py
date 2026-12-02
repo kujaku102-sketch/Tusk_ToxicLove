@@ -8,7 +8,7 @@ import time
 import uuid
 from typing import TYPE_CHECKING, Any, Optional
 
-from .. import affection, context, errors, memory, split_reply, turn_meta
+from .. import affection, context, corpus_log, errors, memory, split_reply, turn_meta
 from .. import reminders as reminders_mod
 from ..adapters import ToolResult
 from ..characters import Character
@@ -112,10 +112,12 @@ class SpeakOps:
         tm_on = turn_meta.enabled(char)
         tm_cfg = turn_meta.config(char.meta, tmpl)
         private = room.kind == "private" and bool(state.get("private_mode_unlocked"))
+        state_before_turn = dict(state)
         if tm_on:
             pre0 = turn.pre_states.get(char.character_id) or turn_meta.compute_elapsed_pre_state(state)
             pre = {**state, **{k: pre0[k] for k in ("boredom", "curiosity_wait", "anxiety", "_elapsed_min")
                                if k in pre0}}
+            state_before_turn = dict(pre)
             who = memory.target_person(char) if room.kind == "private" else f"グループ「{room.display_name}」"
             note = turn_meta.state_note(pre, scope="PRIVATE_CORE" if private else "PUBLIC_SAFE", target=who)
             tone = "\n".join(p for p in (tone, note) if p)
@@ -321,6 +323,30 @@ class SpeakOps:
             if tm_on:
                 self._after_turn_meta(char, room, turn_id, shaper, tmf, private=private, cfg=tm_cfg, tmpl=tmpl,
                                       said=said, interrupted=interrupted)
+            # 学習用 Append-Only 月別 JSONL コーパス（character.json の corpus_log.enabled 時のみ）
+            user_kind = str(new_msgs[-1].get("kind") or "user") if new_msgs else "user"
+            corpus_log.record_turn(
+                self.paths.corpus_dir,
+                char,
+                self.settings,
+                turn_id=turn_id,
+                room_id=room.room_id,
+                room_kind=room.kind,
+                scope="PRIVATE_CORE" if private else "PUBLIC_SAFE",
+                model_kind=kind,
+                model=char.model_for(kind),
+                state_before=state_before_turn,
+                recent_msgs=recent_msgs,
+                user_text="" if is_heartbeat else heard,
+                user_kind=user_kind,
+                meta=tmf.meta,
+                speech=said,
+                final_mode=shaper.mode,
+                final_voice=shaper.emotion,
+                used_tools=used_tools,
+                is_heartbeat=is_heartbeat,
+                interrupted=interrupted,
+            )
             spill_tag = bool(said and context.spillover_enabled(char)
                              and any(context.is_spillover_tag(t) for t in shaper.event_tags))
             # T13：PRIVATE_CORE で meta が本音吐露（t13 / raw_spillover）を出したターンも自動で刻む
