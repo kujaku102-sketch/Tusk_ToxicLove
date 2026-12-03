@@ -83,6 +83,7 @@ _WHY = {
     "hands_off": "今はユーザーがブラウザを使ってる（触らないで、になってる）",
     "stale": "ページが変わった。browser_read で読み直して番号を取り直す",
     "no_target": "その番号のものが見つからない。browser_read で読み直す",
+    "not_plain_link": "普通のリンクじゃなくなった。browser_read で読み直す",
     "blocked_url": "その URL は開けない（http / https の外のページと、TTL 自身は開かない）",
 }
 
@@ -118,6 +119,21 @@ def format_page(r: dict[str, Any]) -> str:
 
 
 def is_plain_link(info: dict[str, Any]) -> bool:
-    """押しても読むだけで済むもの（普通の http(s) のリンク）か。ほかは書き込みの扱いで聞く。"""
+    """押しても読むだけで済むもの（普通の http(s) のリンク）か。ほかは書き込みの扱いで聞く。
+
+    `href="#"` に onclick を付けたもの・`data-method="delete"` のもの・同じページの #付きリンクは、
+    押すとページの JS が動くので普通のリンクにしない。殻（browser_bridge.js）が `plain: false` を返したものも同じ。
+    普通のリンクは、殻の側でも押さずに location.assign で開く（ページの click 処理を動かさない）。
+    """
     href = str(info.get("href") or "")
-    return info.get("kind") == "link" and href.startswith(("http://", "https://"))
+    if info.get("kind") != "link" or not href.startswith(("http://", "https://")):
+        return False
+    if info.get("plain") is False:
+        return False
+    raw = str(info.get("raw_href") or "").strip()
+    if raw.startswith("#") or raw.lower().startswith("javascript:"):
+        return False
+    page = str(info.get("url") or "")
+    if "#" in href and page and href.split("#", 1)[0] == page.split("#", 1)[0]:
+        return False
+    return True

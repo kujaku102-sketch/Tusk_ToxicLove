@@ -120,11 +120,30 @@
     return el;
   }
 
+  // 押してもページの JS が動かない、ただ移動するだけのリンクか（docs/spec/12_browser.md）。
+  // href="#"・javascript:・onclick 付き・data-method（Rails の DELETE など）・download は「普通のリンク」にしない
+  const SCRIPTED_ATTRS = ["onclick", "onmousedown", "onmouseup", "onpointerdown", "onpointerup", "data-method",
+                          "data-remote", "data-turbo-method", "data-confirm", "data-turbo-confirm", "download", "ping"];
+  function plainLink(el) {
+    if (el.tagName !== "A") return false;
+    const raw = (el.getAttribute("href") || "").trim();
+    if (!raw || raw.startsWith("#") || /^javascript:/i.test(raw)) return false;
+    if (!/^https?:/.test(el.href)) return false;
+    if (SCRIPTED_ATTRS.some((a) => el.hasAttribute(a))) return false;
+    const here = location.href.split("#")[0];
+    if (el.href.includes("#") && el.href.split("#")[0] === here) return false;
+    return true;
+  }
+
   function inspect(args) {
     const el = pick(args.n);
     const kind = kindOf(el);
     const out = { n: Number(args.n), kind, label: labelOf(el), url: location.href };
-    if (kind === "link") out.href = el.href;
+    if (kind === "link") {
+      out.href = el.href;
+      out.raw_href = el.getAttribute("href") || "";
+      out.plain = plainLink(el);
+    }
     return out;
   }
 
@@ -209,6 +228,14 @@
 
   async function click(args, who) {
     const el = pick(args.n, args.label);
+    if (args.navigate || plainLink(el)) {
+      // 普通のリンク（聞かずに押すもの）：ページの click 処理を動かさず、URL へ移動するだけにする
+      if (!plainLink(el)) throw new Error("not_plain_link");
+      await aim(el, who);
+      location.assign(el.href);
+      await sleep(500);
+      return { url: location.href };
+    }
     const { x, y } = await aim(el, who);
     const opts = { bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, button: 0, view: window };
     const P = window.PointerEvent || MouseEvent;

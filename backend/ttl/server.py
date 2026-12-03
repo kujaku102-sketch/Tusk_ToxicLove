@@ -251,7 +251,32 @@ def create_app(kernel: Kernel, *, auth_token: Optional[str] = None) -> Starlette
         extra_origins=lambda: kernel.settings.get("server.allowed_origins") or [],
         token_fn=lambda: auth_token,
     )
-    return Starlette(routes=routes, lifespan=lifespan, middleware=[guard])
+    return Starlette(routes=routes, lifespan=lifespan, middleware=[Middleware(FrameGuard), guard])
+
+
+class FrameGuard:
+    """/gui/ を別のサイトの iframe に入れさせない（クリックジャッキング対策）。
+    X-Frame-Options: DENY と CSP の frame-ancestors 'none' を、画面（/ と /gui/ 以下）の応答に付ける。"""
+
+    HEADERS = [(b"x-frame-options", b"DENY"), (b"content-security-policy", b"frame-ancestors 'none'")]
+
+    def __init__(self, app: Any):
+        self.app = app
+
+    async def __call__(self, scope, receive, send) -> None:
+        path = str(scope.get("path") or "")
+        if scope["type"] != "http" or not (path == "/" or path == "/gui" or path.startswith("/gui/")):
+            await self.app(scope, receive, send)
+            return
+
+        async def send_with_headers(message) -> None:
+            if message["type"] == "http.response.start":
+                names = {k.lower() for k, _ in message.get("headers", [])}
+                extra = [(k, v) for k, v in self.HEADERS if k not in names]
+                message = {**message, "headers": [*message.get("headers", []), *extra]}
+            await send(message)
+
+        await self.app(scope, receive, send_with_headers)
 
 
 def pick_port(host: str, preferred: int) -> int:

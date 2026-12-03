@@ -79,7 +79,8 @@ def verify_signature(
     if abs(cur - ts) > max_skew_sec:
         return False
     expected = sign_request(secret, timestamp, raw_body)
-    return hmac.compare_digest(expected, signature.strip())
+    # 非 ASCII の署名で compare_digest が TypeError にならないよう bytes で比べる
+    return hmac.compare_digest(expected.encode("utf-8"), signature.strip().encode("utf-8", "surrogatepass"))
 
 
 def _safe_detail(text: str) -> str:
@@ -110,6 +111,17 @@ def _format_job_url(template: str, job_id: str, *, field_name: str) -> str:
     return validate_url(url, field_name=field_name)
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """リダイレクトに付いていかない。署名ヘッダ（X-TTL-Signature など）や extra_headers を別の宛先へ送らないため。
+    3xx はそのまま HTTPError として返り、呼び出し側で失敗として扱う。"""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: D401
+        return None
+
+
+_OPENER = urllib.request.build_opener(_NoRedirect)
+
+
 def _http_json_sync(
     method: str,
     url: str,
@@ -125,7 +137,7 @@ def _http_json_sync(
         req_headers.setdefault("Content-Type", "application/json; charset=utf-8")
     req = urllib.request.Request(url, data=raw_body if method != "GET" else None, headers=req_headers, method=method)
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with _OPENER.open(req, timeout=timeout) as resp:
             status = int(resp.status)
             body_text = resp.read().decode("utf-8", errors="replace")
     except urllib.error.HTTPError as exc:

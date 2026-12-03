@@ -24,6 +24,8 @@ DENIED_SUFFIXES = {".pem", ".pfx", ".p12", ".key"}
 DENIED_NAMES = {"token.json", "credentials.json", "developer.key.json", "id_rsa", "id_ed25519"}
 # TTL で足した分：.env の派生（.env.local / .env.production など）。見本だけは通す
 ENV_SAMPLE_SUFFIXES = {".example", ".sample", ".template", ".dist"}
+# TTL で足した分：キーの保存先（keys.py の keys.dpapi）
+TTL_DENIED_NAMES = {"keys.dpapi"}
 
 # 名前を _ と数字の切れ目で割って、どれかの語がこれなら秘密とみなす（GITHUB_TOKEN、AWS_SECRET_ACCESS_KEY など）
 SECRET_ENV_WORDS = {"KEY", "APIKEY", "TOKEN", "SECRET", "PASSWORD", "PASSWD", "CREDENTIAL", "CREDENTIALS",
@@ -48,7 +50,7 @@ def denied_reason(path: str | PurePath) -> str | None:
             return part
     if parts:
         name = parts[-1]
-        if name in DENIED_NAMES:
+        if name in DENIED_NAMES or name in TTL_DENIED_NAMES:
             return name
         suffix = PurePath(name).suffix
         if suffix in DENIED_SUFFIXES:
@@ -57,17 +59,59 @@ def denied_reason(path: str | PurePath) -> str | None:
 
 
 _TOKEN_SPLIT = re.compile(r"[\s\"'`=,;|&<>()]+")
+_GLOB_CHARS = set("*?[")
+# ワイルドカードの部分と突き合わせる秘密の名前（`type .en?`・`cat .en*`・`cat *.pem` で中身が出た）
+_GLOB_PROBES = sorted(DENIED_SEGMENTS | DENIED_NAMES | TTL_DENIED_NAMES | {".env.local"}
+                      | {"x" + suf for suf in DENIED_SUFFIXES})
+
+
+def _glob_hit(token: str) -> str | None:
+    """ワイルドカード入りの部分が秘密の名前に当たりうるか。"""
+    import fnmatch
+
+    from .permissions import OUTSIDE_DENIED_SEGMENTS
+
+    probes = _GLOB_PROBES + sorted(s for s in OUTSIDE_DENIED_SEGMENTS if "/" not in s)
+    for part in token.replace("\\", "/").split("/"):
+        if not any(ch in _GLOB_CHARS for ch in part):
+            continue
+        for probe in probes:
+            if fnmatch.fnmatchcase(probe, part.lower()):
+                return part
+    return None
+
+
+def _outside_hit(token: str) -> str | None:
+    """鍵の置き場（~/.ssh など）と TTL のユーザーデータ（PROTECTED_ROOTS）を指していないか。"""
+    from pathlib import PurePath
+
+    from .permissions import OUTSIDE_DENIED_SEGMENTS
+
+    norm = token.replace("\\", "/")
+    low = "/" + "/".join(p.lower() for p in PurePath(norm).parts if p not in ("/", "")) + "/"
+    for seg in OUTSIDE_DENIED_SEGMENTS:
+        if f"/{seg}/" in low:
+            return seg
+    for root in PROTECTED_ROOTS:
+        r = "/" + "/".join(p.lower() for p in PurePath(root.replace("\\", "/")).parts if p not in ("/", "")) + "/"
+        if low.startswith(r):
+            return root
+    return None
 
 
 def command_mentions_secret(command: str) -> str | None:
-    """コマンドの文字列に秘密の場所が出てくるか（`type .env`、`cat .git/config` など）。当たった部分を返す。"""
+    """コマンドの文字列に秘密の場所が出てくるか（`type .env`、`cat .git/config`、`git show HEAD:.env`、
+    `type .en?`、`cat ~/.ssh/id_rsa` など）。当たった部分を返す。"""
     for token in _TOKEN_SPLIT.split(command or ""):
         token = token.strip()
         if not token or token.startswith("-"):
             continue
-        hit = denied_reason(token)
-        if hit:
-            return hit
+        # `HEAD:.env`（git show）や `/F:list` の値も1つのパスとして見る（C:\ のドライブ付きは token のまま見る）
+        pieces = [token, *token.split(":")] if ":" in token else [token]
+        for piece in pieces:
+            hit = denied_reason(piece) or _glob_hit(piece) or _outside_hit(piece)
+            if hit:
+                return hit
     return None
 
 

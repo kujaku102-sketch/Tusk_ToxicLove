@@ -350,7 +350,13 @@ def build_bridge_server(runtime: BridgeRuntime, *, host: str = "127.0.0.1", port
             if self._from_browser():
                 self._send(403, {"ok": False, "error": "origin_denied"})
                 return
-            length = int(self.headers.get("Content-Length") or "0")
+            try:
+                length = int(self.headers.get("Content-Length") or "0")
+            except ValueError:
+                length = -1
+            if length < 0:
+                self._send(400, {"ok": False, "error": "invalid_content_length"})
+                return
             raw = self.rfile.read(length) if length > 0 else b""
             if not self._auth_ok(raw):
                 self._send(401, {"ok": False, "error": "invalid_signature"})

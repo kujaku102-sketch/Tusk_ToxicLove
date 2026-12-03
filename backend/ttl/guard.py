@@ -61,6 +61,17 @@ class OriginGuard:
         self.token_fn = token_fn
         self._logged: set[str] = set()
 
+    MAX_LOGGED = 256  # 断った Origin・パスの控え。外から好きな値を送れるので上限を付ける
+
+    def _log_once(self, key: str) -> bool:
+        """key を初めて見たなら True。控えが上限を超えたら空にして数え直す（記録が少し重複するだけ）。"""
+        if key in self._logged:
+            return False
+        if len(self._logged) >= self.MAX_LOGGED:
+            self._logged.clear()
+        self._logged.add(key)
+        return True
+
     @classmethod
     def _is_public(cls, path: str) -> bool:
         return path == "/" or any(path == p or path.startswith(p + "/") for p in cls.PUBLIC_PREFIXES)
@@ -88,8 +99,7 @@ class OriginGuard:
         origin = headers.get("origin")
         if not (host_ok(host) and origin_ok(origin, host, self.extra_origins() or ())):
             key = f"{host}|{origin}"
-            if key not in self._logged:
-                self._logged.add(key)
+            if self._log_once(key):
                 errors.minor("M261", "server", "origin", origin or "-", f"host={host or '-'}")
             if scope["type"] == "websocket":
                 await send({"type": "websocket.close", "code": 1008})
@@ -105,10 +115,10 @@ class OriginGuard:
         path = str(scope.get("path") or "/")
         if expected and not self._is_public(path):
             got = self._extract_token(headers, scope.get("query_string") or b"")
-            if not got or not hmac.compare_digest(got, expected):
+            # 非 ASCII の文字列を compare_digest に渡すと TypeError（500）になるので bytes で比べる
+            if not got or not hmac.compare_digest(got.encode("utf-8", "surrogatepass"), expected.encode("utf-8")):
                 key = f"tok|{path}"
-                if key not in self._logged:
-                    self._logged.add(key)
+                if self._log_once(key):
                     errors.minor("M262", "server", "auth", path, "missing_or_invalid_token")
                 if scope["type"] == "websocket":
                     await send({"type": "websocket.close", "code": 1008})

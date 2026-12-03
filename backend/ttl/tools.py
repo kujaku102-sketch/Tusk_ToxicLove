@@ -148,9 +148,39 @@ _WIN_ABS = re.compile(r"^(?:[A-Za-z]:|\\\\|//)")
 _WIN_FLAG = re.compile(r"^/[A-Za-z?](?::.*)?$")
 
 
+# 短いオプションにくっついた値（-o/path、-f/etc/shadow、-oC:\x、-f../x）の始まり
+_ATTACHED_PATH = re.compile(r"[/\\~]|[A-Za-z]:[/\\]|\.\.")
+_GLOB_CHARS = set("*?[")
+
+
+def _has_link(workspace: Path, norm: str) -> bool:
+    """相対パスの途中にシンボリックリンクやジャンクションがあるか（あれば先を resolve して確かめる）。"""
+    root = workspace.resolve()
+    cur = root
+    for part in [p for p in norm.split("/") if p not in ("", ".")]:
+        if part == ".." or ":" in part or any(ch in _GLOB_CHARS for ch in part):
+            return False
+        cur = cur / part
+        try:
+            if cur.is_symlink() or (hasattr(cur, "is_junction") and cur.is_junction()):
+                return True
+            if not cur.exists():
+                return False
+        except (OSError, ValueError):
+            return False
+    return False
+
+
 def _arg_inside(workspace: Path, arg: str, roots: Any = ()) -> bool:
     """コマンドの引数（--opt=値 の値も）がワークスペース（と roots）の外を指していないか。"""
     if _WIN_FLAG.match(arg):
+        # /F:値 /G:値 /D:a;b の値も同じに見る（findstr /F:C:\x.txt で外が読めた）
+        val = arg.split(":", 1)[1] if ":" in arg else ""
+        return all(_arg_inside(workspace, v, roots) for v in val.split(";") if v)
+    if arg.startswith("-") and not arg.startswith("--") and "=" not in arg and len(arg) > 2:
+        m = _ATTACHED_PATH.search(arg, 2)
+        if m:
+            return _arg_inside(workspace, arg[m.start():], roots)
         return True
     val = arg.split("=", 1)[1] if arg.startswith("-") and "=" in arg else arg
     if arg.startswith("-") and "=" not in arg:
@@ -167,7 +197,7 @@ def _arg_inside(workspace: Path, arg: str, roots: Any = ()) -> bool:
                 return False
         return False
     norm = val.replace("\\", "/")
-    if ".." in norm.split("/"):
+    if ".." in norm.split("/") or _has_link(workspace, norm):
         try:
             tool_path(workspace, norm, roots)
         except ToolError:
@@ -279,6 +309,34 @@ class ToolContext:
     extra_providers: list[Any] = field(default_factory=list)
 
 
+def _recursive_grep(arg: str) -> bool:
+    """grep の引数が下のフォルダまで読むオプションか（-r / -R / -rn / --recursive / -d recurse など）。"""
+    if arg.startswith("--"):
+        return arg.startswith(("--recursive", "--dereference-recursive")) or arg in ("--directories=recurse",)
+    if arg.startswith("-") and len(arg) > 1:
+        flags = arg[1:]
+        # -e PATTERN / -f FILE のように値を取る文字より前だけを見る
+        for i, ch in enumerate(flags):
+            if ch in "rR":
+                return True
+            if ch == "d" and flags[i + 1:].startswith("recurse"):
+                return True
+            if ch in "efABCmd":
+                return False
+    return arg == "recurse"
+
+
+_GIT_RISKY = ("--output", "--ext-diff", "--textconv")
+
+
+def _git_risky_opt(arg: str) -> bool:
+    """git の書き出し・外部 diff のオプションか。git は長いオプションの頭だけ（--outp・--ext）も受け付ける。"""
+    if not arg.startswith("--") or len(arg) <= 2:
+        return False
+    name = arg.split("=", 1)[0]
+    return any(arg.startswith(r) or r.startswith(name) for r in _GIT_RISKY)
+
+
 _FALLBACK_MODS: Optional[list[Any]] = None
 
 
@@ -376,12 +434,46 @@ class Toolbox:
         head = parts[0].lower()
         if head.endswith(".exe"):
             head = head[:-4]
+        if head in ("grep", "egrep", "fgrep") and any(_recursive_grep(a) for a in parts[1:]):
+            return False  # grep -r は .env など秘密のファイルの中身まで読む
+        if head == "findstr" and any(
+            a.startswith("/") and (a[1:2].lower() == "f" and a[2:3] == ":" or (":" not in a and "s" in a[1:].lower()))
+            for a in parts[1:]
+        ):
+            return False  # /S は下のフォルダ全部、/F: はファイルの一覧（中身は見ない）を読む
         if head == "git":
             return (
                 len(parts) >= 2 and parts[1] in READ_ONLY_GIT
-                and not any(a.startswith(("--output", "--ext-diff", "--textconv")) for a in parts[2:])
+                and not any(_git_risky_opt(a) for a in parts[2:])
             )
         return head in READ_ONLY_COMMANDS
+
+    def _git_auto_ok(self, command: str, cwd: str) -> bool:
+        """読むだけの git を聞かずに走らせていいか。AI が書ける場所に bare リポジトリ（HEAD・config・objects・refs）を
+        作ると、git status がその config の core.fsmonitor を実行する。だから自動で通すのは、ワークスペース自身の
+        .git（AI は .git に書けない）を使う時だけ。cwd からワークスペースまでの間に HEAD があれば聞く。"""
+        try:
+            head = shlex.split(command)[0].lower()
+        except (ValueError, IndexError):
+            return False
+        if head.endswith(".exe"):
+            head = head[:-4]
+        if head != "git":
+            return True
+        root = self.ctx.workspace.resolve()
+        try:
+            wd = resolve_path(root, cwd or ".")
+            if not (root / ".git").exists() or (wd != root and root not in wd.parents):
+                return False
+            d = wd
+            while d != root:
+                if (d / "HEAD").exists():
+                    return False
+                d = d.parent
+            # ワークスペースそのものも bare に見えないこと（.git があれば git はそちらを先に使うが念のため）
+            return not ((root / "HEAD").exists() and (root / "objects").exists())
+        except (OSError, ValueError):
+            return False
 
     async def _cmd_allowed(self, command: str, cwd: str) -> bool:
         from .permissions import program_of
@@ -397,7 +489,7 @@ class Toolbox:
             return True
         elif policy == "ask" and self.ctx.run_cmd_read_only_auto and self.is_read_only(
             command, self.ctx.workspace, self._roots()
-        ):
+        ) and self._git_auto_ok(command, cwd):
             return True
         if (policy == "ask" or secret or not inside_ws) and self.ctx.request_approval is not None:
             payload = self._ask_payload("run_cmd", command=command, cwd=cwd)
