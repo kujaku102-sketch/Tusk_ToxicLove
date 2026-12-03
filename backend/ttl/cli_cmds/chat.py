@@ -98,6 +98,33 @@ async def _await_local(kernel: Any, room_id: str, approvals: asyncio.Queue) -> N
             kernel.resolve_approval(req["request_id"], ok, always)
 
 
+def _match_char(chars: list[dict[str, Any]], want: str) -> Optional[dict[str, Any]]:
+    """character.list の行から、ID・表示名・別名（aliases）で引く。ローカルの registry.resolve と同じ当て方。"""
+    name = want.strip().lstrip("@＠")
+    for c in chars:
+        if name in (c.get("character_id"), c.get("display_name")):
+            return c
+    low = name.lower()
+    for c in chars:
+        if any(str(a).lower() == low for a in c.get("aliases") or []):
+            return c
+    return None
+
+
+def _is_own_force_stop(data: dict[str, Any], room_id: str, own_turn_running: bool) -> bool:
+    """強制停止の notice が、このルームの発言のものか。
+
+    room_id が付いていればそれで決める。付いていない notice（今のカーネルはそう）は、
+    このルームの発言を待っている間に来たものだけを数える（よそのルームの停止で非0にしない）。
+    """
+    if not str(data.get("line", "")).startswith("[TUSK_FORCE_STOP]"):
+        return False
+    rid = data.get("room_id")
+    if rid is not None:
+        return rid == room_id
+    return own_turn_running
+
+
 async def chat_local(args: argparse.Namespace) -> int:
     from .. import cli
     from ..kernel import Kernel
@@ -112,7 +139,8 @@ async def chat_local(args: argparse.Namespace) -> int:
     approvals: asyncio.Queue = asyncio.Queue()
 
     def listener(ev: str, data: dict[str, Any]) -> None:
-        if ev == "notice" and str(data.get("line", "")).startswith("[TUSK_FORCE_STOP]"):
+        run = kernel.runs.get(room.room_id)
+        if ev == "notice" and _is_own_force_stop(data, room.room_id, run is not None and not run.task.done()):
             stopped.append(data["line"])
         if ev == "approval.request" and data.get("room_id") == room.room_id:
             approvals.put_nowait(data)
@@ -185,34 +213,56 @@ async def chat_remote(args: argparse.Namespace, port: int) -> int:
         seq = 0
         pending: dict[int, asyncio.Future] = {}
         done_turns: asyncio.Queue = asyncio.Queue()
-        state: dict[str, Any] = {"room": None, "names": {}, "stopped": False}
+        state: dict[str, Any] = {"room": None, "names": {}, "stopped": False, "waiting": False, "closed": None}
         approvals: asyncio.Queue = asyncio.Queue()
 
         async def call(cmd: str, **kw: Any) -> Any:
             nonlocal seq
+            if state["closed"] is not None:  # 読み手が終わった後に頼んでも、返事は永久に来ない
+                raise ConnectionError(f"kernel_connection_closed:{state['closed']}")
             seq += 1
             fut = asyncio.get_running_loop().create_future()
             pending[seq] = fut
             await ws.send(json.dumps({"id": seq, "cmd": cmd, "args": kw}, ensure_ascii=False))
             return await fut
 
+        def fail_pending(why: str) -> None:
+            state["closed"] = why
+            for fut in pending.values():
+                if not fut.done():
+                    fut.set_exception(ConnectionError(f"kernel_connection_closed:{why}"))
+            pending.clear()
+
         async def reader() -> None:
-            async for raw in ws:
-                msg = json.loads(raw)
-                if "id" in msg and msg["id"] in pending:
-                    fut = pending.pop(msg["id"])
-                    if msg.get("ok"):
-                        fut.set_result(msg.get("result"))
-                    else:
-                        fut.set_exception(RuntimeError(msg.get("marker") or msg.get("detail") or msg.get("error")))
-                elif "event" in msg and state["room"]:
-                    if msg["event"] == "approval.request" and msg["data"].get("room_id") == state["room"]:
-                        approvals.put_nowait(msg["data"])
-                    if msg["event"] == "notice" and str(msg["data"].get("line", "")).startswith("[TUSK_FORCE_STOP]"):
-                        state["stopped"] = True
-                    _render(msg["event"], msg["data"], state["room"], state["names"])
-                    if msg["event"] == "turn.end" and msg["data"].get("room_id") == state["room"]:
-                        done_turns.put_nowait(msg["data"])
+            why = "closed"
+            try:
+                async for raw in ws:
+                    on_message(json.loads(raw))
+            except asyncio.CancelledError:
+                why = "cancelled"
+                raise
+            except Exception as exc:  # 切断（ConnectionClosedError）・壊れた JSON でも、待っている人を起こす
+                why = type(exc).__name__
+            finally:
+                fail_pending(why)
+
+        def on_message(msg: dict[str, Any]) -> None:
+            if "id" in msg and msg["id"] in pending:
+                fut = pending.pop(msg["id"])
+                if fut.done():
+                    return
+                if msg.get("ok"):
+                    fut.set_result(msg.get("result"))
+                else:
+                    fut.set_exception(RuntimeError(msg.get("marker") or msg.get("detail") or msg.get("error")))
+            elif "event" in msg and state["room"]:
+                if msg["event"] == "approval.request" and msg["data"].get("room_id") == state["room"]:
+                    approvals.put_nowait(msg["data"])
+                if msg["event"] == "notice" and _is_own_force_stop(msg["data"], state["room"], state["waiting"]):
+                    state["stopped"] = True
+                _render(msg["event"], msg["data"], state["room"], state["names"])
+                if msg["event"] == "turn.end" and msg["data"].get("room_id") == state["room"]:
+                    done_turns.put_nowait(msg["data"])
 
         rtask = asyncio.create_task(reader())
         try:
@@ -222,14 +272,15 @@ async def chat_remote(args: argparse.Namespace, port: int) -> int:
             want = args.room or args.char
             room = next((r for r in rooms if r["room_id"] in (want, f"dm:{want}")), None)
             if room is None:
-                for c in chars:
-                    if want in (c["character_id"], c["display_name"]):
-                        room = next((r for r in rooms if r["room_id"] == f"dm:{c['character_id']}"), None)
+                c = _match_char(chars, want)
+                if c is not None:
+                    room = next((r for r in rooms if r["room_id"] == f"dm:{c['character_id']}"), None)
             if room is None:
                 cli._out(errors.force_stop_line("F280", "cli", "chat", f"room_not_found:{want}"))
                 return cli.EXIT_FORCE_STOP
             state["room"] = room["room_id"]
             if args.message is not None:
+                state["waiting"] = True
                 await call("room.post", room_id=room["room_id"], text=args.message)
                 await _wait_idle(call, room["room_id"], approvals)
                 return cli.EXIT_FORCE_STOP if state["stopped"] else 0
@@ -246,12 +297,15 @@ async def chat_remote(args: argparse.Namespace, port: int) -> int:
                 if line == "/cancel":
                     await call("room.cancel", room_id=room["room_id"])
                     continue
+                state["waiting"] = True
                 await call("room.post", room_id=room["room_id"], text=line)
                 try:
                     await _wait_idle(call, room["room_id"], approvals)
                 except asyncio.CancelledError:
                     _uncancel()
                     await call("room.cancel", room_id=room["room_id"])
+                finally:
+                    state["waiting"] = False
         finally:
             rtask.cancel()
 
@@ -270,9 +324,9 @@ async def cmd_distill(args: argparse.Namespace) -> int:
         return 0
     kernel = Kernel()
     char = kernel.registry.resolve(args.char)
-    if char is None:
-        cli._out(errors.force_stop_line("F220", "cli", "distill", f"character_not_found:{args.char}"))
-        return cli.EXIT_FORCE_STOP
+    if char is None:  # キャラ名の打ち間違いは入力の問題（記憶の置き場の壊れ＝F220 ではない）。他の CUI と同じ M040
+        cli._out(errors.minor_line("M040", "cli", "distill", args.char, "not_found"))
+        return 1
     room_id = None
     if args.room:
         room = kernel.find_room(args.room)

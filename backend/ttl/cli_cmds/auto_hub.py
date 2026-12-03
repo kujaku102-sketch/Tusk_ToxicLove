@@ -79,7 +79,10 @@ async def cmd_hub(args: argparse.Namespace) -> int:
     if act in ("on", "off"):
         s.set("neutral_hub.enabled", act == "on")
         if port:
-            await asyncio.to_thread(cli._remote_call, port, "kernel.reload", {})
+            try:
+                await asyncio.to_thread(cli._remote_call, port, "kernel.reload", {}, 10)
+            except cli.REMOTE_ERRORS as exc:  # 設定は保存済み。動いているカーネルへの反映だけ失敗
+                cli._out(errors.minor_line("M040", "cli", "reload_running", str(port), repr(exc)[:120]))
         cli._out(f"中立ハブ: {act.upper()}")
         return 0
     if act == "feed":

@@ -75,6 +75,9 @@ def cmd_cache(args: argparse.Namespace) -> int:
             path.unlink()
         cli._out("消した")
         return 0
+    if args.n < 0:
+        cli._out(errors.minor_line("M040", "cli", "cache", "-n", f"negative:{args.n}"))
+        return 2
     rows = usage_log.read(path)
     if not rows and not args.follow:
         cli._out(f"まだ記録なし（{path}）。カーネル経由で何か話すと溜まる")
@@ -83,7 +86,7 @@ def cmd_cache(args: argparse.Namespace) -> int:
         for s in usage_log.summary(rows):
             cli._out(s)
         cli._out("")
-        for r in rows[-args.n:]:
+        for r in (rows[-args.n:] if args.n > 0 else []):  # -n 0 は 0 行（rows[-0:] は全件になる）
             cli._out(usage_log.line(r))
     if not args.follow:
         return 0
@@ -113,12 +116,20 @@ async def cmd_eval(args: argparse.Namespace) -> int:
 
     paths = Paths.resolve()
     settings = Settings(paths.settings_file)
-    chars = persona_eval.load_characters_for_eval(paths, settings, args.char)
     prompts = None
     if args.prompts:
-        prompts = json.loads(Path(args.prompts).read_text(encoding="utf-8"))
+        try:
+            prompts = json.loads(Path(args.prompts).expanduser().read_text(encoding="utf-8"))
+        except OSError as exc:
+            cli._out(errors.minor_line("M040", "cli", "eval", args.prompts, f"prompts_unreadable:{type(exc).__name__}"))
+            return 2
+        except (ValueError, UnicodeDecodeError) as exc:
+            cli._out(errors.minor_line("M040", "cli", "eval", args.prompts, f"prompts_invalid_json:{exc}"))
+            return 2
         if not isinstance(prompts, list):
-            raise ValueError("prompts JSON は配列にして")
+            cli._out(errors.minor_line("M040", "cli", "eval", args.prompts, "prompts_must_be_array"))
+            return 2
+    chars = persona_eval.load_characters_for_eval(paths, settings, args.char)
     reports: list[dict[str, Any]] = []
     for ch in chars:
         rep = persona_eval.evaluate_offline(paths, ch, settings=settings, model_kind=args.kind)

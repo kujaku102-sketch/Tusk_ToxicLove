@@ -167,13 +167,14 @@ def pack(src: Path, dest: Path, prefix: str = "", fixed_date: bool = True) -> by
     return buf.getvalue()
 
 
-def installer(version: str) -> Path | None:
+def installer(version: str, appdir: Path) -> Path | None:
+    """appdir（今回ステージしたばかりのフォルダ）からインストーラーを作る。dist/Tusk_ToxicLove の古い中身は使わない。"""
     makensis = shutil.which("makensis")
     if not makensis:
         print("makensis が無いのでインストーラーは作らない（apt install nsis）")
         return None
     out = DIST / "Tusk_ToxicLove-win64-setup.exe"
-    run(makensis, "-V2", "-INPUTCHARSET", "UTF8", f"-DVERSION={version}", f"-DAPPDIR={APP}",
+    run(makensis, "-V2", "-INPUTCHARSET", "UTF8", f"-DVERSION={version}", f"-DAPPDIR={appdir}",
         f"-DICON={REPO / 'src-tauri' / 'icons' / 'icon.ico'}", f"-DOUTFILE={out}",
         str(REPO / "scripts" / "installer" / "ttl.nsi"))
     return out
@@ -222,14 +223,16 @@ def main() -> int:
     pack(stage_app, zpath, prefix=APP.name + "/", fixed_date=False)
     print(f"できた: {zpath}（{zpath.stat().st_size / 1e6:.1f} MB）")
 
-    # 既存の dist/Tusk_ToxicLove が起動中でロックされていなければ直接更新する
-    shutil.rmtree(APP, ignore_errors=True)
-    if not APP.exists():
-        shutil.copytree(stage_app, APP)
-    else:
-        print(f"注意: {APP} が使用中（起動中）のため上書きをスキップ。zip または {stage_app} を使用して。")
-    if not opts.no_installer and (setup := installer(version)):
+    # インストーラーは今回ステージした中身から作る（dist/Tusk_ToxicLove がロックされていても古いバイナリを混ぜない）
+    if not opts.no_installer and (setup := installer(version, stage_app)):
         print(f"できた: {setup}（{setup.stat().st_size / 1e6:.1f} MB）")
+    # 既存の dist/Tusk_ToxicLove が起動中でロックされていなければ直接更新する。更新できなければ失敗で終わる
+    shutil.rmtree(APP, ignore_errors=True)
+    if APP.exists():
+        print(f"失敗: {APP} が使用中（起動中）で更新できなかった。中身は古いまま（一部だけ消えている場合もある）。"
+              f"閉じてからやり直すか、zip / {stage_app} を使って。", file=sys.stderr)
+        return 1
+    shutil.copytree(stage_app, APP)
     return 0
 
 

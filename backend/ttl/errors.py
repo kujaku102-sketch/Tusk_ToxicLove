@@ -159,6 +159,8 @@ def force_stop_line(code: str, component: str, step: str, reason: str) -> str:
 
 
 def minor_line(code: str, component: str, step: str, target: str, detail: str) -> str:
+    if code not in CODES or not code.startswith("M"):  # minor() と同じく、表に無い・F のコードは M000 に落とす
+        code = "M000"
     return (
         f"[TUSK_MINOR_ISSUE] code={code} program_id={PROGRAM_ID} run_id={RUN_ID} "
         f"component={_clean(component)} step={_clean(step)} target={_clean(target)} detail={_clean(detail)}"

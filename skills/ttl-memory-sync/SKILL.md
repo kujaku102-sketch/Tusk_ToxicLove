@@ -15,20 +15,22 @@ Keep TTL local character memories (`%APPDATA%\Tusk_ToxicLove\characters\<char_id
 4. **Never sync public or distribution repos** (`Tusk_ToxicLove` is hard-blocked).
 
 ## Commands
-Run with Python 3.12+ (with `google-api-python-client` installed for Drive targets and `gh` CLI authenticated for GitHub targets):
+Run from the root of the Tusk_ToxicLove checkout (paths below are repo-relative). Use Python 3.12+ (`py -3` on Windows if `python` is not on PATH), with `google-api-python-client` installed for Drive targets and `gh` CLI authenticated for GitHub targets. The entry point is `tools/memory_sync/ttl_memory_sync.py` (`status` / `pull` / `push` / `sync`, `--char <id|all>`, `--dry-run`, `--config`, `--ttl-home`, `--json`); see `tools/memory_sync/README.md`.
 
 ```powershell
 # Inspect diff status without modifying anything
-python D:\projects\Tusk_ToxicLove\tools\memory_sync\ttl_memory_sync.py status --char all
+python tools/memory_sync/ttl_memory_sync.py status --char all
 
 # Dry-run sync for a specific character
-python D:\projects\Tusk_ToxicLove\tools\memory_sync\ttl_memory_sync.py sync --char nanakiba_tasko --dry-run
-python D:\projects\Tusk_ToxicLove\tools\memory_sync\ttl_memory_sync.py sync --char hiro_personal --dry-run
+python tools/memory_sync/ttl_memory_sync.py sync --char nanakiba_tasko --dry-run
+python tools/memory_sync/ttl_memory_sync.py sync --char hiro_personal --dry-run
 
 # Execute pull / push / bidirectional sync
-python D:\projects\Tusk_ToxicLove\tools\memory_sync\ttl_memory_sync.py pull --char hiro_personal
-python D:\projects\Tusk_ToxicLove\tools\memory_sync\ttl_memory_sync.py sync --char all
+python tools/memory_sync/ttl_memory_sync.py pull --char hiro_personal
+python tools/memory_sync/ttl_memory_sync.py sync --char all
 ```
+
+The TTL core also has its own per-character / per-group sync targets (`ttl memory status`, `ttl memory target <char> github|drive|none ...`, `ttl memory sync <char>`); prefer those when the target is configured in TTL itself.
 
 ## Recovery
 Before overwriting any local file, a timestamped backup is written to:

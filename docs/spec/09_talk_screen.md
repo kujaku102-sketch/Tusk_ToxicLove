@@ -78,6 +78,6 @@
 
 ## 6. 遊びのコマンド
 
-* `/pat`（撫でる）・`/poke`・`/hug`・`/clap`（拍手）・`/heart` はカーネル（backend/ttl/actions.py）。「（頭を撫でられた）」のような kind=action の発言になり、キャラが反応する。日本語の別名（`/撫でる` など）も可。グループでは `/pat いろは` で相手を選ぶ。CUI の `ttl room post` でも同じ。
+* `/pat`（撫でる）・`/poke`・`/hug`・`/clap`（拍手）・`/heart` はカーネル（backend/ttl/actions.py）。「（頭を撫でられた）」のような kind=action の発言になり、キャラが反応する。日本語の別名（`/撫でる` など）も可。グループでは `/pat いろは` で相手を選ぶ。CUI でも `ttl chat --char いろは -m "/pat"`（グループは `ttl chat --room <ID> -m "/pat いろは"`）で同じ。
 * `/fx`・`/crt`・`/tint`・`/bubbles`・`/danmaku`・`/theme <名前|off>`・`/side`・`/distill` は画面だけ。
 * 入力欄で `/` を打つと候補、Ctrl+Shift+P（左バーのボタン）でコマンドパレット。一覧は `command.list`。裏コード（`/affection` など）は出さない。

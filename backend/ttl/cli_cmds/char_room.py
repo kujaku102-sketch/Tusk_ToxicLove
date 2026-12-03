@@ -12,7 +12,7 @@ import re
 import sys
 import zipfile
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 
 from .. import errors
 from ..paths import Paths
@@ -342,6 +342,14 @@ def cmd_import(args: argparse.Namespace) -> int:
     return 0
 
 
+def _git_root(path: Path) -> Optional[Path]:
+    """path（まだ無くてもよい）か、その上のどこかが git の作業ツリーなら、その根を返す。"""
+    for d in (path.resolve(), *path.resolve().parents):
+        if (d / ".git").exists():
+            return d
+    return None
+
+
 def cmd_kit(args: argparse.Namespace) -> int:
     from .. import bundles, cli
     from ..kernel import Kernel
@@ -351,7 +359,17 @@ def cmd_kit(args: argparse.Namespace) -> int:
     except ValueError as exc:
         cli._out(errors.minor_line("M040", "cli", "kit", args.kind, str(exc)))
         return 1
-    dest = Path(args.dest or ".").expanduser()
+    if args.dest:
+        dest = Path(args.dest).expanduser()
+    else:
+        # 既定はカレントではなくワークスペースの kits/（リポジトリの中で打っても散らからない）
+        dest = Paths.resolve().workspace / "kits"
+        repo = _git_root(dest)
+        if repo is not None:
+            cli._out(errors.minor_line("M040", "cli", "kit", str(dest), f"default_dest_inside_git_repo:{repo}"))
+            cli._out("書き出し先を指定して：ttl kit <種類> <フォルダ>")
+            return 2
+        dest.mkdir(parents=True, exist_ok=True)
     top = dest / name[:-4]
     if top.exists():
         cli._out(f"もうある: {top}")

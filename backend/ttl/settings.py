@@ -205,8 +205,10 @@ class Settings:
         self.refresh()
         parts = key.split(".")
         node = self.data
-        for part in parts[:-1]:
+        for i, part in enumerate(parts[:-1]):
             node = node.setdefault(part, {})
+            if not isinstance(node, dict):  # 途中が値（数・文字）なら、その下には書けない
+                raise ValueError(f"not_a_table:{'.'.join(parts[: i + 1])}")
         node[parts[-1]] = value
         if save:
             self.save()

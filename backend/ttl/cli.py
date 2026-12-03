@@ -25,7 +25,56 @@ from .paths import Paths
 EXIT_FORCE_STOP = 1
 EXIT_USER_STOP = 130
 
-MUTATING = {"char", "room", "workspace", "config", "import", "icon", "memory", "heartbeat", "reminder", "changes", "persona"}
+# 書き込むサブコマンドと、その中で書き込む action（None＝action を問わず書き込む）。
+# 読むだけの action（char list・config get・memory status・changes list など）では、動いているカーネルを reload しない。
+MUTATING: dict[str, Optional[frozenset[str]]] = {
+    "char": frozenset({"enable", "disable", "new", "add", "refresh", "workspace", "model", "affection"}),
+    "room": frozenset({"new", "set", "rm"}),
+    "workspace": frozenset({"add", "rm"}),
+    "config": frozenset({"set"}),
+    "import": None,
+    "icon": None,
+    "memory": frozenset({"target", "sync", "git", "resolve"}),
+    "heartbeat": frozenset({"on", "off", "preset", "set"}),
+    "reminder": frozenset({"cancel"}),
+    "changes": frozenset({"revert", "undo"}),
+    "persona": frozenset({"write", "restore", "refresh", "sync"}),
+}
+# action の後ろに値が無い時は「今の値を見るだけ」になるもの（ttl char workspace いろは 等）
+_READ_WITHOUT_VALUE = {("char", "workspace"), ("char", "model"), ("char", "affection")}
+
+
+def _is_mutating(args: argparse.Namespace) -> bool:
+    """このコマンドが設定・キャラ・ルームを書き換えたか（＝動いているカーネルに読み直させるか）。"""
+    command = getattr(args, "command", None)
+    if command not in MUTATING:
+        return False
+    actions = MUTATING[command]
+    if actions is None:
+        return True
+    action = getattr(args, "action", None)
+    if command == "heartbeat":  # ttl heartbeat <char> [on|off|preset|set]：action 省略は一覧・表示
+        return action in actions and (action in ("on", "off") or bool(getattr(args, "value", None)))
+    if action not in actions:
+        return False
+    if (command, action) in _READ_WITHOUT_VALUE and not getattr(args, "value", None):
+        return False
+    return True
+
+
+def _remote_errors() -> tuple[type[BaseException], ...]:
+    """動いているカーネルとの通信で起きうる例外（websockets が無い環境でも import で落ちない）。"""
+    errs: tuple[type[BaseException], ...] = (OSError, TimeoutError, RuntimeError)
+    try:
+        from websockets.exceptions import WebSocketException
+
+        errs += (WebSocketException,)
+    except ImportError:
+        pass
+    return errs
+
+
+REMOTE_ERRORS = _remote_errors()
 
 
 def _out(line: str) -> None:
@@ -82,9 +131,12 @@ def _core(cmd: str, cargs: Optional[dict[str, Any]] = None) -> Any:
     return asyncio.run(dispatch(Kernel(), cmd, cargs or {}))
 
 
-def _poke_running(command: str) -> None:
-    """CUI で設定・キャラ・ルームを書いたら、動いているカーネルに読み直させる。"""
-    if command not in MUTATING:
+def _poke_running(args: "argparse.Namespace | str") -> None:
+    """CUI で設定・キャラ・ルームを書いたら、動いているカーネルに読み直させる。
+
+    コマンド名だけ（文字列）を渡された時は、action が分からないので書き込むコマンドかどうかだけで決める（旧呼び方）。
+    """
+    if not (args in MUTATING if isinstance(args, str) else _is_mutating(args)):
         return
     port = _running_port(Paths.resolve())
     if not port:
@@ -204,7 +256,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     kt = sub.add_parser("kit", help="取り込み用の雛形を書き出す")
     kt.add_argument("kind", choices=["character", "extension", "talk_screens", "ui_icons"])
-    kt.add_argument("dest", nargs="?")
+    kt.add_argument("dest", nargs="?", help="書き出し先（省略するとワークスペースの kits/。git リポジトリの中なら止める）")
 
     ic = sub.add_parser("icon", help="キャラ・グループのアイコン")
     ic.add_argument("action", choices=["set", "rm"])
@@ -258,7 +310,7 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: Optional[list[str]] = None) -> int:
     rc = _main(argv)
     if rc == 0:
-        _poke_running(build_parser().parse_args(argv).command)
+        _poke_running(build_parser().parse_args(argv))
     return rc
 
 
@@ -339,6 +391,15 @@ def _main(argv: Optional[list[str]] = None) -> int:
     except (ValueError, FileExistsError) as exc:
         _out(errors.minor_line("M040", "cli", args.command, "-", str(exc)))
         return 2
+    except REMOTE_ERRORS as exc:
+        # 動いているカーネルとの通信の失敗（つながらない・切れた・時間切れ・カーネルが断った）。
+        # トレースバックではなく 1 行のマーカーで非0終了。カーネルが返したマーカーはそのまま出す
+        text = str(exc)
+        if isinstance(exc, RuntimeError) and text.startswith(("[TUSK_FORCE_STOP]", "[TUSK_MINOR_ISSUE]")):
+            _out(text)
+        else:
+            _out(errors.force_stop_line("F000", "cli", args.command, f"{type(exc).__name__}:{text[:160]}"))
+        return EXIT_FORCE_STOP
     except KeyboardInterrupt:
         _out(errors.force_stop_line("F182", "cli", args.command, "user_interrupt"))
         return EXIT_USER_STOP

@@ -64,9 +64,12 @@ fn main() {
     }
 }
 
+/// ランチャー自身の失敗。2 は argparse の使い方エラー（ttl が返す）と区別がつかないので使わない。
+const EXIT_LAUNCHER_FAILED: i32 = 3;
+
 fn fail(msg: &str) -> ! {
     eprintln!("ttl-core: {msg}");
-    exit(2);
+    exit(EXIT_LAUNCHER_FAILED);
 }
 
 fn exe_dir() -> PathBuf {

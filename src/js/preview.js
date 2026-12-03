@@ -130,7 +130,11 @@ function inlineMd(parent, text, openLocal) {
         a.href = "#";
         a.onclick = (e) => {
           e.preventDefault();
-          if (local && openLocal) openLocal(decodeURIComponent(href.replace(/^\.\//, "").split("#")[0]));
+          if (!(local && openLocal)) return;
+          const rel = href.replace(/^\.\//, "").split("#")[0];
+          let path = rel;
+          try { path = decodeURIComponent(rel); } catch (_) { /* 「%」がそのまま入ったリンクは、そのままの名前で開く */ }
+          openLocal(path);
         };
         parent.append(a);
       }

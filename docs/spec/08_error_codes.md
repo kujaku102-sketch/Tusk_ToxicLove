@@ -107,10 +107,15 @@ Tusk_core `ERROR_POLICY.md` / `ERROR_CODES.md` に従う `[A5]`。共通コー�
 | :--- | :--- | :--- |
 | `M380` | always_allow_added | 承認画面の「〜を常に許可」で、プログラム・サイト・フォルダを白リストに足した（記録だけ） |
 
-## 着脱可能モジュール（module_host.py）
+## MCP クライアント（mcp_client.py）
 
 | Code | Name | 条件 |
 | :--- | :--- | :--- |
 | `M390` | mcp_server_failed | mcp.json の MCP サーバーの設定が読めない・起動や接続に失敗した（そのサーバーだけ外して続行） |
+
+## 着脱可能モジュール（module_host.py）
+
+| Code | Name | 条件 |
+| :--- | :--- | :--- |
 | `F395` | module_disabled | `settings.json` の `modules.enabled` で無効化されている機能モジュールの RPC コマンドが呼ばれた |
 | `M394` | module_lifecycle_failed | 機能モジュールの読み込み・起動・停止に失敗した（そのモジュールだけスキップしてコアは続行） |
