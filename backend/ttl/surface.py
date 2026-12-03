@@ -370,6 +370,23 @@ class Shaper:
             out += self._split(final=True)  # 空行＝吹き出しの区切り。ここまでを今の吹き出しで出し切る
             self._want_break = True
             return out
+        # 吹き出し分割 ON 時、モデルが空行代わりに「/ セリフ」や「。 / セリフ」を出したら吹き出し区切りとして扱う
+        if self.split_reply and text.strip():
+            s_txt = text.strip()
+            if s_txt.startswith("/ ") or s_txt.startswith("／ "):
+                if self.clean or self._bubble_text:
+                    out += self._split(final=True)
+                    self._want_break = True
+                text = s_txt[2:].lstrip()
+            elif re.search(r"(?<=[。！？!?…])\s+[/／]\s+", s_txt):
+                segs = [p.strip() for p in re.split(r"(?<=[。！？!?…])\s+[/／]\s+", s_txt) if p.strip()]
+                if len(segs) > 1:
+                    for idx_seg, seg in enumerate(segs):
+                        if idx_seg > 0:
+                            out += self._split(final=True)
+                            self._want_break = True
+                        self.clean += seg + ("\n" if complete and idx_seg == len(segs) - 1 else "")
+                    return out
         if not text.strip():
             if complete and self.clean and self.clean[-1] not in STRONG_END:
                 self.clean += "\n"

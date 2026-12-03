@@ -21,11 +21,13 @@ EXT_DIR = Path(__file__).resolve().parent
 DEFAULT_CONFIG_PATH = EXT_DIR / "config.json"
 
 _YES_RE = re.compile(
-    r"(いいよ|いいぞ|いいぜ|どうぞ|話して|聞いて|聞かせて|引かない|ひかない|おk|ok|おけ|オッケー|オッケ|うん|はい|構わない|かまわない|大丈夫|だいじょうぶ|もち|もちろん|yes\b|sure\b)",
+    r"(いいよ|いいぞ|いいぜ|どうぞ|話して|聞いて|聞かせて|引かない|ひかない|おk|ok|おけ|オッケー|オッケ"
+    r"|(?<![ぁ-んァ-ヶー])(?:うん|はい)(?![ぁ-んァ-ヶー])"
+    r"|構わない|かまわない|大丈夫|だいじょうぶ|もち|もちろん|yes\b|sure\b)",
     re.IGNORECASE,
 )
 _NO_RE = re.compile(
-    r"(だめ|ダメ|いや|やだ|やめ|無理|むり|あとで|後で|今は|静かに|いいや|no\b|nope)",
+    r"(だめ|ダメ|いや|やだ|やめ|無理|むり|うんざり|めんど|面倒|あとで|後で|今は|静かに|いいや|no\b|nope)",
     re.IGNORECASE,
 )
 _URGENT_WORK_RE = re.compile(
@@ -33,8 +35,8 @@ _URGENT_WORK_RE = re.compile(
     re.IGNORECASE,
 )
 _NAME_EXTRACT_PATTERNS = (
+    re.compile(r"(?:名前は|俺は|僕は|私は|わたしは)\s*([一-龥ぁ-んァ-ヶーA-Za-z0-9_]{1,16}?)(?:って呼んで|と呼んで|って呼べば|と呼べば|でいいよ|でいい|だよ|です|かな|$)"),
     re.compile(r"([一-龥ぁ-んァ-ヶーA-Za-z0-9_]{1,16}?)(?:って呼んで|と呼んで|って呼べば|と呼べば|でいいよ|でいい|だよ|です|かな)"),
-    re.compile(r"(?:名前は|俺は|僕は|私は|わたしは)([一-龥ぁ-んァ-ヶーA-Za-z0-9_]{1,16})"),
 )
 _BARE_NAME_RE = re.compile(r"^[一-龥ぁ-んァ-ヶーA-Za-z0-9_]{1,12}$")
 
@@ -57,6 +59,7 @@ def _load_config(path: Path = DEFAULT_CONFIG_PATH) -> dict[str, Any]:
         "apology_senpai_min_affection": 0.20,
         "ask_name_enabled": True,
         "ask_name_min_affection": 0.30,
+        "ask_name_retry_cooldown_sec": 3600,
         "burst_permission_enabled": True,
         "burst_permission_min_affection": 0.50,
         "burst_permission_min_topics": 3,
@@ -141,6 +144,10 @@ def _default_events_completed(state: dict[str, Any]) -> dict[str, bool]:
         for k in base:
             if k in raw:
                 base[k] = bool(raw[k])
+    for cid in (state.get("events_cleared") or []):
+        s = str(cid).strip()
+        if s in base:
+            base[s] = True
     return base
 
 
@@ -218,17 +225,17 @@ class KabaneEventsExtension:
                 ),
             }
 
+        # 緊急の作業相談中はイベント割り込み（進行中 pending の応答処理を含む）を控える
+        if user_text and _URGENT_WORK_RE.search(user_text):
+            return {}
+
         # 1. 進行中イベントの応答処理（Phase 1 名前呼び / Phase 2 早口許可）
         if pending is not None and not is_hb:
             pid = str(pending.get("id") or "")
             if pid == "phase1_ask_name":
-                return self._handle_ask_name_pending(state, completed, pending, user_text)
+                return self._handle_ask_name_pending(state, completed, pending, user_text, now)
             if pid == "phase2_burst_permission":
                 return self._handle_burst_permission_pending(cfg, state, completed, pending, user_text, now)
-
-        # 緊急の作業相談中はイベント割り込みを控える
-        if user_text and _URGENT_WORK_RE.search(user_text):
-            return {}
 
         # 2. 0.20 突破：センパイ謝罪イベント（apology_senpai）
         if (
@@ -257,6 +264,8 @@ class KabaneEventsExtension:
             }
 
         # 3. 0.30 突破：Phase 1 名前呼びイベント（phase1_ask_name）
+        last_ask_retry = float(cooldowns.get("ask_name_retry_ts") or 0.0)
+        ask_retry_cd = float(cfg.get("ask_name_retry_cooldown_sec", 3600))
         if (
             room_kind == "private"
             and not is_hb
@@ -265,6 +274,7 @@ class KabaneEventsExtension:
             and not completed["phase1_ask_name"]
             and "phase1_ask_name" not in cleared
             and affection >= float(cfg.get("ask_name_min_affection", 0.30))
+            and (now - last_ask_retry >= ask_retry_cd or last_ask_retry == 0.0)
         ):
             return {
                 "mode": "event_ask_name",
@@ -403,7 +413,20 @@ class KabaneEventsExtension:
         completed: dict[str, bool],
         pending: dict[str, Any],
         user_text: str,
+        now: float,
     ) -> dict[str, Any]:
+        if user_text and _NO_RE.search(user_text):
+            return {
+                "mode": "quiet_helper",
+                "state_patch": {
+                    "pending_event": None,
+                    "event_cooldowns": {"ask_name_retry_ts": now},
+                },
+                "prompt_note": (
+                    "【名前呼びイベント一時保留】\n"
+                    "- 相手が今は名前を言わなかった。無理に追わず『……わかった。センパイのままでいい。』と 1 文で静かに引く。"
+                ),
+            }
         name = _extract_user_name(user_text)
         if name:
             completed["phase1_ask_name"] = True
@@ -426,10 +449,13 @@ class KabaneEventsExtension:
                 ),
             }
         turns = int(pending.get("turns") or 0) + 1
-        if turns >= 2 or (user_text and _NO_RE.search(user_text)):
+        if turns >= 2:
             return {
                 "mode": "quiet_helper",
-                "state_patch": {"pending_event": None},
+                "state_patch": {
+                    "pending_event": None,
+                    "event_cooldowns": {"ask_name_retry_ts": now},
+                },
                 "prompt_note": (
                     "【名前呼びイベント一時保留】\n"
                     "- 相手が今は名前を言わなかった。無理に追わず『……わかった。センパイのままでいい。』と 1 文で静かに引く。"

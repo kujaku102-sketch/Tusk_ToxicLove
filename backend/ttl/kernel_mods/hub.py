@@ -78,13 +78,31 @@ class HubOps:
                 pass
         return repos
 
-    def hub_status(self) -> dict[str, Any]:
-        from ..neutral_hub import pick_adapter
+    def _hub_candidates(self) -> tuple[str, list[str]]:
+        from ..neutral_hub import pick_adapters
 
+        setting = str(self.settings.get("neutral_hub.adapter", "auto") or "auto")
+        dead: set[str] = getattr(self, "_hub_dead_adapters", set())
+        raw = [a for a in pick_adapters(setting) if a in self.adapters]
+        if setting == "auto" and dead:
+            alive = [a for a in raw if a not in dead]
+            if alive:
+                raw = alive
+        return setting, raw
+
+    def _mark_hub_dead(self, adapter_id: str) -> None:
+        dead: set[str] = getattr(self, "_hub_dead_adapters", None)
+        if dead is None:
+            dead = set()
+            self._hub_dead_adapters = dead
+        dead.add(adapter_id)
+
+    def hub_status(self) -> dict[str, Any]:
         seeds = self.hub.seeds()
         stickies = self.hub.stickies()
         st = self.hub.state()
-        adapter = pick_adapter(str(self.settings.get("neutral_hub.adapter", "auto") or "auto"))
+        _, cands = self._hub_candidates()
+        adapter = cands[0] if cands else None
         last = dict(self._hub_last) or {"state": "sleep" if not self.hub_enabled() else "idle", "text": ""}
         if not self.hub_enabled():
             last = {"state": "sleep", "text": ""}
@@ -205,31 +223,44 @@ class HubOps:
                 self._sabbath("idle")
                 return {"added": [], "skipped": "nothing_new"}
 
-            adapter_id = nh.pick_adapter(str(self.settings.get("neutral_hub.adapter", "auto") or "auto"))
-            if adapter_id is None:
+            setting_adapter, candidates = self._hub_candidates()
+            if not candidates:
                 errors.minor("M370", "neutral_hub", "crawl", reason, "no_key")
                 self._sabbath("sleep", nh.LINES["nokey"])
                 return {"added": [], "skipped": "no_key"}
             limit = max(1, int(self.settings.get("neutral_hub.max_per_crawl", 5)))
-            try:
-                adapter = self.adapters.get(adapter_id)
-                spec = SessionSpec(model=self._hub_model(adapter_id) or "", model_kind="work",
-                                   system_context=nh.CRAWL_SYSTEM.format(max_seeds=limit),
-                                   cache_key="neutral_hub")
-                raw = await one_shot(adapter, spec, nh.build_prompt(blocks))
-                cards, report = nh.parse_cards(raw, {s for s, _ in blocks}, limit)
-                if chat_origin:
-                    for c in cards:
-                        if c.get("source") == "chat":
-                            c["origin_room"] = chat_origin
-            except errors.TTLError as exc:
-                errors.minor("M370", "neutral_hub", "crawl", adapter_id, f"{exc.code}:{exc.reason}"[:200])
+            cards = None
+            report = ""
+            for idx, adapter_id in enumerate(candidates):
+                try:
+                    adapter = self.adapters.get(adapter_id)
+                    spec = SessionSpec(model=self._hub_model(adapter_id) or "", model_kind="work",
+                                       system_context=nh.CRAWL_SYSTEM.format(max_seeds=limit),
+                                       cache_key="neutral_hub")
+                    raw = await one_shot(adapter, spec, nh.build_prompt(blocks))
+                    cards, report = nh.parse_cards(raw, {s for s, _ in blocks}, limit)
+                    if chat_origin:
+                        for c in cards:
+                            if c.get("source") == "chat":
+                                c["origin_room"] = chat_origin
+                    break
+                except errors.TTLError as exc:
+                    if exc.code == "F200":
+                        self._mark_hub_dead(adapter_id)
+                    has_next = setting_adapter == "auto" and idx + 1 < len(candidates)
+                    suffix = ":fallback" if has_next else ""
+                    errors.minor("M370", "neutral_hub", "crawl", adapter_id, f"{exc.code}:{exc.reason}{suffix}"[:200])
+                    if has_next and exc.code in ("F200", "F202"):
+                        continue
+                    self._sabbath("sleep", nh.LINES["fail"])
+                    return {"added": [], "skipped": "model_unavailable"}
+                except Exception as exc:  # 返事が JSON じゃない・通信が落ちた：材料は読み直せるよう、読んだ位置は進めない
+                    errors.minor("M371", "neutral_hub", "crawl", adapter_id, f"{type(exc).__name__}:{str(exc)[:160]}")
+                    self._sabbath("idle", nh.LINES["fail"])
+                    return {"added": [], "skipped": "failed"}
+            if cards is None:
                 self._sabbath("sleep", nh.LINES["fail"])
                 return {"added": [], "skipped": "model_unavailable"}
-            except Exception as exc:  # 返事が JSON じゃない・通信が落ちた：材料は読み直せるよう、読んだ位置は進めない
-                errors.minor("M371", "neutral_hub", "crawl", adapter_id, f"{type(exc).__name__}:{str(exc)[:160]}")
-                self._sabbath("idle", nh.LINES["fail"])
-                return {"added": [], "skipped": "failed"}
             added = self.hub.add(cards, max_seeds=int(self.settings.get("neutral_hub.max_seeds", 500)), now=now)
             advance()
             if added:
@@ -331,9 +362,9 @@ class HubOps:
                 gathered.append(f"Web 検索できず: {exc}")
 
         material = nh.mask("\n\n".join(gathered)) if gathered else f"質問: {q}"
-        adapter_id = nh.pick_adapter(str(self.settings.get("neutral_hub.adapter", "auto") or "auto"))
+        setting_adapter, candidates = self._hub_candidates()
         summary = material[:600]
-        if adapter_id is not None:
+        for idx, adapter_id in enumerate(candidates):
             try:
                 adapter = self.adapters.get(adapter_id)
                 spec = SessionSpec(
@@ -344,8 +375,17 @@ class HubOps:
                 )
                 prompt = f"依頼: {q or u}\n\n収集データ:\n{material[:6000]}"
                 summary = (await one_shot(adapter, spec, prompt)).strip() or summary
+                break
+            except errors.TTLError as exc:
+                if exc.code == "F200":
+                    self._mark_hub_dead(adapter_id)
+                if setting_adapter == "auto" and idx + 1 < len(candidates) and exc.code in ("F200", "F202"):
+                    continue
+                errors.minor("M371", "neutral_hub", "research", adapter_id, repr(exc)[:160])
+                break
             except Exception as exc:
                 errors.minor("M371", "neutral_hub", "research", adapter_id, repr(exc)[:160])
+                break
 
         seed = None
         if save_seed and summary:
@@ -376,20 +416,31 @@ class HubOps:
 
         cmd = nh.parse_command_fast(raw_in)
         if cmd is None:
-            adapter_id = nh.pick_adapter(str(self.settings.get("neutral_hub.adapter", "auto") or "auto"))
-            if adapter_id is None:
+            setting_adapter, candidates = self._hub_candidates()
+            if not candidates:
                 cmd = {"action": "reply", "reply": "API キーが無いから自由文は読めないよ。定型コマンド（巡回 / 付箋: ... / 調べて ...）を使ってね。"}
             else:
                 self._sabbath("powerup", nh.LINES["powerup"])
-                try:
-                    adapter = self.adapters.get(adapter_id)
-                    spec = SessionSpec(model=self._hub_model(adapter_id) or "", model_kind="work",
-                                       system_context=nh.COMMAND_SYSTEM, cache_key="neutral_hub_cmd")
-                    out = await one_shot(adapter, spec, raw_in)
-                    cmd = nh.parse_command_json(out)
-                except Exception as exc:
-                    errors.minor("M371", "neutral_hub", "command", adapter_id, repr(exc)[:160])
-                    cmd = {"action": "reply", "reply": f"うまく解釈できなかった: {exc}"}
+                for idx, adapter_id in enumerate(candidates):
+                    try:
+                        adapter = self.adapters.get(adapter_id)
+                        spec = SessionSpec(model=self._hub_model(adapter_id) or "", model_kind="work",
+                                           system_context=nh.COMMAND_SYSTEM, cache_key="neutral_hub_cmd")
+                        out = await one_shot(adapter, spec, raw_in)
+                        cmd = nh.parse_command_json(out)
+                        break
+                    except errors.TTLError as exc:
+                        if exc.code == "F200":
+                            self._mark_hub_dead(adapter_id)
+                        if setting_adapter == "auto" and idx + 1 < len(candidates) and exc.code in ("F200", "F202"):
+                            continue
+                        errors.minor("M371", "neutral_hub", "command", adapter_id, repr(exc)[:160])
+                        cmd = {"action": "reply", "reply": f"うまく解釈できなかった: {exc}"}
+                        break
+                    except Exception as exc:
+                        errors.minor("M371", "neutral_hub", "command", adapter_id, repr(exc)[:160])
+                        cmd = {"action": "reply", "reply": f"うまく解釈できなかった: {exc}"}
+                        break
 
         action = str(cmd.get("action") or "reply").strip().lower()
         reply = ""

@@ -327,6 +327,8 @@ class GeminiSession:
                     out[key] = cast(val)
                 except (TypeError, ValueError):
                     pass
+        if opts.get("response_mime_type"):
+            out["response_mime_type"] = str(opts["response_mime_type"])
         tcfg = self._thinking_config()
         if tcfg is not None:
             out["thinking_config"] = tcfg
@@ -415,6 +417,7 @@ class GeminiSession:
             try:
                 calls: list[ToolCall] = []
                 model_parts: list[Any] = []
+                pending_thoughts: list[str] = []
                 stream = await self.client.aio.models.generate_content_stream(
                     model=self.spec.model,
                     contents=self._turn_contents,
@@ -433,7 +436,10 @@ class GeminiSession:
                             model_parts.append(part)
                             if getattr(part, "thought", False):
                                 if part.text:
-                                    yield Delta("thought", text=part.text)
+                                    if produced:
+                                        yield Delta("thought", text=part.text)
+                                    else:
+                                        pending_thoughts.append(part.text)
                                 continue
                             if part.function_call is not None:
                                 fc = part.function_call
@@ -441,8 +447,16 @@ class GeminiSession:
                                     ToolCall(call_id=fc.id or fc.name, name=fc.name, args=dict(fc.args or {}))
                                 )
                             elif part.text:
+                                if not produced and pending_thoughts:
+                                    for th in pending_thoughts:
+                                        yield Delta("thought", text=th)
+                                    pending_thoughts.clear()
                                 produced = True
                                 yield Delta("text", text=part.text)
+                if pending_thoughts:
+                    for th in pending_thoughts:
+                        yield Delta("thought", text=th)
+                    pending_thoughts.clear()
                 if model_parts:
                     _append_content(self._turn_contents, "model", model_parts)
                 for c in calls:
@@ -491,6 +505,7 @@ class GeminiSession:
         if usage is None:
             return
         thoughts = getattr(usage, "thoughts_token_count", None) or 0
+        cand_out = getattr(usage, "candidates_token_count", None) or 0
         usage_log.record(
             "usage", who=self.spec.cache_key or "-", model=self.spec.model,
             cache=None if forced else self._cache_name,
@@ -498,7 +513,7 @@ class GeminiSession:
             prompt=getattr(usage, "prompt_token_count", None) or 0,
             cached=getattr(usage, "cached_content_token_count", None) or 0,
             thoughts=thoughts or None,
-            output=getattr(usage, "candidates_token_count", None) or 0,
+            output=cand_out + thoughts,
             total=getattr(usage, "total_token_count", None) or 0,
         )
 

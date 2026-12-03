@@ -450,7 +450,22 @@ def set_mode(char: Character, mode: str) -> None:
         save_state(char, state)
 
 
-EVENT_STATE_KEYS = ("events_cleared", "event_cooldowns", "pending_event", "event_flags", "jealous_sulk_active")
+EVENT_STATE_KEYS = (
+    "events_cleared",
+    "events_completed",
+    "event_cooldowns",
+    "pending_event",
+    "event_flags",
+    "jealous_sulk_active",
+    "address_stage",
+    "active_target_person",
+    "user_name",
+    "private_mode_unlocked",
+    "burst_unlocked",
+    "hyperfocus_topics",
+    "candidate_topic_scores",
+    "combat_focus",
+)
 
 
 def merge_event_state(char: Character, patch: dict[str, Any]) -> dict[str, Any]:
@@ -471,6 +486,13 @@ def merge_event_state(char: Character, patch: dict[str, Any]) -> dict[str, Any]:
                     merged.append(s)
             if merged != state.get("events_cleared"):
                 state["events_cleared"] = merged
+                changed = True
+        elif key == "events_completed" and isinstance(val, dict):
+            cur_done = dict(state.get("events_completed") or {})
+            for ek, ev in val.items():
+                cur_done[str(ek)] = bool(ev)
+            if cur_done != state.get("events_completed"):
+                state["events_completed"] = cur_done
                 changed = True
         elif key == "event_cooldowns" and isinstance(val, dict):
             cur = dict(state.get("event_cooldowns") or {})
@@ -497,10 +519,42 @@ def merge_event_state(char: Character, patch: dict[str, Any]) -> dict[str, Any]:
                 if state.get("pending_event") != val:
                     state["pending_event"] = val
                     changed = True
-        elif key == "jealous_sulk_active":
+        elif key in ("jealous_sulk_active", "private_mode_unlocked", "burst_unlocked"):
             b = bool(val)
-            if state.get("jealous_sulk_active") != b:
-                state["jealous_sulk_active"] = b
+            if state.get(key) != b:
+                state[key] = b
+                changed = True
+        elif key in ("address_stage", "active_target_person", "user_name"):
+            if isinstance(val, str) and val.strip():
+                s = val.strip()
+                if state.get(key) != s:
+                    state[key] = s
+                    changed = True
+        elif key == "hyperfocus_topics" and isinstance(val, list):
+            topics = [str(x).strip() for x in val if str(x).strip()]
+            if state.get("hyperfocus_topics") != topics:
+                state["hyperfocus_topics"] = topics
+                changed = True
+        elif key == "candidate_topic_scores" and isinstance(val, dict):
+            scores: dict[str, float] = {}
+            for tk, tv in val.items():
+                ts = str(tk).strip()
+                if not ts:
+                    continue
+                try:
+                    scores[ts] = round(float(tv), 2)
+                except (TypeError, ValueError):
+                    continue
+            if state.get("candidate_topic_scores") != scores:
+                state["candidate_topic_scores"] = scores
+                changed = True
+        elif key == "combat_focus":
+            try:
+                cf = round(clamp01(float(val)), 4)
+            except (TypeError, ValueError):
+                continue
+            if state.get("combat_focus") != cf:
+                state["combat_focus"] = cf
                 changed = True
     if changed:
         save_state(char, state)

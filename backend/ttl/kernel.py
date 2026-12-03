@@ -531,18 +531,27 @@ class Kernel(RoomOps, CharOps, AttachOps, SpeakOps, MemorySyncOps, AutoOps, HubO
             names.append(f"{c.short_name}（@{c.short_name}）" if c else cid)
         return names
 
+    def _sync_live_session_options(self, live: LiveSession, char: Character) -> LiveSession:
+        spec_opts = getattr(getattr(live.session, "spec", None), "options", None)
+        if isinstance(spec_opts, dict) and not spec_opts.get("_explicit_include_thoughts"):
+            if corpus_log.is_enabled(char, self.settings):
+                spec_opts["include_thoughts"] = True
+            else:
+                spec_opts.pop("include_thoughts", None)
+        return live
+
     async def _session(self, turn: Turn, char: Character, kind: str) -> LiveSession:
         room = turn.room
         key = (room.room_id, char.character_id, kind)
         live = self.sessions.get(key)
         if live is not None:
-            return live
+            return self._sync_live_session_options(live, char)
         # 文脈を組む前に、別の端末で育った記憶を取り込む（memory_sync 有効時のみ）
         if self.modules.is_enabled("memory_sync"):
             await self.memory_pull(char.character_id, wait=float(self.settings.get("memory.pull_wait_sec", 5)))
         live = self.sessions.get(key)
         if live is not None:
-            return live
+            return self._sync_live_session_options(live, char)
         recent_n = int(self.settings.get("context.recent_messages", 20))
         recent = self.rooms.before(room.room_id, turn.start_index)[-recent_n:]
         system = context.build_system_context(
@@ -558,7 +567,9 @@ class Kernel(RoomOps, CharOps, AttachOps, SpeakOps, MemorySyncOps, AutoOps, HubO
         effort_key = "effort_work" if kind == "work" else "effort_chat"
         if char.provider.get(effort_key):
             opts["effort"] = char.provider[effort_key]
-        if "include_thoughts" not in opts and corpus_log.is_enabled(char, self.settings):
+        if "include_thoughts" in opts:
+            opts["_explicit_include_thoughts"] = True
+        elif corpus_log.is_enabled(char, self.settings):
             opts["include_thoughts"] = True
         opts.setdefault("context_cache", bool(self.settings.get("adapters.context_cache", True)))
         opts.setdefault("cache_ttl_sec", int(self.settings.get("adapters.cache_ttl_sec", 3600)))

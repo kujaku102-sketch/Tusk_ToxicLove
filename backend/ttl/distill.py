@@ -95,6 +95,44 @@ def _recent_hub_seeds(kernel: Any, char: Optional[Character] = None, room_id: st
     return "\n".join(lines) or "（なし）"
 
 
+def _repair_json_strings(body: str) -> str:
+    """JSON 文字列リテラル内の生改行や未エスケープの内部ダブルクォートを救済する。"""
+    out: list[str] = []
+    in_str = False
+    esc = False
+    n = len(body)
+    for i, ch in enumerate(body):
+        if esc:
+            out.append(ch)
+            esc = False
+            continue
+        if ch == "\\" and in_str:
+            out.append(ch)
+            esc = True
+            continue
+        if ch == '"':
+            if not in_str:
+                in_str = True
+                out.append(ch)
+            else:
+                # 次の非空白文字が JSON の区切り（: , } ]）なら閉じクォート、そうでなければ本文内の裸の " とみなしてエスケープ
+                j = i + 1
+                while j < n and body[j] in " \t\r\n":
+                    j += 1
+                nxt = body[j] if j < n else ""
+                if nxt in (":", ",", "}", "]", ""):
+                    in_str = False
+                    out.append(ch)
+                else:
+                    out.append('\\"')
+            continue
+        if in_str and ch in ("\n", "\r", "\t"):
+            out.append("\\n" if ch == "\n" else ("\\r" if ch == "\r" else "\\t"))
+            continue
+        out.append(ch)
+    return "".join(out)
+
+
 def _parse_json(text: str) -> dict[str, Any]:
     text = text.strip()
     fence = re.search(r"```(?:json)?\s*(.*?)```", text, re.S)
@@ -103,7 +141,11 @@ def _parse_json(text: str) -> dict[str, Any]:
     start, end = text.find("{"), text.rfind("}")
     if start < 0 or end <= start:
         raise ValueError("JSON が見つからない")
-    data = json.loads(text[start : end + 1])
+    body = text[start : end + 1]
+    try:
+        data = json.loads(body)
+    except json.JSONDecodeError:
+        data = json.loads(_repair_json_strings(body))
     if not isinstance(data, dict) or not str(data.get("diary", "")).strip():
         raise ValueError("diary が空")
     return data
@@ -127,16 +169,29 @@ async def _generate(kernel: Any, char: Character, room_id: str, buffer: str, cli
     hub_seeds = _recent_hub_seeds(kernel, char, room_id)
     try:
         adapter = kernel.adapters.get(char.adapter_for("work"))
+        opts = dict(char.provider.get("options", {}))
+        opts.setdefault("response_mime_type", "application/json")
         spec = SessionSpec(
             model=char.model_for("work"),
             model_kind="work",
             system_context=DISTILL_SYSTEM.format(name=char.display_name, rule=rule_text),
-            options=dict(char.provider.get("options", {})),
+            options=opts,
         )
-        raw = await one_shot(adapter, spec, DISTILL_USER.format(room_id=room_id, focus=focus, buffer=buffer,
-                                                                 clips="\n".join(clips) or "（なし）",
-                                                                 hub_seeds=hub_seeds))
-        return _parse_json(raw)
+        prompt = DISTILL_USER.format(
+            room_id=room_id, focus=focus, buffer=buffer,
+            clips="\n".join(clips) or "（なし）", hub_seeds=hub_seeds,
+        )
+        try:
+            raw = await one_shot(adapter, spec, prompt)
+            return _parse_json(raw)
+        except (ValueError, json.JSONDecodeError):
+            retry_prompt = (
+                prompt
+                + "\n\n【重要】直前の出力が壊れた JSON でした。文字列内の \" は必ず \\\" にエスケープし、"
+                + "有効な1つの JSON オブジェクトだけを出力してください。"
+            )
+            raw2 = await one_shot(adapter, spec, retry_prompt)
+            return _parse_json(raw2)
     except errors.TTLError as exc:
         raise errors.TTLError("F221", "distill", "generate", f"{exc.code}:{exc.reason}") from exc
     except (ValueError, json.JSONDecodeError) as exc:

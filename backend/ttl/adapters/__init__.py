@@ -104,6 +104,9 @@ class AdapterRegistry:
         self.enabled = list(enabled)
         self._loaded: dict[str, ProviderAdapter] = {}
 
+    def __contains__(self, adapter_id: object) -> bool:
+        return isinstance(adapter_id, str) and (adapter_id in self._loaded or adapter_id in self.enabled)
+
     def get(self, adapter_id: str) -> ProviderAdapter:
         if adapter_id in self._loaded:
             return self._loaded[adapter_id]

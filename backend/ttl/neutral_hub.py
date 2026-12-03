@@ -493,17 +493,23 @@ def parse_cards(text: str, allowed: set[str], limit: int) -> tuple[list[dict[str
     return cards, report
 
 
-def pick_adapter(setting: str, environ: Optional[dict[str, str]] = None) -> Optional[str]:
+def pick_adapters(setting: str, environ: Optional[dict[str, str]] = None) -> list[str]:
     env = os.environ if environ is None else environ
     if setting and setting != "auto":
-        return None if setting == "off" else setting
+        return [] if setting == "off" else [setting]
+    out: list[str] = []
     if env.get("ANTHROPIC_API_KEY"):
-        return "anthropic"
+        out.append("anthropic")
     if env.get("GEMINI_API_KEY") or env.get("GOOGLE_API_KEY"):
-        return "gemini"
+        out.append("gemini")
     if env.get("OPENAI_API_KEY"):
-        return "openai_compat"
-    return None
+        out.append("openai_compat")
+    return out
+
+
+def pick_adapter(setting: str, environ: Optional[dict[str, str]] = None) -> Optional[str]:
+    cands = pick_adapters(setting, environ)
+    return cands[0] if cands else None
 
 
 def build_prompt(blocks: list[tuple[str, str]]) -> str:
