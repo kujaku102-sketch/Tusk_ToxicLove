@@ -313,7 +313,7 @@ class Kernel(RoomOps, CharOps, AttachOps, SpeakOps, MemorySyncOps, AutoOps, HubO
                     if tid:
                         corpus_log.record_feedback(
                             self.paths.corpus_dir, c_fb, self.settings,
-                            room_id=room_id, target_turn_id=tid, kind=key, source="slash_action",
+                            room_id=room_id, room_kind=room.kind, target_turn_id=tid, kind=key, source="slash_action",
                         )
                 text, kind = actions.ACTIONS[key]["text"], "action"
         attachments = list(attachments or [])
@@ -388,9 +388,11 @@ class Kernel(RoomOps, CharOps, AttachOps, SpeakOps, MemorySyncOps, AutoOps, HubO
             gesture = payload.get("gesture", "")
             tid = corpus_log.find_recent_char_turn_id(self.rooms.history(room_id), char.character_id)
             if tid:
+                room_obj = self.rooms.get(room_id)
+                rkind = getattr(room_obj, "kind", "") if room_obj is not None else ""
                 corpus_log.record_feedback(
                     self.paths.corpus_dir, char, self.settings,
-                    room_id=room_id, target_turn_id=tid,
+                    room_id=room_id, room_kind=rkind, target_turn_id=tid,
                     kind=str(gesture or "tap"), source=f"ext_touch:{ext}", detail=str(part or ""),
                 )
             desc = {"pat": "撫でられた", "poke": "つつかれた", "tap": "触られた"}.get(gesture, gesture or "触られた")

@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Iterable, Optional
@@ -40,6 +41,20 @@ def _now_iso(now: Optional[datetime] = None) -> tuple[datetime, str]:
     return dt, dt.isoformat(timespec="seconds")
 
 
+def _merge_rewards(dst: dict[str, float], raw: Any) -> None:
+    if not isinstance(raw, dict):
+        return
+    for k, v in raw.items():
+        if isinstance(v, bool) or v is None:
+            continue
+        try:
+            fv = float(v)
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(fv):
+            dst[str(k)] = fv
+
+
 def config(char: Any, settings: Any = None) -> dict[str, Any]:
     """キャラ定義と settings から corpus_log 設定を解決する。"""
     base: dict[str, Any] = {
@@ -55,15 +70,13 @@ def config(char: Any, settings: Any = None) -> dict[str, Any]:
             for k in ("enabled", "history_tail_turns", "include_group", "include_heartbeat"):
                 if k in scfg and scfg[k] is not None:
                     base[k] = scfg[k]
-            if isinstance(scfg.get("rewards"), dict):
-                base["rewards"].update({str(k): float(v) for k, v in scfg["rewards"].items()})
+            _merge_rewards(base["rewards"], scfg.get("rewards"))
     ccfg = (getattr(char, "meta", None) or {}).get("corpus_log")
     if isinstance(ccfg, dict):
         for k in ("enabled", "history_tail_turns", "include_group", "include_heartbeat"):
             if k in ccfg and ccfg[k] is not None:
                 base[k] = ccfg[k]
-        if isinstance(ccfg.get("rewards"), dict):
-            base["rewards"].update({str(k): float(v) for k, v in ccfg["rewards"].items()})
+        _merge_rewards(base["rewards"], ccfg.get("rewards"))
     base["enabled"] = bool(base["enabled"])
     try:
         base["history_tail_turns"] = max(0, min(20, int(base["history_tail_turns"])))
@@ -255,6 +268,7 @@ def record_feedback(
     settings: Any,
     *,
     room_id: str,
+    room_kind: str = "",
     target_turn_id: Optional[str],
     kind: str,
     source: str,
@@ -265,6 +279,8 @@ def record_feedback(
     """直前ターンへの正のフィードバック（/pat・/hug・touch 等）を追記する。"""
     cfg = config(char, settings)
     if not cfg["enabled"] or not target_turn_id:
+        return None
+    if room_kind == "group" and not cfg["include_group"]:
         return None
     val = float(reward) if reward is not None else float(cfg["rewards"].get(kind, 1.0))
     dt, ts = _now_iso(now)
@@ -290,6 +306,7 @@ def record_reject(
     settings: Any,
     *,
     room_id: str,
+    room_kind: str = "",
     target_turn_id: Optional[str],
     reason: str,
     rejected_speech: str = "",
@@ -298,6 +315,8 @@ def record_reject(
     """取り消し・再生成（rewind_room）でボツになったターンを DPO 負例として追記する。"""
     cfg = config(char, settings)
     if not cfg["enabled"] or not target_turn_id:
+        return None
+    if room_kind == "group" and not cfg["include_group"]:
         return None
     dt, ts = _now_iso(now)
     rec: dict[str, Any] = {
@@ -363,7 +382,7 @@ def compile_dataset(sources: Path | Iterable[Path]) -> dict[str, Any]:
                 rejects[str(rec["target_turn_id"])] = rec
 
     sft: list[dict[str, Any]] = []
-    accepted_by_key: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    accepted_by_char_room: dict[tuple[str, str], list[dict[str, Any]]] = {}
     for idx, t in enumerate(turns):
         tid = str(t["turn_id"])
         fbs = feedbacks.get(tid, [])
@@ -378,21 +397,30 @@ def compile_dataset(sources: Path | Iterable[Path]) -> dict[str, Any]:
             "_order": idx,
         }
         sft.append(item)
-        key = (str(t.get("room_id") or ""), str(t.get("user") or ""))
-        accepted_by_key.setdefault(key, []).append(item)
+        cr_key = (str(t.get("character_id") or ""), str(t.get("room_id") or ""))
+        accepted_by_char_room.setdefault(cr_key, []).append(item)
 
-    # DPO ペア：reject されたターンと、同じ (room_id, user) で直後に採用されたターンを対にする
+    # DPO ペア：regenerate でボツになった完了済みターンと、同じ (character_id, room_id) で
+    # 直後に採用された同一 user 入力の再生成ターンだけを対にする（undo や interrupted 断片、別キャラは除外）
     dpo: list[dict[str, Any]] = []
     for idx, t in enumerate(turns):
         tid = str(t["turn_id"])
-        if tid not in rejects:
+        rej = rejects.get(tid)
+        if rej is None:
             continue
-        key = (str(t.get("room_id") or ""), str(t.get("user") or ""))
-        candidates = [c for c in accepted_by_key.get(key, []) if c["_order"] > idx]
-        if not candidates:
+        if rej.get("reason") != "regenerate":
             continue
-        chosen = candidates[0]
+        if t.get("interrupted") or not str(t.get("speech") or "").strip():
+            continue
+        cr_key = (str(t.get("character_id") or ""), str(t.get("room_id") or ""))
+        next_accepted = next((c for c in accepted_by_char_room.get(cr_key, []) if c["_order"] > idx), None)
+        if next_accepted is None:
+            continue
+        if str(next_accepted.get("user") or "") != str(t.get("user") or ""):
+            continue
+        chosen = next_accepted
         dpo.append({
+            "character_id": t.get("character_id"),
             "room_id": t.get("room_id"),
             "scope": chosen.get("scope"),
             "user": t.get("user"),
@@ -405,7 +433,7 @@ def compile_dataset(sources: Path | Iterable[Path]) -> dict[str, Any]:
             "rejected_turn_id": tid,
             "rejected_meta": t.get("meta"),
             "rejected_speech": t.get("speech"),
-            "reject_reason": rejects[tid].get("reason"),
+            "reject_reason": rej.get("reason"),
         })
 
     for item in sft:

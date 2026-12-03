@@ -68,6 +68,8 @@ class RoomOps:
         last_user = res.get("last_user")
         removed_tids = [str(m["turn_id"]) for m in removed if m.get("turn_id")]
         # 学習用コーパス：取り消し・再生成でボツになったキャラ発言を DPO 負例（reject）として追記する
+        room_obj = self.rooms.get(room_id)
+        rkind = getattr(room_obj, "kind", "") if room_obj is not None else ""
         for m in removed:
             if m.get("kind") == "char" and m.get("turn_id"):
                 c_rej = self.registry.get(str(m.get("speaker") or ""))
@@ -75,6 +77,7 @@ class RoomOps:
                     corpus_log.record_reject(
                         self.paths.corpus_dir, c_rej, self.settings,
                         room_id=room_id,
+                        room_kind=rkind,
                         target_turn_id=str(m["turn_id"]),
                         reason="regenerate" if regenerate else "undo",
                         rejected_speech=str(m.get("text") or ""),

@@ -207,3 +207,116 @@ def test_ext_event_touch_records_feedback(kernel: Kernel, paths: Paths) -> None:
 async def _post_and_wait(kernel: Kernel, room_id: str, text: str) -> None:
     await kernel.post(room_id, text)
     await kernel.wait(room_id)
+
+
+def test_invalid_reward_overrides_are_ignored_without_failing_turn(kernel: Kernel, paths: Paths) -> None:
+    """PR #57: rewards に非数値・真偽値・NaN が混ざっても会話や設定解決を落とさず既定値へフォールバック。"""
+    kernel.settings.set("corpus_log", {
+        "enabled": False,
+        "rewards": {"pat": "not-a-number", "hug": True, "poke": "nan", "heart": 2.5},
+    })
+    char = kernel.registry.get("nanakiba_iroha")
+    assert char is not None
+    cfg = corpus_log.config(char, kernel.settings)
+    assert cfg["enabled"] is False
+    assert cfg["rewards"]["pat"] == corpus_log.DEFAULT_REWARDS["pat"]
+    assert cfg["rewards"]["hug"] == corpus_log.DEFAULT_REWARDS["hug"]
+    assert cfg["rewards"]["poke"] == corpus_log.DEFAULT_REWARDS["poke"]
+    assert cfg["rewards"]["heart"] == 2.5
+
+    # enabled=False でも不正 rewards で通常会話が落ちないこと
+    mock.SCRIPT[:] = [f"<turn_meta>{json.dumps(META_1, ensure_ascii=False)}</turn_meta>\n普通に返事できるよ"]
+    asyncio.run(_post_and_wait(kernel, DM, "こんにちは"))
+    assert _read_corpus(paths, "nanakiba_iroha") == []
+
+
+def test_include_group_false_skips_reject_and_feedback_in_group_room(kernel: Kernel, paths: Paths) -> None:
+    """PR #57: include_group=false のキャラはグループルームでの turn / feedback / reject を一切記録しない。"""
+    _enable_corpus(paths, "nanakiba_iroha", enabled=True, include_group=False)
+    kernel.reload()
+    grp = kernel.rooms.create_group("grp_test", "テスト部室", ["nanakiba_iroha", "claude"])
+
+    async def scenario():
+        mock.SCRIPT[:] = [
+            f"<turn_meta>{json.dumps(META_1, ensure_ascii=False)}</turn_meta>\nグループ発言だよ",
+            "クロードの返事",
+        ]
+        await _post_and_wait(kernel, grp.room_id, "@いろは こんにちは")
+        mock.SCRIPT[:] = [f"<turn_meta>{json.dumps(META_1, ensure_ascii=False)}</turn_meta>\nなでられた"]
+        await _post_and_wait(kernel, grp.room_id, "/pat @いろは")
+        await kernel.rewind_room(grp.room_id, regenerate=False)
+
+    asyncio.run(scenario())
+    assert _read_corpus(paths, "nanakiba_iroha") == []
+
+
+def test_dpo_matching_isolates_character_id(tmp_path) -> None:
+    """PR #57: 複数キャラのログをまとめて compile_dataset しても別キャラ同士を DPO ペアにしない。"""
+    f = tmp_path / "mixed.jsonl"
+    rows = [
+        {"v": 1, "type": "turn", "turn_id": "a1", "character_id": "char_a", "room_id": "grp:1",
+         "scope": "PUBLIC", "user": "おはよう", "speech": "Aのボツ返答", "interrupted": False},
+        {"v": 1, "type": "reject", "character_id": "char_a", "room_id": "grp:1",
+         "target_turn_id": "a1", "reason": "regenerate", "rejected_speech": "Aのボツ返答"},
+        {"v": 1, "type": "turn", "turn_id": "b1", "character_id": "char_b", "room_id": "grp:1",
+         "scope": "PUBLIC", "user": "おはよう", "speech": "Bの通常返答", "interrupted": False},
+    ]
+    f.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + "\n", encoding="utf-8")
+
+    compiled = corpus_log.compile_dataset(f)
+    assert compiled["dpo"] == []
+
+    # char_a 自身の再生成が入れば char_a 同士だけでペアになる
+    rows.append({
+        "v": 1, "type": "turn", "turn_id": "a2", "character_id": "char_a", "room_id": "grp:1",
+        "scope": "PUBLIC", "user": "おはよう", "speech": "Aの採用返答", "interrupted": False,
+    })
+    f.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + "\n", encoding="utf-8")
+    compiled2 = corpus_log.compile_dataset(f)
+    assert len(compiled2["dpo"]) == 1
+    assert compiled2["dpo"][0]["character_id"] == "char_a"
+    assert compiled2["dpo"][0]["rejected_turn_id"] == "a1"
+    assert compiled2["dpo"][0]["chosen_turn_id"] == "a2"
+
+
+def test_dpo_pairs_only_matching_regeneration_not_undo_or_later_same_text(tmp_path) -> None:
+    """PR #57: undo や別ターンの後に再送された同テキストは DPO ペアにしない。"""
+    f = tmp_path / "undo_and_drift.jsonl"
+    rows = [
+        # ケース1: undo の後に同じテキストを送ってもペアにならない
+        {"v": 1, "type": "turn", "turn_id": "u1", "character_id": "iroha", "room_id": "dm:iroha",
+         "scope": "PRIVATE_CORE", "user": "おはよう", "speech": "取り消された返答", "interrupted": False},
+        {"v": 1, "type": "reject", "character_id": "iroha", "room_id": "dm:iroha",
+         "target_turn_id": "u1", "reason": "undo", "rejected_speech": "取り消された返答"},
+        {"v": 1, "type": "turn", "turn_id": "u2", "character_id": "iroha", "room_id": "dm:iroha",
+         "scope": "PRIVATE_CORE", "user": "おはよう", "speech": "別のタイミングの返答", "interrupted": False},
+        # ケース2: regenerate されたが直後に別テキストへ移り、その後また同テキストを送った場合はペアにならない
+        {"v": 1, "type": "turn", "turn_id": "r1", "character_id": "iroha", "room_id": "dm:iroha",
+         "scope": "PRIVATE_CORE", "user": "おやすみ", "speech": "ボツ", "interrupted": False},
+        {"v": 1, "type": "reject", "character_id": "iroha", "room_id": "dm:iroha",
+         "target_turn_id": "r1", "reason": "regenerate", "rejected_speech": "ボツ"},
+        {"v": 1, "type": "turn", "turn_id": "r_other", "character_id": "iroha", "room_id": "dm:iroha",
+         "scope": "PRIVATE_CORE", "user": "別の話題", "speech": "別話題の返答", "interrupted": False},
+        {"v": 1, "type": "turn", "turn_id": "r_later", "character_id": "iroha", "room_id": "dm:iroha",
+         "scope": "PRIVATE_CORE", "user": "おやすみ", "speech": "ずっと後の返答", "interrupted": False},
+    ]
+    f.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + "\n", encoding="utf-8")
+    compiled = corpus_log.compile_dataset(f)
+    assert compiled["dpo"] == []
+
+
+def test_dpo_excludes_interrupted_rejected_turns(tmp_path) -> None:
+    """PR #57: 途中キャンセル（interrupted=true）の断片は DPO 負例から除外する。"""
+    f = tmp_path / "interrupted.jsonl"
+    rows = [
+        {"v": 1, "type": "turn", "turn_id": "i1", "character_id": "iroha", "room_id": "dm:iroha",
+         "scope": "PRIVATE_CORE", "user": "ねえ", "speech": "えっと、途中の", "interrupted": True},
+        {"v": 1, "type": "reject", "character_id": "iroha", "room_id": "dm:iroha",
+         "target_turn_id": "i1", "reason": "regenerate", "rejected_speech": "えっと、途中の"},
+        {"v": 1, "type": "turn", "turn_id": "i2", "character_id": "iroha", "room_id": "dm:iroha",
+         "scope": "PRIVATE_CORE", "user": "ねえ", "speech": "ちゃんとした返答だよ。", "interrupted": False},
+    ]
+    f.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + "\n", encoding="utf-8")
+    compiled = corpus_log.compile_dataset(f)
+    assert compiled["dpo"] == []
+    assert [x["turn_id"] for x in compiled["sft"]] == ["i2"]
