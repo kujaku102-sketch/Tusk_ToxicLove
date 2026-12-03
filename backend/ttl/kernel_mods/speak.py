@@ -308,110 +308,123 @@ class SpeakOps:
             reason = "error"
             raise
         finally:
-            said = shaper.spoken_text
-            interrupted = reason != "done"
-            touched = bool(toolbox.changes and toolbox.changes.touched)
-            atts = shaper.atts  # 話したコード・URL（画面で色づけして出す。文脈・記憶には入れない）
-            if said or interrupted or touched or atts:  # 黙ってファイルだけ書いた発言も、差分を出せるように残す
-                self.rooms.append(room.room_id, speaker=char.character_id, name=char.short_name,
-                                  text=said, kind="char", interrupted=interrupted,
-                                  extra={"turn_id": turn_id, **({"atts": atts} if atts else {})})
-            live.last_seen = self.seen[store_key] = self.rooms.count(room.room_id)
-            # 履歴の正本は手元メモ③（全メモ）。先にそこへ書いて、その見出しで控え（SessionStore）をつなぐ
-            log_turn = self._auto_log(turn, char, pipes, new_msgs, said, interrupted, turn_id=turn_id)
-            store.record_turn(
-                user_text="" if is_heartbeat else heard,
-                assistant_text=said + ("（途中で止まった）" if interrupted else ""),
-                tool_rounds=turn_tool_rounds,
-                meta={"turn_id": turn_id, "model_kind": kind, "is_heartbeat": is_heartbeat,
-                      **({"log_turn": log_turn} if log_turn else {})},
-            )
-            if tm_on:
-                self._after_turn_meta(char, room, turn_id, shaper, tmf, private=private, cfg=tm_cfg, tmpl=tmpl,
-                                      said=said, interrupted=interrupted)
-            # 学習用 Append-Only 月別 JSONL コーパス（character.json の corpus_log.enabled 時のみ）
-            user_kind = str(new_msgs[-1].get("kind") or "user") if new_msgs else "user"
-            corpus_log.record_turn(
-                self.paths.corpus_dir,
-                char,
-                self.settings,
-                turn_id=turn_id,
-                room_id=room.room_id,
-                room_kind=room.kind,
-                scope="PRIVATE_CORE" if private else "PUBLIC_SAFE",
-                model_kind=kind,
-                model=char.model_for(kind),
-                state_before=state_before_turn,
-                recent_msgs=recent_msgs,
-                user_text="" if is_heartbeat else heard,
-                user_kind=user_kind,
-                meta=tmf.meta,
-                thoughts="".join(thought_chunks).strip(),
-                speech=said,
-                final_mode=shaper.mode,
-                final_voice=shaper.emotion,
-                used_tools=used_tools,
-                is_heartbeat=is_heartbeat,
-                interrupted=interrupted,
-            )
-            spill_tag = bool(said and context.spillover_enabled(char)
-                             and any(context.is_spillover_tag(t) for t in shaper.event_tags))
-            # T13：PRIVATE_CORE で meta が本音吐露（t13 / raw_spillover）を出したターンも自動で刻む
-            spill_meta = bool(said and tm_on and private and turn_meta.is_t13(tmf.meta))
-            if spill_tag or spill_meta:
-                # 手元メモ v2.0 ②本音ログ：蒸留しても残す（キャラごとに character.json の memory.spillover_log で ON）
-                try:
-                    memory.record_spillover(char, room.room_id, content=said,
-                                            trigger="" if is_heartbeat else heard,
-                                            refs=[h.path for h in hints])
-                except OSError:
-                    pass
-            if self.ext.modules:
-                touched_files = (
-                    list(((toolbox.changes.rec or {}).get("files") or {}).keys())
-                    if toolbox.changes
-                    else []
+            # turn_end と speaking=None は、後処理のどこで止められても・失敗しても必ず書く（表面ログの cut が止まらないように）
+            late_cancel = False
+            try:
+                said = shaper.spoken_text
+                interrupted = reason != "done"
+                touched = bool(toolbox.changes and toolbox.changes.touched)
+                atts = shaper.atts  # 話したコード・URL（画面で色づけして出す。文脈・記憶には入れない）
+                if said or interrupted or touched or atts:  # 黙ってファイルだけ書いた発言も、差分を出せるように残す
+                    self.rooms.append(room.room_id, speaker=char.character_id, name=char.short_name,
+                                      text=said, kind="char", interrupted=interrupted,
+                                      extra={"turn_id": turn_id, **({"atts": atts} if atts else {})})
+                live.last_seen = self.seen[store_key] = self.rooms.count(room.room_id)
+                # 履歴の正本は手元メモ③（全メモ）。先にそこへ書いて、その見出しで控え（SessionStore）をつなぐ
+                log_turn = self._auto_log(turn, char, pipes, new_msgs, said, interrupted, turn_id=turn_id)
+                store.record_turn(
+                    user_text="" if is_heartbeat else heard,
+                    assistant_text=said + ("（途中で止まった）" if interrupted else ""),
+                    tool_rounds=turn_tool_rounds,
+                    meta={"turn_id": turn_id, "model_kind": kind, "is_heartbeat": is_heartbeat,
+                          **({"log_turn": log_turn} if log_turn else {})},
                 )
-                after_ctx = {
-                    "room_id": room.room_id,
-                    "room_kind": room.kind,
-                    "speaker": char.character_id,
-                    "state": memory.load_state(char),
-                    "user_messages": [dict(m) for m in new_msgs],
-                    "reply_text": said,
-                    "event_tags": list(shaper.event_tags),
-                    "tool_names": list(used_tools),
-                    "touched_files": touched_files,
-                    "interrupted": interrupted,
-                    "is_heartbeat": is_heartbeat,
-                }
-                after_res = await asyncio.to_thread(self.ext.on_after_turn, after_ctx)
-                if after_res.get("state_patch"):
-                    memory.merge_event_state(char, after_res["state_patch"])
-                if after_res.get("state_deltas"):
-                    ops = {k: ("+", float(v)) for k, v in after_res["state_deltas"].items()}
-                    memory.apply_state_deltas(char, ops)
-                if after_res.get("mode"):
-                    memory.set_mode(char, after_res["mode"])
-            if toolbox.changes is not None and self.origins is not None:
-                ws_root = self.workspace_for(room)
-                for rel in toolbox.changes.created:  # run_cmd で増えた分も（ツールの分は Toolbox が先に付けている）
-                    self.origins.mark(ws_root, rel, room.room_id, char.character_id)
-                for rel in toolbox.changes.removed:
-                    if not (ws_root / rel).exists():
-                        self.origins.drop(ws_root, rel)
-            if touched:
-                self.emit("changes.turn", {"room_id": room.room_id, "turn_id": turn_id})
-            if touched or toolbox.used_write_tool:  # 控えを切っていても、書いたら一覧を読み直させる
-                self.emit("workspace.changed", {"room_id": room.room_id, "turn_id": turn_id})
-            if is_heartbeat and said and not interrupted and self.settings.get("heartbeat.os_notify", True):
-                if getattr(self, "notifier", None) is not None:
-                    asyncio.create_task(
-                        asyncio.to_thread(self.notifier.notify_now, char.character_id, split_reply.one_line(said))
+                if tm_on:
+                    self._after_turn_meta(char, room, turn_id, shaper, tmf, private=private, cfg=tm_cfg, tmpl=tmpl,
+                                          said=said, interrupted=interrupted)
+                # 学習用 Append-Only 月別 JSONL コーパス（character.json の corpus_log.enabled 時のみ）
+                user_kind = str(new_msgs[-1].get("kind") or "user") if new_msgs else "user"
+                corpus_log.record_turn(
+                    self.paths.corpus_dir,
+                    char,
+                    self.settings,
+                    turn_id=turn_id,
+                    room_id=room.room_id,
+                    room_kind=room.kind,
+                    scope="PRIVATE_CORE" if private else "PUBLIC_SAFE",
+                    model_kind=kind,
+                    model=char.model_for(kind),
+                    state_before=state_before_turn,
+                    recent_msgs=recent_msgs,
+                    user_text="" if is_heartbeat else heard,
+                    user_kind=user_kind,
+                    meta=tmf.meta,
+                    thoughts="".join(thought_chunks).strip(),
+                    speech=said,
+                    final_mode=shaper.mode,
+                    final_voice=shaper.emotion,
+                    used_tools=used_tools,
+                    is_heartbeat=is_heartbeat,
+                    interrupted=interrupted,
+                )
+                spill_tag = bool(said and context.spillover_enabled(char)
+                                 and any(context.is_spillover_tag(t) for t in shaper.event_tags))
+                # T13：PRIVATE_CORE で meta が本音吐露（t13 / raw_spillover）を出したターンも自動で刻む
+                spill_meta = bool(said and tm_on and private and turn_meta.is_t13(tmf.meta))
+                if spill_tag or spill_meta:
+                    # 手元メモ v2.0 ②本音ログ：蒸留しても残す（キャラごとに character.json の memory.spillover_log で ON）
+                    try:
+                        memory.record_spillover(char, room.room_id, content=said,
+                                                trigger="" if is_heartbeat else heard,
+                                                refs=[h.path for h in hints])
+                    except OSError:
+                        pass
+                if self.ext.modules:
+                    touched_files = (
+                        list(((toolbox.changes.rec or {}).get("files") or {}).keys())
+                        if toolbox.changes
+                        else []
                     )
-            self.surface.write({"type": "turn_end", "room_id": room.room_id, "turn_id": turn_id, "reason": reason})
-            if run:
-                run.speaking = None
+                    after_ctx = {
+                        "room_id": room.room_id,
+                        "room_kind": room.kind,
+                        "speaker": char.character_id,
+                        "state": memory.load_state(char),
+                        "user_messages": [dict(m) for m in new_msgs],
+                        "reply_text": said,
+                        "event_tags": list(shaper.event_tags),
+                        "tool_names": list(used_tools),
+                        "touched_files": touched_files,
+                        "interrupted": interrupted,
+                        "is_heartbeat": is_heartbeat,
+                    }
+                    # 後処理の途中で止められても、拡張の結果は受け取ってから止まる（turn_end を書き損ねない）
+                    hook = asyncio.ensure_future(asyncio.to_thread(self.ext.on_after_turn, after_ctx))
+                    try:
+                        after_res = await asyncio.shield(hook)
+                    except asyncio.CancelledError:
+                        late_cancel = True
+                        after_res = await hook
+                    if after_res.get("state_patch"):
+                        memory.merge_event_state(char, after_res["state_patch"])
+                    if after_res.get("state_deltas"):
+                        ops = {k: ("+", float(v)) for k, v in after_res["state_deltas"].items()}
+                        memory.apply_state_deltas(char, ops)
+                    if after_res.get("mode"):
+                        memory.set_mode(char, after_res["mode"])
+                if toolbox.changes is not None and self.origins is not None:
+                    ws_root = self.workspace_for(room)
+                    for rel in toolbox.changes.created:  # run_cmd で増えた分も（ツールの分は Toolbox が先に付けている）
+                        self.origins.mark(ws_root, rel, room.room_id, char.character_id)
+                    for rel in toolbox.changes.removed:
+                        if not (ws_root / rel).exists():
+                            self.origins.drop(ws_root, rel)
+                if touched:
+                    self.emit("changes.turn", {"room_id": room.room_id, "turn_id": turn_id})
+                if touched or toolbox.used_write_tool:  # 控えを切っていても、書いたら一覧を読み直させる
+                    self.emit("workspace.changed", {"room_id": room.room_id, "turn_id": turn_id})
+                if is_heartbeat and said and not interrupted and self.settings.get("heartbeat.os_notify", True):
+                    if getattr(self, "notifier", None) is not None:
+                        asyncio.create_task(
+                            asyncio.to_thread(self.notifier.notify_now, char.character_id, split_reply.one_line(said))
+                        )
+            finally:
+                self.surface.write({"type": "turn_end", "room_id": room.room_id, "turn_id": turn_id,
+                                    "reason": reason})
+                if run:
+                    run.speaking = None
+            if late_cancel and reason == "done":
+                raise asyncio.CancelledError()  # 話し終えた後で止められた。後処理を済ませてから止まる
         await self._maybe_rotate(char, room.room_id, live)
         return said
 

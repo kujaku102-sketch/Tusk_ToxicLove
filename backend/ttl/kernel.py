@@ -105,6 +105,8 @@ class Kernel(RoomOps, CharOps, AttachOps, SpeakOps, MemorySyncOps, AutoOps, HubO
         self.rooms = RoomStore(self.paths.rooms)
         self.sessions: dict[tuple[str, str, str], LiveSession] = {}
         self.runs: dict[str, RoomRun] = {}
+        # ルームごとの受付の鍵。止める→作る の間に同じルームの post が割り込んで生成が2本走らないように
+        self._post_locks: dict[str, asyncio.Lock] = {}
         self.work_sticky: dict[str, bool] = {}
         self.pipes: dict[tuple[str, str], ToxicPipes] = {}  # (character_id, room_id) -> 記憶パイプ
         # しおりの意味検索（キャラごと。ルームをまたいで同じ索引を使う）。設定が変わったら作り直す
@@ -222,7 +224,9 @@ class Kernel(RoomOps, CharOps, AttachOps, SpeakOps, MemorySyncOps, AutoOps, HubO
                 continue
             for alias in char.aliases:
                 tail = r"(?![A-Za-z0-9_])" if alias.isascii() else ""
-                m = re.search(r"[@＠]" + re.escape(alias) + tail, text, re.IGNORECASE)
+                # 英数字の名前は左にも境目がいる（x@tasko.com のメールアドレスはメンションにしない）
+                head = r"(?<![A-Za-z0-9_.+-])" if alias.isascii() else ""
+                m = re.search(head + r"[@＠]" + re.escape(alias) + tail, text, re.IGNORECASE)
                 if m:
                     hits.append((m.start(), cid))
                     break
@@ -248,8 +252,18 @@ class Kernel(RoomOps, CharOps, AttachOps, SpeakOps, MemorySyncOps, AutoOps, HubO
         return [m for m in room.members if m in named]
 
     def _a2a(self, room: Room) -> tuple[bool, int]:
-        cfg = {**(self.settings.get("router.a2a") or {}), **(room.a2a or {})}
-        return bool(cfg.get("enabled", True)), int(cfg.get("max_hops", 4))
+        base = self.settings.get("router.a2a")
+        cfg = {**(base if isinstance(base, dict) else {}), **(room.a2a if isinstance(room.a2a, dict) else {})}
+        raw = cfg.get("max_hops", 4)
+        try:
+            if isinstance(raw, bool) or raw is None:
+                raise ValueError(raw)
+            hops = max(0, int(raw))
+        except (TypeError, ValueError):
+            # 手で書いた設定の max_hops が数でない（None・"abc" など）。落とさず既定の 4 で続ける
+            errors.minor("M280", "router", "a2a", room.room_id, f"bad_max_hops={raw!r}")
+            hops = 4
+        return bool(cfg.get("enabled", True)), hops
 
     def _model_kind(self, room: Room, text: str, attachments: list[dict[str, Any]]) -> str:
         # /work はどの部屋でも、その発言だけ作業モデル（雑談部屋・個チャでも）
@@ -285,6 +299,23 @@ class Kernel(RoomOps, CharOps, AttachOps, SpeakOps, MemorySyncOps, AutoOps, HubO
             raise errors.TTLError("F280", "router", "post", f"room_not_found:{room_id}")
         if kind in ("user", "action"):  # 頼んであったリマインダーは上限でも届ける
             self.check_daily_limit()
+        lock = self._post_locks.setdefault(room_id, asyncio.Lock())
+        async with lock:  # 止めるのを待つ間に同じルームの post が来ても、順番に1本ずつ受け付ける
+            return await self._post_locked(room, room_id, text, mentions=mentions, attachments=attachments,
+                                           kind=kind, target=target, name=name)
+
+    async def _post_locked(
+        self,
+        room: Room,
+        room_id: str,
+        text: str,
+        *,
+        mentions: Optional[list[str]],
+        attachments: Optional[list[dict[str, Any]]],
+        kind: str,
+        target: Optional[str],
+        name: Optional[str],
+    ) -> asyncio.Task:
         if room_id in self.runs:
             await self.cancel(room_id)
         if kind == "user" and not attachments:
@@ -434,8 +465,8 @@ class Kernel(RoomOps, CharOps, AttachOps, SpeakOps, MemorySyncOps, AutoOps, HubO
                     if not enabled:
                         break
                     if hops >= max_hops:
+                        # 掛け合いを足すのをやめるだけ。ユーザーが話しかけた残りのメンバーは順番どおり話す
                         errors.minor("M280", "router", "a2a", room.room_id, f"max_hops={max_hops}")
-                        queue.clear()
                         break
                     hops += 1
                     queue.append(nxt)

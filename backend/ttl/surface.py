@@ -10,6 +10,7 @@ import json
 import re
 import threading
 import time
+import unicodedata
 from pathlib import Path
 from typing import Any, Callable, Optional
 
@@ -117,6 +118,47 @@ _SENTENCE_ENDS = ("。", "！", "？", "!", "?", "♡", "……")
 _BUBBLE_TAIL = "」』）)】〕♪〜~ー 　"
 
 
+def _is_word_char(ch: str) -> bool:
+    return ch.isascii() and ch.isalnum()
+
+
+def _clean_break(s: str, i: int, *, words: bool = True) -> bool:
+    """s[:i] と s[i:] の間で切ってよいか。
+
+    絵文字の合字（ZWJ・肌色・異体字セレクタ・国旗の対）や結合文字の途中、「……」の真ん中では切らない。
+    words=True なら英単語の途中（英数字どうしの間）でも切らない。
+    """
+    if i <= 0 or i >= len(s):
+        return True
+    a, b = s[i - 1], s[i]
+    if a == "\u200d" or b == "\u200d":
+        return False
+    if b in "\ufe0e\ufe0f\u20e3" or "\U0001F3FB" <= b <= "\U0001F3FF" or "\U000E0020" <= b <= "\U000E007F":
+        return False
+    if unicodedata.combining(b):
+        return False
+    if "\U0001F1E6" <= a <= "\U0001F1FF" and "\U0001F1E6" <= b <= "\U0001F1FF":
+        return False
+    if a == "…" and b == "…":
+        return False
+    if words and _is_word_char(a) and _is_word_char(b):
+        return False
+    return True
+
+
+def _open_bracket_from(s: str) -> int:
+    """書きかけの [..] タグ・[label](url) が始まる位置。無ければ len(s)。そこから後ろでは切らない。"""
+    i = s.rfind("[")
+    if i < 0:
+        return len(s)
+    close = s.find("]", i)
+    if close < 0 or close == len(s) - 1:
+        return i  # まだ閉じていない、または直後に (url) が来るかもしれない
+    if s[close + 1] == "(" and s.find(")", close + 2) < 0:
+        return i
+    return len(s)
+
+
 def _is_meta_english(line: str) -> bool:
     """日本語を含まない英語の文（「I'll call the tool…」等）。"""
     s = line.strip()
@@ -194,6 +236,7 @@ class Shaper:
         self._bubble_ends = 0
         self._bubble_closed = False   # 今の吹き出しの最後の言葉が文の終わりか
         self._want_break = False      # 空行を見た。次の言葉から次の吹き出し
+        self._mid_line = False        # 行の途中まで先に整形して流した（次に来るのは同じ行の続き）
 
     # ---- 入口
 
@@ -270,12 +313,34 @@ class Shaper:
         head = self.raw.lstrip()
         if self.in_code or head.startswith(("`", "|", "#", "[", "-", "*", ">")) or len(head) < 2:
             return out
-        cut = max(self.raw.rfind(c) for c in "。！？!?♡")
-        if cut < 0 and len(self.raw) > self.MAX:
+        if not self._mid_line and not JP_RE.search(self.raw):
+            # 日本語の無い行は meta の英語かもしれない。行が終わるまで待って、行全体で決める
+            return out
+        raw = self.raw
+        limit = _open_bracket_from(raw)  # 書きかけのタグ・リンクの中では切らない
+        urls = [(m.start(), m.end()) for m in URL_RE.finditer(raw)]
+
+        def ok(c: int) -> bool:
+            if c + 1 > limit:
+                return False
+            for a, b in urls:  # URL の途中（? や ! を含む）・まだ続くかもしれない URL の中では切らない
+                if a <= c and (c < b - 1 or b == len(raw)):
+                    return False
+            return c + 1 >= len(raw) or _clean_break(raw, c + 1)
+
+        def last(chars: str, start: int) -> int:
+            for c in range(start, -1, -1):
+                if raw[c] in chars and ok(c):
+                    return c
+            return -1
+
+        cut = last("。！？!?♡", len(raw) - 1)
+        if cut < 0 and len(raw) > self.MAX:
             # 句点が来ない長い文は、読点までで先に整形して流す（最後まで溜めると声が遅れる）
-            cut = max(self.raw.rfind(c) for c in "、,，")
-            if cut < 0 and len(self.raw) > self.MAX * 2:
-                cut = len(self.raw) - 1
+            cut = last("、,，", len(raw) - 1)
+            if cut < 0 and len(raw) > self.MAX * 2:
+                # 末尾の1字は残す（次の字と合わせて英単語・絵文字の途中かどうかを見る）
+                cut = next((c for c in range(len(raw) - 2, -1, -1) if ok(c)), -1)
         if cut >= 0:
             part, self.raw = self.raw[: cut + 1], self.raw[cut + 1 :]
             out += self._line(part, complete=False)
@@ -284,8 +349,10 @@ class Shaper:
     def _line(self, line: str, complete: bool) -> list[dict[str, Any]]:
         out: list[dict[str, Any]] = []
         stripped = line.strip()
+        cont = self._mid_line  # 先に流した行の続き（行頭の記号の判定はしない・前後の空白は削らない）
+        self._mid_line = not complete
         # コードブロック
-        if stripped.startswith("```"):
+        if not cont and stripped.startswith("```"):
             if self.in_code:
                 out += self._emit_code()
             else:
@@ -299,7 +366,7 @@ class Shaper:
             self.code_lines.append(line)
             return out
         # 表
-        if stripped.startswith("|"):
+        if not cont and stripped.startswith("|"):
             if not self.table_lines:
                 out += self._split(final=True)
             self.table_lines.append(stripped)
@@ -361,19 +428,21 @@ class Shaper:
             out.append(self._attachment("link", preview=url))
         text = URL_RE.sub("", text)
         # Markdown 記号
-        text = MD_HEAD_RE.sub("", text)
+        if not cont:
+            text = MD_HEAD_RE.sub("", text)
         text = MD_INLINE_RE.sub("", text)
-        if _is_meta_english(text):
+        # meta の英語かは行全体で決める。途中まで流した行は日本語を含んでいた（_consume_lines）ので落とさない
+        if complete and not cont and _is_meta_english(text):
             self.filtered += 1
             return out
-        if self.split_reply and complete and not stripped:
+        if self.split_reply and complete and not cont and not stripped:
             out += self._split(final=True)  # 空行＝吹き出しの区切り。ここまでを今の吹き出しで出し切る
             self._want_break = True
             return out
         # 吹き出し分割 ON 時、モデルが空行代わりに「/ セリフ」や「。 / セリフ」を出したら吹き出し区切りとして扱う
         if self.split_reply and text.strip():
             s_txt = text.strip()
-            if s_txt.startswith("/ ") or s_txt.startswith("／ "):
+            if not cont and (s_txt.startswith("/ ") or s_txt.startswith("／ ")):
                 if self.clean or self._bubble_text:
                     out += self._split(final=True)
                     self._want_break = True
@@ -390,8 +459,15 @@ class Shaper:
         if not text.strip():
             if complete and self.clean and self.clean[-1] not in STRONG_END:
                 self.clean += "\n"
+            elif not complete and cont and text and self.clean:
+                self.clean += " "  # 英単語の間の空白だけが来た
             return out
-        self.clean += text.strip() + ("\n" if complete else "")
+        # 行の途中で区切った分は空白を削らない（英単語の間の空白が消えないように）
+        if complete:
+            piece = text.rstrip() if cont else text.strip()
+        else:
+            piece = text if cont else text.lstrip()
+        self.clean += piece + ("\n" if complete else "")
         return out
 
     def _flush_table(self) -> list[dict[str, Any]]:
@@ -480,7 +556,22 @@ class Shaper:
             return closest(in_range), False
         if strong:
             return strong[-1], False
-        return self.MAX, True
+        return self._forced_cut(s, lo), True
+
+    @staticmethod
+    def _forced_cut(s: str, lo: int) -> int:
+        """区切りの無い長い文を MAX で割る時の位置。英単語・絵文字の合字・「……」の途中は避ける。"""
+        cut = min(Shaper.MAX, len(s))
+        for words in (True, False):
+            i = cut
+            while i > max(lo, 1) and not _clean_break(s, i, words=words):
+                i -= 1
+            if _clean_break(s, i, words=words):
+                return i
+        i = cut  # 戻れない時は、字の切れ目まで先へ進む
+        while i < len(s) and not _clean_break(s, i, words=False):
+            i += 1
+        return i
 
     # ---- レコード
 

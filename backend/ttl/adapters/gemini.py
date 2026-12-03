@@ -167,6 +167,8 @@ class GeminiSession:
         # 同一ターン内のツール往復用バッファ（毎ターンの send() で新規構築）
         self._turn_contents: list[Any] = []
         self._turn_assembled: Optional[Any] = None
+        # このターン（send から続くツールの往復）でキャッシュを使わないか。ターンの頭で決めて、往復の途中で変えない
+        self._turn_cache_off = False
         # assembled 未指定（単体直接呼び出し）時のステートレス履歴
         self._fallback_contents: list[Any] = []
         self._preamble_sent = False
@@ -349,8 +351,12 @@ class GeminiSession:
         static_text = self._static_prefix(assembled)
         forced = bool(force_tool and any(t.name == force_tool for t in tools))
 
-        # force_tool は cached_content と併用できないため、その1回だけキャッシュ無しで送る
-        cache_name = None if forced else await self._cached_name(tools, static_text)
+        # force_tool は cached_content と併用できないため、キャッシュ無しで送る。
+        # ツールの往復（2往復目から）も同じターンのうちはキャッシュ無しのまま。途中で cached_content に切り替えると、
+        # 1往復目に system_instruction に入れた Layer B（状態・ルール）が contents に無いまま消える
+        if forced:
+            self._turn_cache_off = True
+        cache_name = None if (forced or self._turn_cache_off) else await self._cached_name(tools, static_text)
         self._cache_name = cache_name or None
         if cache_name:
             return types.GenerateContentConfig(
@@ -398,6 +404,8 @@ class GeminiSession:
         attempt = 0
         while True:
             config, using_cache = await self._build_config(tools, assembled=assembled, force_tool=force_tool)
+            if rebuild_from_assembled is not None and not using_cache:
+                self._turn_cache_off = True  # 1往復目がキャッシュ無し（Layer B は system 側）なら、このターンはずっと無し
             if rebuild_from_assembled is not None:
                 asm, imgs = rebuild_from_assembled
                 self._turn_contents = self._build_assembled_contents(
@@ -528,6 +536,7 @@ class GeminiSession:
         from google.genai import types
 
         self._turn_assembled = assembled
+        self._turn_cache_off = False  # 新しいターン。キャッシュを使うかはこのターンの1往復目で決める
         if assembled is not None:
             async for d in self._stream_contents(
                 tools,
@@ -574,6 +583,7 @@ class GeminiSession:
         self._turn_contents = []
         self._fallback_contents = []
         self._turn_assembled = None
+        self._turn_cache_off = False
 
 
 class GeminiAdapter:

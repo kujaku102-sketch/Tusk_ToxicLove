@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import time
 import uuid
@@ -19,6 +20,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from . import errors, turn_meta
+from .toxic_pipes.auto_log import is_reserved_group_id
 
 ROOM_ID_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_-]{0,63}$")
 PURPOSES = ("chat", "work", "custom")
@@ -90,7 +92,7 @@ def _apply(room: Room, changes: dict[str, Any], known: Optional[set[str]]) -> No
         elif k == "a2a":
             v = dict(v or {})
             if "max_hops" in v:
-                v["max_hops"] = max(0, int(v["max_hops"]))
+                v["max_hops"] = _max_hops(v["max_hops"])
             if "enabled" in v:
                 v["enabled"] = bool(v["enabled"])
         elif k == "talk_screen":
@@ -102,6 +104,24 @@ def _apply(room: Room, changes: dict[str, Any], known: Optional[set[str]]) -> No
         setattr(room, k, v)
     if room.purpose != "custom":
         room.model = "chat"
+
+
+def _write_json(path: Path, data: Any) -> None:
+    """JSON を tmp に書いてから置き換える（書きかけで落ちても元のファイルを壊さない）。"""
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def _max_hops(v: Any) -> int:
+    """a2a.max_hops を 0 以上の整数にする。数にならない値（None・"abc"・True など）は ValueError。"""
+    if isinstance(v, bool) or v is None:
+        raise ValueError(f"max_hops は 0 以上の整数: {v!r}")
+    try:
+        n = int(v)
+    except (TypeError, ValueError):
+        raise ValueError(f"max_hops は 0 以上の整数: {v!r}") from None
+    return max(0, n)
 
 
 def _history_name(room_id: str) -> str:
@@ -173,6 +193,9 @@ class RoomStore:
                      model: str = "chat", workspace: str = "default") -> Room:
         if not ROOM_ID_RE.match(room_id):
             raise ValueError(f"ルームIDは英数字・_・- だけ: {room_id}")
+        if is_reserved_group_id(room_id):
+            # dm / dm_* は個チャの手元メモ、room_* は別グループの手元メモと同じファイル名になる
+            raise ValueError(f"ルームIDに dm・dm_〜・room_〜 は使えない: {room_id}")
         if purpose not in PURPOSES:
             raise ValueError(f"部屋の種類は chat / work / custom: {purpose}")
         path = self.base / f"{room_id}.json"
@@ -180,7 +203,7 @@ class RoomStore:
             raise FileExistsError(str(path))
         room = Room(room_id=room_id, kind="group", display_name=display_name, members=members,
                     purpose=purpose, model=model, talk_screen="vanilla", workspace=workspace or "default")
-        path.write_text(json.dumps(room.to_json(), ensure_ascii=False, indent=2), encoding="utf-8")
+        _write_json(path, room.to_json())
         self.rooms[room_id] = room
         return room
 
@@ -203,7 +226,7 @@ class RoomStore:
         over = self._private_overrides(char_id)
         if key in over:
             over.pop(key)
-            self._private_file(char_id).write_text(json.dumps(over, ensure_ascii=False, indent=2), encoding="utf-8")
+            _write_json(self._private_file(char_id), over)
 
     def update(self, room_id: str, changes: dict[str, Any], known: Optional[set[str]] = None) -> Room:
         """作った後で部屋の設定を変える（docs/spec/03 §1）。変えていい項目だけ受け付ける。"""
@@ -220,7 +243,7 @@ class RoomStore:
             if not trial.members:
                 raise ValueError("メンバーが空")
             path = self.base / f"{room_id}.json"
-            path.write_text(json.dumps(trial.to_json(), ensure_ascii=False, indent=2), encoding="utf-8")
+            _write_json(path, trial.to_json())
         else:
             char_id = room.members[0]
             over = self._private_overrides(char_id)
@@ -232,7 +255,7 @@ class RoomStore:
             if over.get("purpose") != "custom":
                 over.pop("model", None)
             self.private_dir.mkdir(parents=True, exist_ok=True)
-            self._private_file(char_id).write_text(json.dumps(over, ensure_ascii=False, indent=2), encoding="utf-8")
+            _write_json(self._private_file(char_id), over)
         room.__dict__.update(trial.__dict__)
         return room
 
@@ -265,10 +288,13 @@ class RoomStore:
             items: list[dict[str, Any]] = []
             p = self._path(room_id)
             if p.exists():
-                for line in p.read_text(encoding="utf-8").splitlines():
+                # 途中で切れた UTF-8（落ちた時の書きかけ）があっても部屋は開く。壊れた行は読み飛ばす
+                for line in p.read_text(encoding="utf-8", errors="replace").splitlines():
                     try:
                         msg = json.loads(line)
                     except json.JSONDecodeError:
+                        continue
+                    if not isinstance(msg, dict):
                         continue
                     if isinstance(msg, dict) and msg.get("kind") == "char" and isinstance(msg.get("text"), str):
                         # 前の版で剥がし損ねた <turn_meta>（[turn_meta> など崩れた形）を、画面にも文脈にも戻さない
@@ -313,8 +339,19 @@ class RoomStore:
             over = len(hist) - HISTORY_KEEP
             del hist[:over]
             self._dropped[room_id] = self._dropped.get(room_id, 0) + over
-        with self._path(room_id).open("a", encoding="utf-8") as fh:
-            fh.write(json.dumps(msg, ensure_ascii=False) + "\n")
+        p = self._path(room_id)
+        # 最後の行が改行で終わっていない（書きかけで落ちた）なら、改行を足してから書く。前の行とくっつけない
+        head = ""
+        try:
+            if p.stat().st_size > 0:
+                with p.open("rb") as fb:
+                    fb.seek(-1, os.SEEK_END)
+                    if fb.read(1) != b"\n":
+                        head = "\n"
+        except OSError:
+            pass
+        with p.open("a", encoding="utf-8") as fh:
+            fh.write(head + json.dumps(msg, ensure_ascii=False) + "\n")
         return msg
 
     def _read_all_file(self, room_id: str) -> list[dict[str, Any]]:
@@ -385,8 +422,6 @@ class RoomStore:
 
     def rewind_last_turn(self, room_id: str, *, pop_user: bool = False) -> dict[str, Any]:
         """末尾のキャラ応答群を巻き戻す（pop_user=True なら直前のユーザー発言も一緒に抜いて返す）。"""
-        import os
-
         full = self._read_all_file(room_id)
         if not full:
             return {"removed": [], "last_user": None}

@@ -104,7 +104,7 @@ def _build_messages(
 ) -> list[dict[str, Any]]:
     msgs: list[dict[str, Any]] = []
     if assembled is not None:
-        sys_parts = [p for p in (getattr(assembled, "layer_a_persona", ""), getattr(assembled, "layer_b_snapshot", "")) if p]
+        sys_parts = [p for p in (getattr(assembled, "layer_a_static", ""), getattr(assembled, "layer_b_snapshot", "")) if p]
         if sys_parts:
             msgs.append({"role": "system", "content": "\n\n".join(sys_parts)})
         for nm in getattr(assembled, "layer_c_history", []) or []:
@@ -249,10 +249,11 @@ def _stream_chat_sync(
             body_err = exc.read(400).decode("utf-8", errors="replace")
         except Exception:
             pass
-        code = "F200" if exc.code in (401, 403) else "F202"
+        # 認証は F200、モデルが無い（404）だけ F202。混雑（429）・サーバー側（5xx）・その他は F203（anthropic / gemini と同じ）
+        code = "F200" if exc.code in (401, 403) else "F202" if exc.code == 404 else "F203"
         raise errors.TTLError(code, "adapter.openai_compat", f"http_{exc.code}", body_err[:180] or str(exc)) from exc
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
-        raise errors.TTLError("F202", "adapter.openai_compat", "network", str(exc)[:180]) from exc
+        raise errors.TTLError("F203", "adapter.openai_compat", "network", str(exc)[:180]) from exc
 
     calls = [
         ToolCall(call_id=v["id"], name=v["name"], args=_parse_args(v["arguments"]))

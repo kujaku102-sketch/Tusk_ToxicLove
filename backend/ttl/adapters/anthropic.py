@@ -18,6 +18,7 @@ DEFAULT_CONTEXT_LIMIT = 1_000_000
 MAX_TOKENS = 64000
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
 JSON_RETRIES = 2
+INVALID_TOOL_RETRIES = 2  # 壊れた tool_use だけが返った時に、エラーを返して出し直させる回数（それ以上は止める）
 
 
 def _check_key() -> None:
@@ -58,7 +59,7 @@ class AnthropicSession:
         self._cancelled = False
         self._pending_invalid: list[ToolResult] = []
 
-    async def _run(self, tools: list[ToolSpec]) -> AsyncIterator[Delta]:
+    async def _run(self, tools: list[ToolSpec], _invalid_round: int = 0) -> AsyncIterator[Delta]:
         import anthropic
 
         self._cancelled = False
@@ -80,19 +81,22 @@ class AnthropicSession:
 
         json_retries = 0
         while True:
+            produced = False
             try:
                 async with self.client.beta.messages.stream(**kwargs) as stream:
                     async for event in stream:
                         if self._cancelled:
                             return
                         if event.type == "text":
+                            produced = True
                             yield Delta("text", text=event.text)
                     final = await stream.get_final_message()
                 break
             except ValueError:
                 # SDK がツール入力の JSON を読めなかった。tool_use_id が無いのでターンを出し直す。
+                # ただし、もう文字を流した後なら出し直さない（同じ文が画面・声・履歴に二重に出る）。gemini と同じ
                 json_retries += 1
-                if json_retries > JSON_RETRIES:
+                if produced or json_retries > JSON_RETRIES:
                     raise errors.TTLError("F203", "adapter.anthropic", "stream", "tool_input_json_invalid")
                 errors.minor("M021", "adapter.anthropic", "stream", self.spec.model, "tool_input_json_retry")
                 continue
@@ -142,10 +146,17 @@ class AnthropicSession:
                 continue
             calls.append(ToolCall(call_id=block.id, name=block.name, args=dict(block.input)))
         if self._pending_invalid and not calls:
+            if _invalid_round >= INVALID_TOOL_RETRIES:
+                # 何度出し直させても壊れた呼び出ししか返らない。上限なしで API を叩き続けない（課金が止まらない）。
+                # 答えの無い tool_use を履歴に残すと次の送信が壊れるので、最後の応答ごと外して止める
+                self._pending_invalid = []
+                if self.messages and self.messages[-1].get("role") == "assistant":
+                    self.messages.pop()
+                raise errors.TTLError("F203", "adapter.anthropic", "tool_use", "tool_use_invalid_repeated")
             # 壊れた呼び出しだけなら、エラーを返して続きを書かせる
             self.messages.append({"role": "user", "content": self._result_blocks(self._pending_invalid)})
             self._pending_invalid = []
-            async for d in self._run(tools):
+            async for d in self._run(tools, _invalid_round + 1):
                 yield d
             return
         for c in calls:

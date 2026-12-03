@@ -232,7 +232,15 @@ class AutoOps:
                     continue
                 files = [memory.scratchpad_path(char, r) for r in rooms]
                 files += [a for r in rooms for a in memory.pending_archives(char, r)]
-                last = min(f.stat().st_mtime for f in files if f.exists())
+                mtimes = []
+                for f in files:
+                    try:
+                        mtimes.append(f.stat().st_mtime)
+                    except OSError:  # 見ている間に消えた（蒸留・退避が先に片付けた）
+                        continue
+                if not mtimes:
+                    continue
+                last = min(mtimes)
             if now - last < hours * 3600 or not memory.all_room_ids_with_buffer(char):
                 continue
             if any(rid in self.runs for rid in memory.all_room_ids_with_buffer(char)):

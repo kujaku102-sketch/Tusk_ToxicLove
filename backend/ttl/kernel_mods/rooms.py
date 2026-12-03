@@ -2,12 +2,52 @@
 
 from __future__ import annotations
 
+import os
 import re
 from pathlib import Path
 from typing import Any, Optional
 
-from .. import bundles, corpus_log, errors
+from .. import bundles, corpus_log, errors, memory
 from ..rooms import Room
+
+_TURN_HEAD_ID_RE = re.compile(r"^### \[[^\]]*\] turn=\d+ id=(\S+)\s*$")
+
+
+def _drop_turn_blocks(path: Path, turn_ids: set[str]) -> bool:
+    """手元メモ③から、見出しの id が turn_ids に入るターンを見出しごと消す。消したら True。
+
+    取り消し・再生成でボツにした返事を、次の文脈（③から組み直す履歴の控え）に戻さないため。
+    ①②と、③の他のターンはそのまま。
+    """
+    if not turn_ids or not path.is_file():
+        return False
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return False
+    if memory.BUFFER_MARK in text:
+        head, buf = text.split(memory.BUFFER_MARK, 1)
+        head += memory.BUFFER_MARK
+    else:
+        head, buf = "", text
+    out: list[str] = []
+    skipping = False
+    dropped = False
+    for line in buf.splitlines(keepends=True):
+        if line.startswith("### ["):
+            m = _TURN_HEAD_ID_RE.match(line.rstrip("\r\n"))
+            skipping = bool(m and m.group(1) in turn_ids)
+            dropped = dropped or skipping
+            if skipping and out and not out[-1].strip():
+                out.pop()  # 見出しの前の空行も一緒に
+        if not skipping:
+            out.append(line)
+    if not dropped:
+        return False
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(head + "".join(out), encoding="utf-8")
+    os.replace(tmp, path)
+    return True
 
 
 class RoomOps:
@@ -83,6 +123,24 @@ class RoomOps:
                         rejected_speech=str(m.get("text") or ""),
                     )
         had_changes = self.changes is not None and any(bool(self.changes.load(tid)) for tid in removed_tids)
+        # ボツにした返事を手元メモ③から消す（③は履歴の控えの正本なので、残すと次の文脈に戻ってくる）。
+        # そのターンで聞いた発言も一緒に消えるので、そのキャラの既読位置は自分の前の発言の直後まで戻して聞き直させる
+        reheard: dict[str, int] = {}
+        if removed_tids and room_obj is not None:
+            hist = self.rooms.history(room_id)
+            dropped_n = self.rooms.count(room_id) - len(hist)
+            for cid in room_obj.members:
+                c = self.registry.get(cid)
+                if c is None:
+                    continue
+                try:
+                    hit = _drop_turn_blocks(memory.scratchpad_path(c, room_id), set(removed_tids))
+                except OSError as exc:
+                    errors.minor("M221", "pipes", "rewind", f"{cid}@{room_id}", repr(exc))
+                    continue
+                if hit:
+                    prev = next((i for i in range(len(hist) - 1, -1, -1) if hist[i].get("speaker") == cid), None)
+                    reheard[cid] = dropped_n + (prev + 1 if prev is not None else 0)
         # セッションと既読位置を巻き戻し後に揃える
         cur_count = self.rooms.count(room_id)
         for key in [k for k in self.sessions if k[0] == room_id]:
@@ -95,7 +153,7 @@ class RoomOps:
             if st is not None:
                 st.clear()
         for key in [k for k in list(self.seen) if k[0] == room_id]:
-            self.seen[key] = min(self.seen[key], cur_count)
+            self.seen[key] = min(self.seen[key], cur_count, reheard.get(key[1], cur_count))
         self.emit("room.rewound", {
             "room_id": room_id,
             "removed_ids": [m.get("id") for m in removed if m.get("id")],

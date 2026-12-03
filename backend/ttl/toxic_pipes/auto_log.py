@@ -31,6 +31,20 @@ def resolve_session_filename(room_id: str) -> str:
     return f"room_{cleaned}.md"
 
 
+_RESERVED_GROUP_RE = re.compile(r"^(dm|dm_.*|room_.*)$", re.IGNORECASE)
+
+
+def is_reserved_group_id(room_id: str) -> bool:
+    """グループIDに使えない名前か。
+
+    "dm" / "dm_*" は個チャの手元メモ（dm.md・dm_*.md）と、"room_*" は別のグループ
+    （例: "lab" → room_lab.md と "room_lab" → room_lab.md）と同じファイルになるので、
+    グループを作る時に弾く。既にある有効な ID のファイル名は変えない。
+    Windows はファイル名の大文字小文字を区別しないので、判定も区別しない。
+    """
+    return bool(_RESERVED_GROUP_RE.match(str(room_id or "").strip()))
+
+
 @dataclass
 class AutoLogPipe:
     """全メモ（機械自動ログ）パイプ.
