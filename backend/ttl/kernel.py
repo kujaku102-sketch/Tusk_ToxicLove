@@ -185,8 +185,12 @@ class Kernel(RoomOps, CharOps, AttachOps, SpeakOps, MemorySyncOps, AutoOps, HubO
             except Exception as exc:  # クライアント側の不具合で発言を止めない
                 errors.minor("M260", "kernel", "emit", event, repr(exc))
 
-    def notice(self, line: str) -> None:
-        self.emit("notice", {"line": line})
+    def notice(self, line: str, room_id: Optional[str] = None) -> None:
+        """画面と CLI へのお知らせ。発言の失敗はどのルームのものか room_id を付ける（CLI がよそのルームの停止を数えない）。"""
+        data: dict[str, Any] = {"line": line}
+        if room_id is not None:
+            data["room_id"] = room_id
+        self.emit("notice", data)
 
     def _on_surface(self, rec: dict[str, Any]) -> None:
         mapping = {"speech": "speech.chunk", "turn_start": "turn.start", "turn_end": "turn.end"}
@@ -472,12 +476,12 @@ class Kernel(RoomOps, CharOps, AttachOps, SpeakOps, MemorySyncOps, AutoOps, HubO
                     queue.append(nxt)
         except errors.TTLError as exc:
             exc.record()
-            self.notice(exc.marker)
+            self.notice(exc.marker, room.room_id)
             return
         except Exception as exc:  # 想定外（ネット切れなど）でも黙って消さない。記録して画面に出す
             err = errors.TTLError("F281", "router", "turn", f"{type(exc).__name__}:{str(exc)[:160]}")
             err.record()
-            self.notice(err.marker)
+            self.notice(err.marker, room.room_id)
             return
         # 呼び方が決まったキャラは、Stage B の状態で初期文脈を組み直す [F5]
         for cid in turn.unlocked:

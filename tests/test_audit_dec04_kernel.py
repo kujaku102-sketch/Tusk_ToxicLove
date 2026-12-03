@@ -386,3 +386,19 @@ async def test_idle_distill_skips_when_buffer_files_vanished(kernel, monkeypatch
     monkeypatch.setattr(memory, "pending_archives", lambda c, r: [])
     monkeypatch.setattr(memory, "load_state", lambda c: {})
     assert await kernel.check_idle_distill() == []
+
+
+def test_notice_carries_room_id_when_given():
+    """発言の失敗の notice は room_id を付ける（CLI がよそのルームの強制停止を数えない）。"""
+    from ttl.kernel import Kernel
+
+    got = []
+
+    class _K:
+        def emit(self, ev, data):
+            got.append((ev, data))
+
+    Kernel.notice(_K(), "[TUSK_FORCE_STOP] x", "dm:iroha")
+    Kernel.notice(_K(), "ただのお知らせ")
+    assert got == [("notice", {"line": "[TUSK_FORCE_STOP] x", "room_id": "dm:iroha"}),
+                   ("notice", {"line": "ただのお知らせ"})]
