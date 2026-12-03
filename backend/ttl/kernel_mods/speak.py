@@ -213,6 +213,7 @@ class SpeakOps:
         reason = "done"
         # <turn_meta> は ON/OFF に関わらず必ず抜く（中身＝本心を画面・声・拡張・履歴へ出さない）
         tmf = turn_meta.TurnMetaFilter()
+        thought_chunks: list[str] = []
 
         def put(segs: list) -> None:
             for seg, val in segs:
@@ -229,6 +230,8 @@ class SpeakOps:
                 async for d in stream:
                     if d.kind == "text":
                         put(tmf.feed(d.text))
+                    elif d.kind == "thought" and d.text:
+                        thought_chunks.append(d.text)
                     elif d.kind == "tool_call" and d.tool_call:
                         calls.append(d.tool_call)
                 return calls
@@ -343,6 +346,7 @@ class SpeakOps:
                 user_text="" if is_heartbeat else heard,
                 user_kind=user_kind,
                 meta=tmf.meta,
+                thoughts="".join(thought_chunks).strip(),
                 speech=said,
                 final_mode=shaper.mode,
                 final_voice=shaper.emotion,

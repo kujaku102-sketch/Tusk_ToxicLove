@@ -53,7 +53,7 @@ class SessionSpec:
 
 @dataclass
 class Delta:
-    """text / tool_call / usage / done のどれか。"""
+    """text / thought / tool_call / usage / done のどれか。"""
 
     kind: str
     text: str = ""
