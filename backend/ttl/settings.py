@@ -93,7 +93,7 @@ DEFAULTS: dict[str, Any] = {
     "neutral_hub": {"enabled": True, "clock_sec": 60, "interval_min": 60, "adapter": "auto", "model": None,
                     "sources": {"chat": True, "inbox": True, "trend": True, "browser": True, "github": True, "screen": True},
                     "feeds": [], "browser_urls": [], "github_repos": [], "github_from_memory_sync": True,
-                    "screen_windows": [], "screen_open_artifact": True,
+                    "screen_windows": [], "screen_open_artifact": False, "watch_tool": False,
                     "gamerseye": {"python": "", "dir": ""},
                     "inject_prob": 0.6, "inject_on_chat": True, "chat_idle_min": 30,
                     "max_per_crawl": 5, "max_seeds": 500},

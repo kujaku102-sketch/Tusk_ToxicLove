@@ -41,3 +41,13 @@ scope はコードが決める。`PRIVATE_CORE` のシードは個チャ解禁�
 - WS：`hub.status` / `hub.crawl` / `hub.remove` / `hub.command` / `hub.sticky_add` / `hub.sticky_done` / `hub.sticky_rm`
 - イベント：`sabbath.status` / `hub.seeds` / `hub.stickies`
 - CUI：`ttl hub [status|crawl|seeds|rm ID|on|off|feed add URL|feed rm URL]`
+
+## 画面ウォッチ（`screen` 材料・`hub.watch`・`sabbath_watch`）
+
+- 材料 `screen`：設定 `neutral_hub.screen_windows`（タイトルの部分一致・正規表現、または `{title, pid}`）の窓を、巡回のたびに GamersEYE で撮る（API 0円）。前回とハッシュが同じなら捨てる。変わった時だけ `PRIVATE_CORE` のシードにする。
+- `neutral_hub.screen_open_artifact`（既定 `false`）：巡回で撮った画像を右の画面に開くか。既定では開かない（ユーザーの編集中に画面を奪わない）。
+- 命令ハブ：`画面: <窓>`（静止画）・`動画: <窓>`（5FPS 連射）・`画面追加: <窓>`。区切りはコロン（`:` / `：`）だけ。「画面 きれいだね」のような会話は命令にしない。
+- WS：`hub.watch`（ユーザーが押した時の撮影）。
+- キャラのツール `sabbath_watch`：既定では渡さない（`neutral_hub.watch_tool`、既定 `false`）。ON でも、開発者モード以外は撮る前に毎回 `approval.request`（`tool: "sabbath_watch"`）で聞く。
+- GamersEYE の場所：`neutral_hub.gamerseye.python` / `.dir`、無ければ環境変数 `GAMERSEYE_PYTHON` / `GAMERSEYE_DIR`、最後に `~/.claude/skills/gamerseye`。ワークスペースの中は探さない（AI が書ける場所のコードを実行しないため）。
+- 撮った画像は `default` ワークスペースの `images/sabbath_watch/` に置き、`SCREEN_MAX_KEEP` 枚を超えた古いものから消す。

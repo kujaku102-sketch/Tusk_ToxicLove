@@ -33,16 +33,19 @@ function showNextApproval() {
   const typing = tool === "browser_type";
   const outside = tool === "outside_path";
   const isMcp = tool === "mcp_tool";
+  const shot = tool === "sabbath_watch";
   $("ap-title").textContent = outside
     ? OUTSIDE_TITLE[req.op] || OUTSIDE_TITLE.read
-    : isMcp
+    : shot
+      ? "画面を撮っていい？"
+      : isMcp
       ? "MCP ツールを実行する？"
       : web
         ? (typing ? "これ入力する？" : "これ押す？")
         : fileWrite
           ? "ファイル変更を反映する？"
           : "コマンド実行する？";
-  $("ap-yes").textContent = outside ? "今回だけ" : web ? (typing ? "入力" : "押す") : fileWrite ? "反映" : "実行";
+  $("ap-yes").textContent = outside ? "今回だけ" : shot ? "撮る" : web ? (typing ? "入力" : "押す") : fileWrite ? "反映" : "実行";
   $("dlg-approval").classList.toggle("web", web);
   $("dlg-approval").classList.toggle("outside", outside);
   $("ap-cmd").textContent = outside

@@ -646,7 +646,8 @@ class SpeakOps:
             core_port=int(getattr(self, "core_port", 0) or self.settings.get("server.port", 8765) or 0),
             hub_sticky=self.hub_sticky_tool if self.hub_enabled() else None,
             hub_research=self.hub_research if self.hub_enabled() else None,
-            hub_watch=self.hub_watch if self.hub_enabled() else None,
+            # 画面撮影はキャラに既定で渡さない（設定 neutral_hub.watch_tool で ON。ON でも撮る前に毎回聞く）
+            hub_watch=self.hub_watch if (self.hub_enabled() and self.settings.get("neutral_hub.watch_tool", False)) else None,
             mcp=getattr(self, "mcp", None),
             mcp_allow_servers=list(self.settings.get("mcp.allow_servers") or []),
             module_host=self.modules,

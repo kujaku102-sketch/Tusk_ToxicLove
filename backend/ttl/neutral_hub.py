@@ -709,10 +709,10 @@ def parse_command_fast(text: str) -> Optional[dict[str, Any]]:
     m = re.match(r"^(?:画面追加|監視追加|ウィンドウ追加|add\s+screen)\s*[:： ]?\s*(.+)$", s, re.I)
     if m:
         return {"action": "add_screen", "title": m.group(1).strip()}
-    m = re.match(r"^(?:動画|連射|録画|画面動画|burst)\s*[:： ]\s*(.+)$", s, re.I)
+    m = re.match(r"^(?:動画|連射|録画|画面動画|burst)\s*[:：]\s*(.+)$", s, re.I)
     if m:
         return {"action": "screen_watch", "title": m.group(1).strip(), "mode": "burst"}
-    m = re.match(r"^(?:画面|スクショ|撮って|ウォッチ|watch)\s*[:： ]\s*(.+)$", s, re.I)
+    m = re.match(r"^(?:画面|スクショ|撮って|ウォッチ|watch)\s*[:：]\s*(.+)$", s, re.I)
     if m:
         return {"action": "screen_watch", "title": m.group(1).strip(), "mode": "still"}
     return None
@@ -841,9 +841,10 @@ def screen_entries_from_settings(entries: list[Any]) -> list[dict[str, Any]]:
 def resolve_gamerseye(workspace: Optional[Path] = None, cfg: Optional[dict[str, Any]] = None) -> tuple[str, Path]:
     """GamersEYE の Python 実行ファイルとスキルディレクトリ（gamerseye_core を含む親）を解決する。"""
     c = cfg if isinstance(cfg, dict) else {}
+    # 候補は設定・環境変数・この Python だけ。PC 固有の絶対パスは書かない
     py_cand = [
         str(c.get("python") or "").strip(),
-        r"D:\work\venvs\gamerseye\Scripts\python.exe",
+        str(os.environ.get("GAMERSEYE_PYTHON") or "").strip(),
         sys.executable,
     ]
     py_exe = ""
@@ -854,10 +855,10 @@ def resolve_gamerseye(workspace: Optional[Path] = None, cfg: Optional[dict[str, 
     if not py_exe:
         py_exe = sys.executable
 
+    # ワークスペースは候補にしない（AI が承認なしで書ける場所の runner.py を実行してしまうため）
     dir_cand = [
         str(c.get("dir") or "").strip(),
-        str(Path(workspace) / "gamerseye") if workspace else "",
-        r"D:\.claude\skills\gamerseye",
+        str(os.environ.get("GAMERSEYE_DIR") or "").strip(),
         str(Path.home() / ".claude" / "skills" / "gamerseye"),
     ]
     skill_dir: Optional[Path] = None
@@ -925,10 +926,6 @@ def capture_window(
         "max_bytes": SCREEN_MAX_BYTES,
     }
     env = dict(os.environ)
-    d_tmp = Path(r"D:\work\tmp")
-    if d_tmp.is_dir():
-        env.setdefault("TEMP", str(d_tmp))
-        env.setdefault("TMP", str(d_tmp))
     kw: dict[str, Any] = {
         "env": env,
         "capture_output": True,

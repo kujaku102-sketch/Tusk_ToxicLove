@@ -244,7 +244,8 @@ class HubOps:
                         "workspace": "default",
                         "window": wtitle,
                     })
-                    if self.settings.get("neutral_hub.screen_open_artifact", True):
+                    # 自動巡回では既定で右の画面を奪わない（ユーザーの編集中に切り替わるため）
+                    if self.settings.get("neutral_hub.screen_open_artifact", False):
                         screen_opens.append({"path": res["path"], "workspace": "default"})
 
             def advance() -> None:
@@ -491,6 +492,8 @@ class HubOps:
             raise ValueError("ウィンドウ名を指定するか、設定の『見守りウィンドウ』に登録してね")
 
         ws_name = str(workspace_name or "default")
+        if ws_name not in self.workspace_roots():
+            ws_name = "default"  # workspace_for も default に落とすので、artifact.open と seed の名前もそろえる
         ws_root = self.workspace_for(name=ws_name)
         ge_cfg = dict(self.settings.get("neutral_hub.gamerseye") or {})
         self._sabbath("powerup", nh.LINES["watch"])

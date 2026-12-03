@@ -87,7 +87,16 @@ async def _t_sabbath_watch(
     open_in_ui: bool = True,
 ) -> str:
     if tb.ctx.hub_watch is None:
-        raise ToolError("サバスちゃん（中立ハブ）が OFF になってるよ")
+        raise ToolError("サバスちゃんの画面撮影は OFF になってるよ（設定 neutral_hub.watch_tool）")
+    # 画面にはパスワードや私的な窓も写るので、開発者モード以外は撮る前に毎回聞く
+    if not getattr(tb.ctx, "developer_mode", False):
+        if tb.ctx.request_approval is None:
+            raise ToolError("F042 画面撮影の確認ができない")
+        label = str(title or "").strip() or "見守りウィンドウ（設定済み）"
+        kind = "5FPS 連射" if mode == "burst" else "静止画"
+        payload = tb._ask_payload("sabbath_watch", command=f"画面を撮る：{label}（{kind}）")
+        if not await tb.ctx.request_approval(payload):
+            raise ToolError("ユーザーが画面撮影を止めた")
     try:
         res = await tb.ctx.hub_watch(
             title,

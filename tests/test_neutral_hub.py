@@ -542,6 +542,7 @@ async def test_screen_watch_crawl_zero_api_and_dedup(kernel, monkeypatch):
     monkeypatch.setattr(nh, "capture_window", fake_capture)
     kernel.settings.set("neutral_hub.adapter", "off")  # API キーもアダプタも無しで動く
     kernel.settings.set("neutral_hub.screen_windows", ["龍頂"])
+    kernel.settings.set("neutral_hub.screen_open_artifact", True)  # 既定は False（自動巡回で右の画面を奪わない）
 
     r1 = await kernel.hub_crawl(reason="timer", now=1_700_000_000)
     assert len(r1["added"]) == 1
@@ -607,12 +608,65 @@ async def test_sabbath_watch_tool_command_and_heartbeat_prompt(kernel, monkeypat
     # 2) キャラ用ツール sabbath_watch（burst で右画面へ飛ばす）
     iroha = kernel.registry.get("nanakiba_iroha")
     room = kernel.rooms.get("dm:nanakiba_iroha")
+    # 既定ではキャラに渡さない
+    tb0 = kernel._toolbox(Turn(room=room, start_index=0), iroha)
+    res0 = await tb0.run(ToolCall(call_id="w0", name="sabbath_watch", args={"title": "龍頂"}))
+    assert res0.is_error
+    kernel.settings.set("neutral_hub.watch_tool", True)
     tb = kernel._toolbox(Turn(room=room, start_index=0), iroha)
     assert "sabbath_watch" in {s.name for s in tb.specs_for("chat")}
+    asked = []
+
+    async def approve(payload):
+        asked.append(payload)
+        return True
+
+    tb.ctx.request_approval = approve
     res = await tb.run(ToolCall(call_id="w1", name="sabbath_watch", args={"title": "龍頂", "mode": "burst", "duration": 1.0}))
     assert not res.is_error and "images/sabbath_watch/cap.webp" in res.content
+    assert asked and asked[0]["tool"] == "sabbath_watch" and "龍頂" in asked[0]["command"]
+
+    async def deny(payload):
+        return False
+
+    tb.ctx.request_approval = deny
+    res_no = await tb.run(ToolCall(call_id="w2", name="sabbath_watch", args={"title": "龍頂"}))
+    assert res_no.is_error
 
     # 3) Heartbeat の ping_text が screen シードの時は view_image / sabbath_watch を案内する
     verdict = hb.Verdict(fire=True, reason="test", mode="base", ping="normal", prob=1.0, dice=0.1, directive="様子を見る")
     txt = hb.ping_text(verdict, {"kind": "seed", "source": "screen", "title": "画面「Siege」12:00", "excerpt": "パス: images/sabbath_watch/cap.png"})
     assert "view_image" in txt and "sabbath_watch" in txt
+
+
+
+def test_crawl_does_not_open_artifact_by_default():
+    """自動巡回の画面撮影は既定で右の画面を開かない（監査 2026-12-04 #32）。"""
+    from ttl.settings import DEFAULTS
+    assert DEFAULTS["neutral_hub"]["screen_open_artifact"] is False
+    assert DEFAULTS["neutral_hub"]["watch_tool"] is False
+
+
+def test_resolve_gamerseye_ignores_workspace(tmp_path, monkeypatch):
+    """ワークスペースに置いた gamerseye/ は使わない（AI が書いた runner.py を実行しない。監査 2026-12-04 #2）。"""
+    import pytest
+    ws = tmp_path / "ws"
+    (ws / "gamerseye" / "gamerseye_core").mkdir(parents=True)
+    (ws / "gamerseye" / "gamerseye_core" / "runner.py").write_text("raise SystemExit(1)\n", encoding="utf-8")
+    monkeypatch.delenv("GAMERSEYE_DIR", raising=False)
+    monkeypatch.setattr(nh.Path, "home", classmethod(lambda cls: tmp_path / "nohome"))
+    with pytest.raises(FileNotFoundError):
+        nh.resolve_gamerseye(ws, {})
+    ok = tmp_path / "ge"
+    (ok / "gamerseye_core").mkdir(parents=True)
+    (ok / "gamerseye_core" / "runner.py").write_text("", encoding="utf-8")
+    monkeypatch.setenv("GAMERSEYE_DIR", str(ok))
+    assert nh.resolve_gamerseye(ws, {})[1] == ok
+
+
+def test_screen_command_needs_colon():
+    """区切りはコロンだけ。ふつうの会話を撮影命令にしない（監査 2026-12-04 #31）。"""
+    for text in ("画面 きれいだね", "動画 見たい", "撮って ください", "watch youtube"):
+        cmd = nh.parse_command_fast(text)
+        assert not cmd or cmd.get("action") != "screen_watch", text
+    assert nh.parse_command_fast("画面: Siege")["action"] == "screen_watch"
