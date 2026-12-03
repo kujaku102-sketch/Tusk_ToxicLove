@@ -8,7 +8,7 @@
     "protected_branches": ["main", "master"]
   },
   "gdrive": {
-    "credentials_dir": "D:\\google_integration",
+    "credentials_dir": "~/.ttl_gateway/google",
     "allowed_folder_ids": [],
     "allow_upload": false,
     "inbox_dir": "inbox"

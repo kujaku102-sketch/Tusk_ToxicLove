@@ -20,6 +20,14 @@ from typing import Any, Optional, Protocol
 
 from .common import GatewayPolicyError, append_audit, load_policy, redact_text, safe_subpath
 
+
+def credentials_dir(cfg: dict[str, Any]) -> Path:
+    """Google の資格情報フォルダ。設定 gdrive.credentials_dir → 環境変数 TTL_GDRIVE_CREDENTIALS_DIR → ~/.ttl_gateway/google。"""
+    import os
+
+    raw = str(cfg.get("credentials_dir") or os.environ.get("TTL_GDRIVE_CREDENTIALS_DIR") or "").strip()
+    return Path(raw).expanduser() if raw else Path.home() / ".ttl_gateway" / "google"
+
 FOLDER_ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,128}$")
 
 
@@ -31,7 +39,7 @@ class DriveClient(Protocol):
 
 
 class GoogleDriveClient:
-    """D:\\google_integration\\token.json を使う実クライアント（TTL本体には非可視）。"""
+    """<資格情報フォルダ>/token.json を使う実クライアント（TTL本体には非可視）。"""
 
     def __init__(self, credentials_dir: Path):
         from google.oauth2.credentials import Credentials
@@ -115,7 +123,7 @@ def execute_gdrive_action(
     ws = (workspace_root or Path.cwd()).resolve()
     try:
         fid = _check_folder(folder_id, cfg)
-        drv = client or GoogleDriveClient(Path(str(cfg.get("credentials_dir") or r"D:\google_integration")))
+        drv = client or GoogleDriveClient(credentials_dir(cfg))
         lim = max(1, min(100, int(limit)))
 
         if action == "list":

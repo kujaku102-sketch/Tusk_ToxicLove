@@ -21,7 +21,7 @@
       "enabled": true,
       "provider": "gdrive",
       "folder_id": "<google-drive-folder-id>",
-      "token_path": "D:\\google_integration\\token.json",
+      "token_path": "~/.ttl_gateway/google/token.json",
       "mappings": [
         {
           "file_id": "<drive-diary-doc-id>",

@@ -216,3 +216,14 @@ async def test_workspace_zones_isolated_per_room_and_secret_paths_denied(kernel,
 
     r_secret = await tb_b.run(ToolCall("c3", "read_artifact", {"path": "token.json"}))
     assert r_secret.is_error and "F700" in r_secret.content
+
+
+def test_gdrive_gateway_credentials_dir_has_no_pc_specific_default(monkeypatch, tmp_path):
+    """資格情報フォルダの既定に PC 固有の絶対パスを使わない（監査 2026-12-04）。"""
+    from tools.gateways import ttl_gdrive_gw as gw
+
+    monkeypatch.delenv("TTL_GDRIVE_CREDENTIALS_DIR", raising=False)
+    assert gw.credentials_dir({}) == gw.Path.home() / ".ttl_gateway" / "google"
+    monkeypatch.setenv("TTL_GDRIVE_CREDENTIALS_DIR", str(tmp_path))
+    assert gw.credentials_dir({}) == tmp_path
+    assert gw.credentials_dir({"credentials_dir": str(tmp_path / "x")}) == tmp_path / "x"

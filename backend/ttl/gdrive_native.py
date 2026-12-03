@@ -37,7 +37,7 @@ HTTP_TIMEOUT_SEC = 25
 
 def resolve_token_path(target: dict[str, Any]) -> Optional[Path]:
     raw = str(target.get("token_path") or os.environ.get("TTL_GDRIVE_TOKEN") or "").strip()
-    return Path(raw) if raw else None
+    return Path(raw).expanduser() if raw else None
 
 
 def can_sync_native(target: dict[str, Any]) -> bool:
