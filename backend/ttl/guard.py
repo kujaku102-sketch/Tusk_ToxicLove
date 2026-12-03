@@ -7,7 +7,7 @@
 * settings.json の `server.allowed_origins` に書いた Origin（立ち絵のランタイムなど。`"null"` でファイル直開き）
 
 Host も 127.0.0.1 / localhost / [::1] 以外は断る（DNS リバインディング対策）。
-断った時は M261 を Origin ごとに1回だけ残す。
+断った時は M661 を Origin ごとに1回だけ残す。
 """
 
 from __future__ import annotations
@@ -100,11 +100,11 @@ class OriginGuard:
         if not (host_ok(host) and origin_ok(origin, host, self.extra_origins() or ())):
             key = f"{host}|{origin}"
             if self._log_once(key):
-                errors.minor("M261", "server", "origin", origin or "-", f"host={host or '-'}")
+                errors.minor("M661", "server", "origin", origin or "-", f"host={host or '-'}")
             if scope["type"] == "websocket":
                 await send({"type": "websocket.close", "code": 1008})
                 return
-            body = b'{"ok":false,"error":"M261"}'
+            body = b'{"ok":false,"error":"M661"}'
             await send({"type": "http.response.start", "status": 403,
                         "headers": [(b"content-type", b"application/json"),
                                     (b"content-length", str(len(body)).encode())]})
@@ -119,11 +119,11 @@ class OriginGuard:
             if not got or not hmac.compare_digest(got.encode("utf-8", "surrogatepass"), expected.encode("utf-8")):
                 key = f"tok|{path}"
                 if self._log_once(key):
-                    errors.minor("M262", "server", "auth", path, "missing_or_invalid_token")
+                    errors.minor("M662", "server", "auth", path, "missing_or_invalid_token")
                 if scope["type"] == "websocket":
                     await send({"type": "websocket.close", "code": 1008})
                     return
-                body = b'{"ok":false,"error":"M262"}'
+                body = b'{"ok":false,"error":"M662"}'
                 await send({"type": "http.response.start", "status": 401,
                             "headers": [(b"content-type", b"application/json"),
                                         (b"content-length", str(len(body)).encode())]})

@@ -114,7 +114,7 @@ def create_app(kernel: Kernel, *, auth_token: Optional[str] = None) -> Starlette
                 if msg.get("cmd") == "browser.attach":
                     if getattr(kernel, "browser", None) is None:
                         queue.put_nowait({
-                            "id": msg.get("id"), "ok": False, "error": "F395",
+                            "id": msg.get("id"), "ok": False, "error": "F795",
                             "detail": "module_disabled:browser_agent",
                         })
                         continue
@@ -290,7 +290,7 @@ def pick_port(host: str, preferred: int) -> int:
                 return port
             except OSError:
                 continue
-    raise errors.TTLError("F260", "server", "bind", f"no_free_port_from_{preferred}")
+    raise errors.TTLError("F660", "server", "bind", f"no_free_port_from_{preferred}")
 
 
 def serve(kernel: Kernel, open_browser: bool = False) -> None:

@@ -210,11 +210,11 @@ def sync_gdrive_target(
     tok = resolve_token_path(target)
     if client is None:
         if tok is None or not tok.is_file():
-            raise errors.TTLError("F222", "memtargets", "gdrive", "token_not_found")
+            raise errors.TTLError("F622", "memtargets", "gdrive", "token_not_found")
         try:
             client = GDriveRestClient(tok)
         except Exception as exc:
-            raise errors.TTLError("F222", "memtargets", "gdrive", f"auth:{exc}") from exc
+            raise errors.TTLError("F622", "memtargets", "gdrive", f"auth:{exc}") from exc
 
     mappings = list(target.get("mappings") or [])
     stamp = time.strftime("%Y%m%d-%H%M%S")
@@ -240,7 +240,7 @@ def sync_gdrive_target(
             mime = str(meta.get("mimeType") or "text/plain")
             r_text = client.read_text(file_id, mime)
         except Exception as exc:
-            raise errors.TTLError("F222", "memtargets", "gdrive", f"{who or char_root.name}:{local_rel}:{exc}") from exc
+            raise errors.TTLError("F622", "memtargets", "gdrive", f"{who or char_root.name}:{local_rel}:{exc}") from exc
 
         l_text = local_path.read_text(encoding="utf-8", errors="replace") if local_path.is_file() else ""
         extra_texts = []
@@ -260,7 +260,7 @@ def sync_gdrive_target(
                 try:
                     client.write_text(file_id, mime, merged_text)
                 except Exception as exc:
-                    raise errors.TTLError("F222", "memtargets", "gdrive_push", f"{local_rel}:{exc}") from exc
+                    raise errors.TTLError("F622", "memtargets", "gdrive_push", f"{local_rel}:{exc}") from exc
                 pushed.append(local_rel)
             continue
 
@@ -296,7 +296,7 @@ def sync_gdrive_target(
             try:
                 client.write_text(file_id, mime, merged)
             except Exception as exc:
-                raise errors.TTLError("F222", "memtargets", "gdrive_push", f"{local_rel}:{exc}") from exc
+                raise errors.TTLError("F622", "memtargets", "gdrive_push", f"{local_rel}:{exc}") from exc
             pushed.append(local_rel)
 
     res: dict[str, Any] = {"pulled": pulled, "pushed": pushed, "kept": kept, "conflicts": []}

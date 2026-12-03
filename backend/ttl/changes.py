@@ -8,7 +8,7 @@ write_artifact / edit_artifact は書く前の中身を、run_cmd は走らせ�
 
 before が null ＝その発言で新しく作ったファイル、after が null ＝消したファイル。
 戻す時は「今の中身が after のまま」のファイルだけ戻す。あとで変わったファイルがあれば、
-M341 を残して何もせずに返す（conflicts に並べる）。上書きしてよければ force で戻す。戻したら undo に戻す直前の中身を残すので、戻したのを取り消せる。
+M741 を残して何もせずに返す（conflicts に並べる）。上書きしてよければ force で戻す。戻したら undo に戻す直前の中身を残すので、戻したのを取り消せる。
 """
 
 from __future__ import annotations
@@ -290,7 +290,7 @@ class ChangeStore:
         with self.lock:
             rec = self.load(turn_id)
             if not rec:
-                raise errors.TTLError("F340", "changes", "revert", f"控えが無い（{turn_id}）")
+                raise errors.TTLError("F740", "changes", "revert", f"控えが無い（{turn_id}）")
             ws = Path(rec["workspace"]).resolve()
             targets = [p for p in (paths or list(rec["files"])) if p in rec["files"] and not rec["files"][p].get("skipped")]
             conflicts, plan, refused = [], [], []
@@ -317,9 +317,9 @@ class ChangeStore:
                         continue
                 plan.append((rel, dst, now, now_h, want))
             if refused:
-                errors.minor("M341", "changes", "revert", turn_id, ("unproven:" + ",".join(refused))[:200])
+                errors.minor("M741", "changes", "revert", turn_id, ("unproven:" + ",".join(refused))[:200])
             if conflicts and not force:
-                errors.minor("M341", "changes", "revert", turn_id, ",".join(conflicts)[:200])
+                errors.minor("M741", "changes", "revert", turn_id, ",".join(conflicts)[:200])
                 out = {"turn_id": turn_id, "done": [], "conflicts": conflicts}
                 if refused:
                     out["refused"] = refused
@@ -335,7 +335,7 @@ class ChangeStore:
                 else:
                     data = self.blob(want)
                     if data is None:
-                        raise errors.TTLError("F340", "changes", "revert", f"控えの中身が無い（{rel}）")
+                        raise errors.TTLError("F740", "changes", "revert", f"控えの中身が無い（{rel}）")
                     dst.parent.mkdir(parents=True, exist_ok=True)
                     tmp = dst.with_name(dst.name + ".ttl-revert.tmp")
                     tmp.write_bytes(data)
@@ -401,7 +401,7 @@ class TurnChanges:
                 f = files[rel] = {"how": []}
                 if big:
                     f["skipped"] = "too_big"
-                    errors.minor("M340", "changes", how, rel, "too_big")
+                    errors.minor("M740", "changes", how, rel, "too_big")
                 else:
                     f["before"] = self.store.put_blob(before)
             if how not in f["how"]:
@@ -411,7 +411,7 @@ class TurnChanges:
                     f.pop("before", None)
                     f.pop("after", None)
                     f["skipped"] = "too_big"
-                    errors.minor("M340", "changes", how, rel, "too_big")
+                    errors.minor("M740", "changes", how, rel, "too_big")
                 else:
                     f["after"] = self.store.put_blob(after)
                     f["plus"], f["minus"] = line_counts(self.store.blob(f.get("before")), after)
@@ -470,5 +470,5 @@ class TurnChanges:
             f.pop("before", None)
             f.pop("after", None)
             f["skipped"] = "too_big"
-            errors.minor("M340", "changes", how, rel, "too_big")
+            errors.minor("M740", "changes", how, rel, "too_big")
             self.store.save(self.rec)

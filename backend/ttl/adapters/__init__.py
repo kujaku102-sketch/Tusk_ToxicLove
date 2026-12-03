@@ -111,11 +111,11 @@ class AdapterRegistry:
         if adapter_id in self._loaded:
             return self._loaded[adapter_id]
         if adapter_id not in self.enabled or adapter_id not in _MODULES:
-            raise errors.TTLError("F201", "adapters", "load", f"adapter_not_enabled:{adapter_id}")
+            raise errors.TTLError("F601", "adapters", "load", f"adapter_not_enabled:{adapter_id}")
         try:
             mod = importlib.import_module(_MODULES[adapter_id])
         except ImportError as exc:
-            raise errors.TTLError("F201", "adapters", "import", f"{adapter_id}:{exc}") from exc
+            raise errors.TTLError("F601", "adapters", "import", f"{adapter_id}:{exc}") from exc
         adapter = mod.create_adapter()
         self._loaded[adapter_id] = adapter
         return adapter

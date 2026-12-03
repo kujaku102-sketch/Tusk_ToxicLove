@@ -80,7 +80,7 @@ async def test_store_rebuilt_when_scratchpad_changes_under_it(kernel, paths):
     memory.archive_scratchpad(iroha, DM)
     kernel.drop_pipes(CID)
     await _talk(kernel, "三つ目", "はい3")
-    assert "M205" in _issues(paths)
+    assert "M605" in _issues(paths)
     sess = kernel.sessions[(DM, CID, "chat")].session
     texts = [m.text for m in sess.assembled[-1].layer_c_history]
     assert texts == ["一つ目", "はい1", "二つ目", "はい2"]
@@ -112,7 +112,7 @@ async def test_precheck_distills_before_sending_long_paste(kernel, paths):
     paste = "あ" * 2000
     await _talk(kernel, paste, _diary(), "読んだ")
     iroha = _iroha(kernel)
-    assert "M203" in _issues(paths)
+    assert "M603" in _issues(paths)
     # 送る前に蒸留した：日記ができて、③は今回のターンだけ
     assert list((iroha.root / "long_term_memory").rglob("*.md"))
     blocks = memory.scratchpad_turn_blocks(iroha, DM)
@@ -134,7 +134,7 @@ async def test_precheck_trims_paste_without_distill_when_nothing_to_distill(kern
     _set_limit(kernel, int((base + 300) / 0.7))
     await _talk(kernel, "い" * 3000, "長いね")
     log = _issues(paths)
-    assert "M204" in log and "M203" not in log
+    assert "M604" in log and "M603" not in log
     sess = kernel.sessions[(DM, CID, "chat")].session
     asm = sess.assembled[-1]
     assert "省いた" in asm.layer_d_current
@@ -148,7 +148,7 @@ async def test_precheck_can_be_turned_off(kernel, paths):
     kernel.settings.set("context.precheck", False)
     _set_limit(kernel, 10_000_000)
     await _talk(kernel, "う" * 3000, "うん")
-    assert "M203" not in _issues(paths) and "M204" not in _issues(paths)
+    assert "M603" not in _issues(paths) and "M604" not in _issues(paths)
 
 
 def test_fit_text_keeps_head_and_tail():

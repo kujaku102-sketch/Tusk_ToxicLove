@@ -216,7 +216,7 @@ class HubOps:
                         done.mkdir(parents=True, exist_ok=True)
                         p.replace(done / p.name)
                     except OSError as exc:
-                        errors.minor("M371", "neutral_hub", "inbox", p.name, repr(exc)[:120])
+                        errors.minor("M771", "neutral_hub", "inbox", p.name, repr(exc)[:120])
 
             if not blocks:
                 advance()
@@ -225,7 +225,7 @@ class HubOps:
 
             setting_adapter, candidates = self._hub_candidates()
             if not candidates:
-                errors.minor("M370", "neutral_hub", "crawl", reason, "no_key")
+                errors.minor("M770", "neutral_hub", "crawl", reason, "no_key")
                 self._sabbath("sleep", nh.LINES["nokey"])
                 return {"added": [], "skipped": "no_key"}
             limit = max(1, int(self.settings.get("neutral_hub.max_per_crawl", 5)))
@@ -245,17 +245,17 @@ class HubOps:
                                 c["origin_room"] = chat_origin
                     break
                 except errors.TTLError as exc:
-                    if exc.code == "F200":
+                    if exc.code == "F600":
                         self._mark_hub_dead(adapter_id)
                     has_next = setting_adapter == "auto" and idx + 1 < len(candidates)
                     suffix = ":fallback" if has_next else ""
-                    errors.minor("M370", "neutral_hub", "crawl", adapter_id, f"{exc.code}:{exc.reason}{suffix}"[:200])
-                    if has_next and exc.code in ("F200", "F202"):
+                    errors.minor("M770", "neutral_hub", "crawl", adapter_id, f"{exc.code}:{exc.reason}{suffix}"[:200])
+                    if has_next and exc.code in ("F600", "F602"):
                         continue
                     self._sabbath("sleep", nh.LINES["fail"])
                     return {"added": [], "skipped": "model_unavailable"}
                 except Exception as exc:  # 返事が JSON じゃない・通信が落ちた：材料は読み直せるよう、読んだ位置は進めない
-                    errors.minor("M371", "neutral_hub", "crawl", adapter_id, f"{type(exc).__name__}:{str(exc)[:160]}")
+                    errors.minor("M771", "neutral_hub", "crawl", adapter_id, f"{type(exc).__name__}:{str(exc)[:160]}")
                     self._sabbath("idle", nh.LINES["fail"])
                     return {"added": [], "skipped": "failed"}
             if cards is None:
@@ -377,14 +377,14 @@ class HubOps:
                 summary = (await one_shot(adapter, spec, prompt)).strip() or summary
                 break
             except errors.TTLError as exc:
-                if exc.code == "F200":
+                if exc.code == "F600":
                     self._mark_hub_dead(adapter_id)
-                if setting_adapter == "auto" and idx + 1 < len(candidates) and exc.code in ("F200", "F202"):
+                if setting_adapter == "auto" and idx + 1 < len(candidates) and exc.code in ("F600", "F602"):
                     continue
-                errors.minor("M371", "neutral_hub", "research", adapter_id, repr(exc)[:160])
+                errors.minor("M771", "neutral_hub", "research", adapter_id, repr(exc)[:160])
                 break
             except Exception as exc:
-                errors.minor("M371", "neutral_hub", "research", adapter_id, repr(exc)[:160])
+                errors.minor("M771", "neutral_hub", "research", adapter_id, repr(exc)[:160])
                 break
 
         seed = None
@@ -430,15 +430,15 @@ class HubOps:
                         cmd = nh.parse_command_json(out)
                         break
                     except errors.TTLError as exc:
-                        if exc.code == "F200":
+                        if exc.code == "F600":
                             self._mark_hub_dead(adapter_id)
-                        if setting_adapter == "auto" and idx + 1 < len(candidates) and exc.code in ("F200", "F202"):
+                        if setting_adapter == "auto" and idx + 1 < len(candidates) and exc.code in ("F600", "F602"):
                             continue
-                        errors.minor("M371", "neutral_hub", "command", adapter_id, repr(exc)[:160])
+                        errors.minor("M771", "neutral_hub", "command", adapter_id, repr(exc)[:160])
                         cmd = {"action": "reply", "reply": f"うまく解釈できなかった: {exc}"}
                         break
                     except Exception as exc:
-                        errors.minor("M371", "neutral_hub", "command", adapter_id, repr(exc)[:160])
+                        errors.minor("M771", "neutral_hub", "command", adapter_id, repr(exc)[:160])
                         cmd = {"action": "reply", "reply": f"うまく解釈できなかった: {exc}"}
                         break
 

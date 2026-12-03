@@ -103,7 +103,7 @@ flowchart TD
   - **iroha**: ほんと！？声ちゃんと届いてよかったぁ！
   ```
 - **ローテーション**: 1ファイルが閾値（例: 500行または64KB）を超えた場合、未蒸留分を `sessions/archive/` へ退避するか、自動 `distill` 推奨フラグを立てる。
-  - TTL はフラグを立ててそのターンの後に蒸留し、蒸留できなかった時だけ `sessions/archive/<room_key>/<日時>-NN.md`（`status: pending`）へ退避して手元メモを空に戻す（M226）。
+  - TTL はフラグを立ててそのターンの後に蒸留し、蒸留できなかった時だけ `sessions/archive/<room_key>/<日時>-NN.md`（`status: pending`）へ退避して手元メモを空に戻す（M626）。
 
 ---
 
@@ -185,12 +185,12 @@ flowchart TD
     - 検索語は発言の「漢字・カタカナ・英数字」の続き（ひらがなは区切り）と、その文字種ごとの部分（音声テスト → 音声・テスト）。ありふれた語（今日・感じ など）は捨てる。
     - 見出しごと、長い節は 40 行ごとの塊に入れ、当たった塊の行番号をしおりにする。1 ファイル 1 件、BM25 順。
     - 辞書（routes）の当たりが先、全文検索は残りの枠だけ埋める。辞書で出たファイルは重ねない。
-    - スコープは辞書と同じ：route の scope が隠す側ならそのファイルは出さない。route に載っていないファイルは PUBLIC_SAFE 扱い。`associative_routes.json` が壊れている（M224）時は、どれが PRIVATE か分からないので全文検索もしない。
+    - スコープは辞書と同じ：route の scope が隠す側ならそのファイルは出さない。route に載っていないファイルは PUBLIC_SAFE 扱い。`associative_routes.json` が壊れている（M624）時は、どれが PRIVATE か分からないので全文検索もしない。
     - ファイルの mtime・サイズを検索のたびに見て、変わったファイルだけ入れ直す（蒸留・remember の後もそのまま追従）。
-    - FTS5 が無い sqlite3 なら M225 を出して辞書だけで続ける。
+    - FTS5 が無い sqlite3 なら M625 を出して辞書だけで続ける。
   - **Phase 3 (任意拡張)**: 埋め込み（Embedding）による意味検索フォールバック。
     - 実装済み（`toxic_pipes/semantic.py`）。辞書 → 全文検索のあと、まだ枠が残っている時だけ使う。字面が重ならない言い換え（「甘いもの好き？」→「好きな食べ物」、「髪の毛って何色だっけ」→「髪型とフェイス」）を拾う。
-    - 塊は全文検索と同じ（見出しごと、長い節は 40 行ごと）。対象ディレクトリ・スコープの扱いも全文検索と同じ（隠す側の route のファイルは出さない、M224 の時はしない）。
+    - 塊は全文検索と同じ（見出しごと、長い節は 40 行ごと）。対象ディレクトリ・スコープの扱いも全文検索と同じ（隠す側の route のファイルは出さない、M624 の時はしない）。
     - 出どころは `settings.memory.semantic.backend`：`auto`（既定。GEMINI_API_KEY があれば gemini、無くて fastembed が入っていれば local、どちらも無ければ使わない）/ `gemini` / `local` / `off`。
       - gemini：`gemini-embedding-001`（768 次元、記憶は RETRIEVAL_DOCUMENT・発言は RETRIEVAL_QUERY）。記憶の中身を Google に送る。いろはの記憶（146 塊・約 5 万字）で、索引づくり 1.3〜1.6 秒（初回だけ）、発言 1 回 0.15〜0.2 秒。
       - local：`fastembed`（ONNX Runtime）の `paraphrase-multilingual-MiniLM-L12-v2`（約 0.2GB、初回に落とす）。手元だけで動く。依存に入れていないので `pip install fastembed` が要る（Windows の zip には入れていない）。
@@ -198,7 +198,7 @@ flowchart TD
     - 発言 1 回につき埋め込み 1 回まで。空白を除いて `min_chars`（既定 4）文字未満の発言・枠が埋まっている時は呼ばない。発言側はタイムアウト `timeout_sec`（既定 3 秒）。カーネルは別スレッドで呼ぶので、待っている間もほかのキャラの配信は止まらない。
     - 近さ（cos）が `min_score` 未満の塊は捨てる。null ならモデルごとの既定：gemini-embedding-001 は 0.68（いろはの記憶で測って、当たり 0.68〜0.75、「今日暑いね」「おはよー」「明日の予定ある？」は 0.59〜0.67）。local は仮の 0.5（未確認）。
     - しおりの行は `hit: 意味が近い 0.70` になる。順位は辞書 → クリップボード → 全文検索 → 意味検索。1 ファイル 1 件。
-    - 名指しした出どころが使えない時は M230、埋め込みの呼び出しが落ちた時は M231（落ちっぱなしの間は 1 回だけ）。どちらも会話は止めない。
+    - 名指しした出どころが使えない時は M630、埋め込みの呼び出しが落ちた時は M631（落ちっぱなしの間は 1 回だけ）。どちらも会話は止めない。
     - API 代：gemini-embedding-001 は入力 100 万トークンあたり $0.15（無料枠あり）。いろはの記憶を丸ごと入れ直しても 1 円もかからず、発言は 1 回数十トークン。
     - 試す：`ttl hints <キャラ> "<発言>"`（`--private` で PRIVATE_CORE も、`--backend` で出どころを今回だけ変える）。
 - **インデックス構造（メモリ常駐キャッシュ / 起動時ロード）**:
@@ -281,11 +281,11 @@ def handle_turn(user_text: str) -> str:
 | コード | 定数名 | 発生箇所 | 内容とリカバリ方針 |
 | :--- | :--- | :--- | :--- |
 | `F042` | `ERR_PATH_OUT_OF_SCOPE` | `MemoryReaderPipe` | 許可記憶レイヤー外・パストラバーサル検知（Tusk_core共通コード）。即拒否しエラーを返す。 |
-| `M221` | `WARN_LOG_WRITE_FAILED` | `AutoLogPipe` / `ClipboardPipe` | `sessions/<room_key>.md` 等への追記失敗（権限/ロック）。警告を返して会話は継続。 |
-| `M222` | `WARN_CLIP_LIMIT_EXCEEDED` | `ClipboardPipe` | 1セッションの上限超過。ツール戻り値で「クリップ上限に達した」とモデルへ通知。 |
-| `M223` | `WARN_MEMORY_NOT_FOUND` | `MemoryReaderPipe` | 指定パスが存在しない。ファイル不在を返し、別候補を探すよう促す。 |
-| `M224` | `WARN_BOOKMARK_INDEX_BROKEN` | `BookmarkHintPipe` | `associative_routes.json` のパース失敗。しおり注入をスキップして会話は止めない。 |
-| `M225` | `WARN_FULLTEXT_UNAVAILABLE` | `BookmarkHintPipe` | sqlite3 に FTS5 が無い。全文検索を飛ばして辞書のしおりだけで続ける。 |
+| `M621` | `WARN_LOG_WRITE_FAILED` | `AutoLogPipe` / `ClipboardPipe` | `sessions/<room_key>.md` 等への追記失敗（権限/ロック）。警告を返して会話は継続。 |
+| `M622` | `WARN_CLIP_LIMIT_EXCEEDED` | `ClipboardPipe` | 1セッションの上限超過。ツール戻り値で「クリップ上限に達した」とモデルへ通知。 |
+| `M623` | `WARN_MEMORY_NOT_FOUND` | `MemoryReaderPipe` | 指定パスが存在しない。ファイル不在を返し、別候補を探すよう促す。 |
+| `M624` | `WARN_BOOKMARK_INDEX_BROKEN` | `BookmarkHintPipe` | `associative_routes.json` のパース失敗。しおり注入をスキップして会話は止めない。 |
+| `M625` | `WARN_FULLTEXT_UNAVAILABLE` | `BookmarkHintPipe` | sqlite3 に FTS5 が無い。全文検索を飛ばして辞書のしおりだけで続ける。 |
 
 ---
 

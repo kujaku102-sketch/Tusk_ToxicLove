@@ -244,7 +244,7 @@ class SpeakOps:
                 if steps >= max_steps:
                     # 上限：もう実行せず、ここまでの結果で言葉にさせる（呼び出しには必ず答えを返して履歴を壊さない）
                     if refused == 0:
-                        errors.minor("M282", "router", "max_steps", f"{char.character_id}@{room.room_id}",
+                        errors.minor("M682", "router", "max_steps", f"{char.character_id}@{room.room_id}",
                                      f"{kind}={max_steps}")
                     if refused >= 2:
                         break
@@ -302,7 +302,7 @@ class SpeakOps:
             await live.session.cancel()
             self.surface.write({"type": "cancel", "room_id": room.room_id, "turn_id": turn_id,
                                 "speaker": char.character_id, "speaker_name": char.display_name})
-            errors.minor("M281", "router", "cancel", room.room_id, turn_id)
+            errors.minor("M681", "router", "cancel", room.room_id, turn_id)
             raise
         except Exception:
             reason = "error"
@@ -468,10 +468,10 @@ class SpeakOps:
         """ターンの後：ハイブリッド状態エンジンで state.json を更新する。meta が無ければ今の状態のまま。"""
         where = f"{char.character_id}@{room.room_id}"
         if tmf.broken:
-            errors.minor("M243", "surface", "turn_meta", where, ",".join(tmf.broken))
+            errors.minor("M643", "surface", "turn_meta", where, ",".join(tmf.broken))
         if tmf.meta is None:
             if said and not interrupted and not tmf.broken:
-                errors.minor("M242", "surface", "turn_meta", where, f"turn={turn_id}")
+                errors.minor("M642", "surface", "turn_meta", where, f"turn={turn_id}")
             return
         try:
             st = memory.load_state(char)
@@ -481,7 +481,7 @@ class SpeakOps:
                 final_mode=shaper.mode, final_voice=shaper.emotion)
             memory.save_state(char, new)
         except OSError as exc:
-            errors.minor("M243", "surface", "turn_meta_state", where, str(exc)[:120])
+            errors.minor("M643", "surface", "turn_meta_state", where, str(exc)[:120])
 
     def _max_steps(self, kind: str) -> int:
         default = MAX_TOOL_ROUNDS
@@ -512,7 +512,7 @@ class SpeakOps:
             return ""
         res = pipes.append_auto_log(user_text="", reply_text=reply, other_messages=others, turn_id=turn_id)
         if not res.get("ok"):
-            errors.minor("M221", "pipes", "auto_log", f"{char.character_id}@{turn.room.room_id}",
+            errors.minor("M621", "pipes", "auto_log", f"{char.character_id}@{turn.room.room_id}",
                          str(res.get("message", "")))
             return ""
         if res.get("needs_distill_hint"):
@@ -533,7 +533,7 @@ class SpeakOps:
         status = store.sync_with_log(log)
         if had and status == "rebuilt":
             # 控えがあったのに正本とずれていた（蒸留に失敗して退避した・別端末の記憶と合流した など）
-            errors.minor("M205", "sessions", "store_rebuilt", f"{char.character_id}@{room.room_id}",
+            errors.minor("M605", "sessions", "store_rebuilt", f"{char.character_id}@{room.room_id}",
                          f"log_turns={len(log)}")
         if status != "ok" and len(store.turns) < recent_n:
             hist = self.rooms.before(room.room_id, turn.start_index)
@@ -565,8 +565,8 @@ class SpeakOps:
                                 assembled: context.AssembledContext, assemble, heard: str):
         """7割判定の一段目（送る前）。組んだ文脈の推定トークンが上限の7割を超えそうなら、送る前に手を打つ。
 
-        1. 手元メモ③に未蒸留の分があれば、先に蒸留して文脈を作り直す（M203）。
-        2. それでも入らなければ、古い履歴（Layer C）を外し、最後に今回の発言（長い貼り付け）の途中を省く（M204）。
+        1. 手元メモ③に未蒸留の分があれば、先に蒸留して文脈を作り直す（M603）。
+        2. それでも入らなければ、古い履歴（Layer C）を外し、最後に今回の発言（長い貼り付け）の途中を省く（M604）。
         何もしなくてよければ None。手を打ったら (live, store, assembled, heard) を返す。
         二段目（モデルが返した実測トークン）は今までどおり _maybe_rotate が見る。
         """
@@ -582,7 +582,7 @@ class SpeakOps:
         where = f"{char.character_id}@{room.room_id}"
         store = self.session_stores.get((room.room_id, char.character_id))
         if memory.scratchpad_buffer(char, room.room_id):
-            errors.minor("M203", "sessions", "precheck", where, f"est={est}/{limit}")
+            errors.minor("M603", "sessions", "precheck", where, f"est={est}/{limit}")
             if not await self.run_distill(char, room.room_id, reason="context_precheck"):
                 await self.drop_sessions(char.character_id, room.room_id)
             live = await self._session(turn, char, kind)
@@ -607,7 +607,7 @@ class SpeakOps:
                 est = assembled.token_breakdown()["total"]
             assembled.meta["history_messages"] = len(hist)
             assembled.meta["precheck"] = {"dropped_messages": dropped, "cut_chars": cut}
-            errors.minor("M204", "sessions", "precheck_trim", where,
+            errors.minor("M604", "sessions", "precheck_trim", where,
                          f"est={est}/{limit} dropped={dropped} cut={cut}")
             if cut:
                 self.notice(f"長すぎるので途中 {cut} 字を省いて送った")
@@ -669,7 +669,7 @@ class SpeakOps:
         limit = live.session.context_limit() or 0
         ratio = float(self.settings.get("context.rotate_ratio", 0.7))
         if limit and live.session.count_tokens() > limit * ratio:
-            errors.minor("M201", "sessions", "rotate", f"{char.character_id}@{room_id}",
+            errors.minor("M601", "sessions", "rotate", f"{char.character_id}@{room_id}",
                          f"tokens={live.session.count_tokens()}/{limit}")
             if not await self.run_distill(char, room_id, reason="context_rotate"):
                 await self.drop_sessions(char.character_id, room_id)

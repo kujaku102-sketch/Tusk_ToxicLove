@@ -697,7 +697,7 @@ def _add_private_person_route(char: Character, name: str) -> None:
     """people/<呼称>/ のファイルを PRIVATE_CORE の route に載せる（グループのしおり・全文検索・read_memory に出さない）。
 
     route の無いファイルは PUBLIC_SAFE 扱いになるので、個チャで作った相手のフォルダを ここで印付けする。
-    routes が読めない・壊れている時は触らない（M224 は kernel 側で出る）。
+    routes が読めない・壊れている時は触らない（M624 は kernel 側で出る）。
     """
     path = char.routes_file
     try:

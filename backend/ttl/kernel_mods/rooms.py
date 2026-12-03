@@ -101,7 +101,7 @@ class RoomOps:
         """直前ターンを巻き戻し（regenerate=True なら直前ユーザー発言を再送して再生成する）。"""
         room = self.rooms.get(room_id)
         if room is None:
-            raise errors.TTLError("F280", "router", "rewind", f"room_not_found:{room_id}")
+            raise errors.TTLError("F680", "router", "rewind", f"room_not_found:{room_id}")
         await self.cancel(room_id)
         res = self.rooms.rewind_last_turn(room_id, pop_user=bool(regenerate))
         removed = res.get("removed") or []
@@ -136,7 +136,7 @@ class RoomOps:
                 try:
                     hit = _drop_turn_blocks(memory.scratchpad_path(c, room_id), set(removed_tids))
                 except OSError as exc:
-                    errors.minor("M221", "pipes", "rewind", f"{cid}@{room_id}", repr(exc))
+                    errors.minor("M621", "pipes", "rewind", f"{cid}@{room_id}", repr(exc))
                     continue
                 if hit:
                     prev = next((i for i in range(len(hist) - 1, -1, -1) if hist[i].get("speaker") == cid), None)
@@ -174,7 +174,7 @@ class RoomOps:
         """ユーザーが表示ルームを切り替えた。立ち絵の出し入れ用に表面ログへ room_change を書く（05 §3）。"""
         room = self.rooms.get(room_id)
         if room is None:
-            raise errors.TTLError("F280", "router", "focus", f"room_not_found:{room_id}")
+            raise errors.TTLError("F680", "router", "focus", f"room_not_found:{room_id}")
         rec = self.surface.write({"type": "room_change", "room_id": room_id, "members": list(room.members)})
         self.ext.on_room_change({"room_id": room_id}, room_id, list(room.members))
         return rec

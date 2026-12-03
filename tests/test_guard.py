@@ -60,7 +60,7 @@ def test_ws_refuses_other_sites(kernel, monkeypatch):
             with _ws(client, **headers) as ws:
                 ws.send_json({"id": 1, "cmd": "room.list"})
                 assert ws.receive_json()["ok"] is True
-    assert seen == ["M261"] * 3  # 断った相手ごとに1回
+    assert seen == ["M661"] * 3  # 断った相手ごとに1回
 
 
 def test_rest_refuses_other_sites(kernel):
@@ -68,7 +68,7 @@ def test_rest_refuses_other_sites(kernel):
         # 別のサイトのフォームや fetch(no-cors) から投稿させない
         r = client.post("/api/rooms/dm:nanakiba_iroha/post", content='{"text":"x"}',
                         headers={"origin": "https://evil.example", "content-type": "text/plain"})
-        assert r.status_code == 403 and r.json()["error"] == "M261"
+        assert r.status_code == 403 and r.json()["error"] == "M661"
         assert client.post("/api/ext/event", json={}, headers={"origin": "null"}).status_code == 403
         assert client.get("/api/rooms", headers={"host": "evil.example:8765"}).status_code == 403
         assert client.get("/gui/", headers={"host": "evil.example"}).status_code == 403

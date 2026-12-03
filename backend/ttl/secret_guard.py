@@ -1,12 +1,12 @@
 """API キーと秘密ファイルを AI のツールから守る。
 
-* ファイル：ワークスペースの中でも .env・.git・secrets などは読み書きさせない（F300、記録は M303）。
+* ファイル：ワークスペースの中でも .env・.git・secrets などは読み書きさせない（F700、記録は M703）。
   並びは Tusk_core の config/policy-profile.json（denied_segments / denied_suffixes / denied_names）に合わせ、
   .env.local のような .env の派生も足した（.env.example などの見本は通す）。
 * 環境変数：run_cmd の子プロセスには、キー・トークン・パスワードらしい名前の変数を渡さない。
   `echo %GEMINI_API_KEY%` で会話とログにキーが出るのを止める。どうしても渡したい名前は
   settings の tools.run_cmd.pass_env に書く。
-* 出力：それでもツールの結果にキーの値が混ざったら伏せ字にする（M304）。
+* 出力：それでもツールの結果にキーの値が混ざったら伏せ字にする（M704）。
 
 GUI のエディタ（server.py）や添付（ユーザーが自分で選ぶもの）は対象にしない。止めるのは AI が呼ぶツールだけ。
 """

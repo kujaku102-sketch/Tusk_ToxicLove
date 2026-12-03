@@ -41,7 +41,7 @@ def _render(event: str, data: dict[str, Any], room_id: str, names: dict[str, str
     elif event == "notice":
         line = str(data.get("line", ""))
         print(line, file=sys.stderr, flush=True)
-        if "code=F200 " in line:
+        if "code=F600 " in line:
             print(KEY_HINT, file=sys.stderr, flush=True)
     elif event == "reminder.fired":
         cli._out(f"[リマインダー] {data.get('text', '')}" + ("（遅れて）" if data.get("late") else ""))
@@ -132,7 +132,7 @@ async def chat_local(args: argparse.Namespace) -> int:
     kernel = Kernel()
     room = kernel.find_room(args.room or args.char)
     if room is None:
-        cli._out(errors.force_stop_line("F280", "cli", "chat", f"room_not_found:{args.room or args.char}"))
+        cli._out(errors.force_stop_line("F680", "cli", "chat", f"room_not_found:{args.room or args.char}"))
         return cli.EXIT_FORCE_STOP
     names = {c.character_id: c.short_name for c in kernel.registry}
     stopped: list[str] = []
@@ -276,7 +276,7 @@ async def chat_remote(args: argparse.Namespace, port: int) -> int:
                 if c is not None:
                     room = next((r for r in rooms if r["room_id"] == f"dm:{c['character_id']}"), None)
             if room is None:
-                cli._out(errors.force_stop_line("F280", "cli", "chat", f"room_not_found:{want}"))
+                cli._out(errors.force_stop_line("F680", "cli", "chat", f"room_not_found:{want}"))
                 return cli.EXIT_FORCE_STOP
             state["room"] = room["room_id"]
             if args.message is not None:
@@ -324,7 +324,7 @@ async def cmd_distill(args: argparse.Namespace) -> int:
         return 0
     kernel = Kernel()
     char = kernel.registry.resolve(args.char)
-    if char is None:  # キャラ名の打ち間違いは入力の問題（記憶の置き場の壊れ＝F220 ではない）。他の CUI と同じ M040
+    if char is None:  # キャラ名の打ち間違いは入力の問題（記憶の置き場の壊れ＝F620 ではない）。他の CUI と同じ M040
         cli._out(errors.minor_line("M040", "cli", "distill", args.char, "not_found"))
         return 1
     room_id = None

@@ -93,7 +93,7 @@ def cmd_changes(args: argparse.Namespace) -> int:
     if act == "show":
         rec = store.load(args.turn)
         if not rec:
-            raise errors.TTLError("F340", "cli", "changes", f"控えが無い（{args.turn}）")
+            raise errors.TTLError("F740", "cli", "changes", f"控えが無い（{args.turn}）")
         for rel in (args.paths or list(rec["files"])):
             d = store.show(args.turn, rel)
             if d["binary"] or d["skipped"]:

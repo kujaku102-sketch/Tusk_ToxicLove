@@ -51,7 +51,7 @@ class BrowserHub:
         if op not in OPS:
             raise BrowserError(f"知らない操作: {op}")
         if not self._hosts:
-            errors.minor("M360", "tools", "browser", op, "no_browser_host")
+            errors.minor("M760", "tools", "browser", op, "no_browser_host")
             raise BrowserError("ブラウザが使えない（TTL のアプリで開いた画面が要る）")
         rid = f"b{int(time.time() * 1000) % 10_000_000}{next(self._ids)}"
         fut: asyncio.Future = asyncio.get_running_loop().create_future()
@@ -60,13 +60,13 @@ class BrowserHub:
             self._hosts[-1][1]({"request_id": rid, "op": op, "args": args, "who": who or {}})
             res = await asyncio.wait_for(fut, timeout)
         except asyncio.TimeoutError:
-            errors.minor("M361", "tools", "browser", op, "timeout")
+            errors.minor("M761", "tools", "browser", op, "timeout")
             raise BrowserError("ブラウザから返事が来なかった")
         finally:
             self.pending.pop(rid, None)
         if not res.get("ok"):
             why = str(res.get("error") or "失敗")
-            errors.minor("M361", "tools", "browser", op, why[:200])
+            errors.minor("M761", "tools", "browser", op, why[:200])
             raise BrowserError(_explain(why))
         return res.get("result") or {}
 

@@ -6,7 +6,7 @@
   * Windows のタスク スケジューラは「時刻にスリープ／電源オフだったら、戻った時にすぐ実行」
     （StartWhenAvailable）と「終わったら自分で消える」（DeleteExpiredTaskAfter）を持っている。
   * 予約した処理は通知を1回出すだけで、カーネルは立てない（LLM も呼ばない）。キャラの返事は
-    今までどおり、次に TTL を開いた時にチャットへ遅れて出る（M320）。
+    今までどおり、次に TTL を開いた時にチャットへ遅れて出る（M720）。
 
   Windows: schtasks に XML で1回きりのタスクを登録 → 時刻に pythonw が通知（トースト）を出す
   Linux:   systemd-run --user のタイマー → notify-send
@@ -340,7 +340,7 @@ class Notifier:
         return self._mark(rid).exists()
 
     def schedule(self, r: Any) -> bool:
-        """OS に予約する。できなければ M321（TTL が動いている間だけ届く）。"""
+        """OS に予約する。できなければ M721（TTL が動いている間だけ届く）。"""
         if not self.can_schedule:
             return False
         try:
@@ -350,7 +350,7 @@ class Notifier:
             self.backend.schedule(r.reminder_id, r.at, [_gui_python(), str(runner), r.reminder_id], env)
             return True
         except Exception as exc:
-            errors.minor("M321", "os_notify", "schedule", r.reminder_id, f"{self.backend.name}: {exc}")
+            errors.minor("M721", "os_notify", "schedule", r.reminder_id, f"{self.backend.name}: {exc}")
             return False
 
     def unschedule(self, rid: str) -> None:
@@ -364,7 +364,7 @@ class Notifier:
         try:
             self.backend.show(c["title"], c["body"], c["icon"])
         except Exception as exc:
-            errors.minor("M322", "os_notify", "show", r.reminder_id, f"{self.backend.name}: {exc}")
+            errors.minor("M722", "os_notify", "show", r.reminder_id, f"{self.backend.name}: {exc}")
             return False
         m = self._mark(r.reminder_id)
         m.parent.mkdir(parents=True, exist_ok=True)
@@ -395,7 +395,7 @@ class Notifier:
             self.backend.show(c["title"], c["body"], c["icon"])
             return True
         except Exception as exc:
-            errors.minor("M322", "os_notify", tag, character_id, f"{self.backend.name}: {exc}")
+            errors.minor("M722", "os_notify", tag, character_id, f"{self.backend.name}: {exc}")
             return False
 
     def test(self) -> bool:
@@ -403,5 +403,5 @@ class Notifier:
             self.backend.show(APP_NAME, "通知テスト", None)
             return True
         except Exception as exc:
-            errors.minor("M322", "os_notify", "test", "-", f"{self.backend.name}: {exc}")
+            errors.minor("M722", "os_notify", "test", "-", f"{self.backend.name}: {exc}")
             return False

@@ -253,7 +253,7 @@ def test_slow_commands_do_not_block_other_commands(kernel, monkeypatch):
 
 
 def test_unreadable_dpapi_store_is_moved_aside_not_overwritten(tmp_path, monkeypatch):
-    """keys.dpapi が読めない時に、他のキーを黙って消さない（元のファイルは退けて残す、M270）。"""
+    """keys.dpapi が読めない時に、他のキーを黙って消さない（元のファイルは退けて残す、M670）。"""
     import base64 as _b64
 
     monkeypatch.setattr(keys, "_dpapi_protect", lambda raw: b"ok:" + _b64.b64encode(raw))

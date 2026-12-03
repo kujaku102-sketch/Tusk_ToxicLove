@@ -3,7 +3,7 @@
 * settings.json の `modules.enabled` に載っている機能モジュールだけを読み込み・起動する。
 * 既定では 7 モジュールすべて有効（既存ユーザーとの後方互換を 100% 維持）。
 * `modules.enabled = []` にすれば、一切の機能モジュールを読み込まず極小コア（対話＋3層記憶＋表面ログ＋認証）だけで動く。
-* 無効モジュールの RPC コマンドが呼ばれた場合は F395 (`module_disabled:<id>`) を明示返却する。
+* 無効モジュールの RPC コマンドが呼ばれた場合は F795 (`module_disabled:<id>`) を明示返却する。
 """
 
 from __future__ import annotations
@@ -145,7 +145,7 @@ class ModuleHost:
                 self.loaded[mid] = inst
             except Exception as exc:
                 self.problems[mid] = f"{type(exc).__name__}: {exc}"[:180]
-                errors.minor("M394", "modules", "load", mid, self.problems[mid])
+                errors.minor("M794", "modules", "load", mid, self.problems[mid])
         self._rebuild_commands()
 
     def _rebuild_commands(self) -> None:
@@ -165,7 +165,7 @@ class ModuleHost:
                         await r
                 except Exception as exc:
                     self.problems[mid] = f"start: {exc}"[:180]
-                    errors.minor("M394", "modules", "start", mid, self.problems[mid])
+                    errors.minor("M794", "modules", "start", mid, self.problems[mid])
 
     async def stop(self) -> None:
         self._started = False
@@ -176,7 +176,7 @@ class ModuleHost:
                     if asyncio.iscoroutine(r):
                         await r
                 except Exception as exc:
-                    errors.minor("M394", "modules", "stop", mid, repr(exc)[:160])
+                    errors.minor("M794", "modules", "stop", mid, repr(exc)[:160])
 
     async def set_enabled(self, module_id: str, enabled: bool) -> list[dict[str, Any]]:
         if module_id not in MODULE_META:
@@ -227,7 +227,7 @@ class ModuleHost:
             return True, (await res if asyncio.iscoroutine(res) else res)
         owner = COMMAND_OWNER.get(cmd)
         if owner is not None and owner not in self.loaded:
-            raise errors.TTLError("F395", "modules", cmd, f"module_disabled:{owner}")
+            raise errors.TTLError("F795", "modules", cmd, f"module_disabled:{owner}")
         return False, None
 
     def tool_specs(self, toolbox: Any) -> list[Any]:

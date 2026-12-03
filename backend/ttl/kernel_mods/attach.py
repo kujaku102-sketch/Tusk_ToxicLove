@@ -62,11 +62,11 @@ class AttachOps:
             try:
                 data = voice.decode(raw)
             except voice.VoiceError as exc:
-                errors.minor("M330", "router", "attachment", "audio", str(exc))
+                errors.minor("M730", "router", "attachment", "audio", str(exc))
                 continue
             mime = voice.plain_mime(mime)
             if not mime.startswith("audio/"):
-                errors.minor("M330", "router", "attachment", "audio", f"audio_rejected mime={mime}")
+                errors.minor("M730", "router", "attachment", "audio", f"audio_rejected mime={mime}")
                 continue
             out.append((mime, data))
         return out

@@ -111,7 +111,7 @@ def _dpapi_write(path: Path, name: str, value: Optional[str]) -> None:
 
         aside = path.with_name(f"{path.name}.unreadable-{time.strftime('%Y%m%d-%H%M%S')}")
         os.replace(path, aside)
-        errors.minor("M270", "keys", "dpapi_read", path.name, f"moved_to={aside.name} {str(exc)[:120]}")
+        errors.minor("M670", "keys", "dpapi_read", path.name, f"moved_to={aside.name} {str(exc)[:120]}")
         data = {}
     if value:
         data[name] = value

@@ -69,7 +69,7 @@ class BookmarkHintPipe:
 
     @property
     def fulltext_error_code(self) -> str | None:
-        """全文検索が使えない時のコード（M225）。使えていれば None."""
+        """全文検索が使えない時のコード（M625）。使えていれば None."""
         return self._fts.last_error_code if self._fts is not None else None
 
     def _find_routes_file(self) -> Path | None:
@@ -179,7 +179,7 @@ class BookmarkHintPipe:
         clip_hint = self._match_clipboard(text_lower)
 
         # 辞書で当たらなかった記憶ファイルは全文検索（部分一致・BM25）→ 意味検索（埋め込み）の順で拾う
-        # routes が壊れている時はどれが PRIVATE か分からないので、どちらもしない（M224 のまま辞書なしで続ける）
+        # routes が壊れている時はどれが PRIVATE か分からないので、どちらもしない（M624 のまま辞書なしで続ける）
         room = limit - len(scored) - (1 if clip_hint is not None else 0)
         if self.last_error_code is None and room > 0 and (self._fts is not None or self.semantic is not None):
             exclude, only, labels = self._scope_filter(effective_scopes, denied_scopes, {h.path for h in scored})

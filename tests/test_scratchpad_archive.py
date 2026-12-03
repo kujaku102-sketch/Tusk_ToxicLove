@@ -38,7 +38,7 @@ async def test_full_log_archived_when_distill_fails(kernel, paths):
     assert len(pending) == 1 and pending[0].parent == iroha.sessions_dir / "archive" / "dm"
     assert "長話その1" in memory.archive_buffer(pending[0])
     log = paths.issue_log.read_text(encoding="utf-8")
-    assert "F221" in log and "M226" in log
+    assert "F621" in log and "M626" in log
     # まだ蒸留対象として数えられる
     assert DM in memory.all_room_ids_with_buffer(iroha)
     # 次に作るセッションの初期文脈には、退避した分の末尾と場所が入る

@@ -67,11 +67,11 @@ flowchart LR
   * Host は `127.0.0.1` / `localhost` / `[::1]` だけ（DNS リバインディング対策）。
   * Origin が無い（CUI・拡張などブラウザ以外）、カーネル自身が配った画面（Origin が `http://<Host>`）、Tauri の殻（`tauri://localhost` / `http(s)://tauri.localhost`）、`settings.json` の `server.allowed_origins` に書いたものだけ通す。
   * ファイル直開き（Origin `null`）は既定で断る。使うなら `server.allowed_origins` に `"null"` を足す（サンドボックスの iframe も `null` なので注意）。
-  * 断ったら WebSocket は 1008 で閉じ、REST は 403 `{"error":"M261"}`。M261 は相手ごとに1回だけ残す。
+  * 断ったら WebSocket は 1008 で閉じ、REST は 403 `{"error":"M661"}`。M661 は相手ごとに1回だけ残す。
 * ローカル認証トークン（`server.require_token`、既定 ON）：起動のたびに作って `runtime/core.token` に書く。
   * `/api/health`・`/gui/`・`/vendor/` 以外は、`Authorization: Bearer <トークン>`・`X-TTL-Token`・`?token=` のどれかが要る（WebSocket は `/ws?token=`）。
   * カーネルが配る画面には `<meta name="ttl-token">` で入れる。Tauri の殻は `core.token` を読んで渡す。CUI・拡張は `core.token` を読む。
-  * 無い・違う時は WebSocket は 1008 で閉じ、REST は 401 `{"error":"M262"}`。M262 はパスごとに1回だけ残す。
+  * 無い・違う時は WebSocket は 1008 で閉じ、REST は 401 `{"error":"M662"}`。M662 はパスごとに1回だけ残す。
 
 **クライアント → カーネル（コマンド）**
 
@@ -104,7 +104,7 @@ flowchart LR
 | `talk_screen.list` / `talk_screen.read` / `talk_screen.save` | — / `name` / `name`, `css` | トーク画面の一覧・中身・保存（09 §2。保存はユーザーデータにだけ） |
 | `gui.open` | `view`(`settings`), `tab` | 開いている画面に「ここを開いて」（`ttl setup` が使う）。開いている本番の画面の数を返す。画面は接続の最初に `gui.hello` を送って数に入る |
 | `keys.status` / `keys.set` | — / `name`, `value` | API キーが入っているか（値は返さない、末尾4文字だけ）・保存（`ttl setup` と同じ置き場。空で消す） |
-| `voice.transcribe` | `data`（data: URL か base64）, `mime` | 🎤 の音声を文字にする（Gemini、`voice.model`、失敗は M330）。文字は画面が入力欄に入れる |
+| `voice.transcribe` | `data`（data: URL か base64）, `mime` | 🎤 の音声を文字にする（Gemini、`voice.model`、失敗は M730）。文字は画面が入力欄に入れる |
 | `extension.list` / `extension.set` | — / `extension_id`, `enabled` | 拡張機能の一覧（宣言の問題も）と有効化（06 §3） |
 | `icon.set` | `character_id` か `room_id`, `data`（data: URL、png/jpg/webp/gif、2MB まで。null で消す） | キャラ（キャラフォルダの `icon.<拡張子>`、character.json の `icon`）・グループ（`rooms/icons/<room_id>.<拡張子>`）のアイコン。個チャはキャラのアイコン。絵は REST `/api/icons/char/<id>`・`/api/icons/room/<id>`、一覧の `icon_v`（更新時刻）が変われば読み直す。キャラフォルダに `icon.png` などを置くだけでも効く |
 | `ui_icons.list` / `ui_icons.save` | — / `name`, `svg`（null で組み込みに戻す） | 画面の線画アイコンの差し替え（ユーザーデータの `ui_icons/<名前>.svg`、名前は組み込みの `i-<名前>` と同じ）。script・href・外の参照は断る。画面側でも線と形の要素だけ写す |
@@ -205,13 +205,13 @@ ttl config get <key> | set <key> <value>
 
 ## 6. エラーコード
 
-Tusk_core `ERROR_POLICY.md` に従う `[A5]`。共通番号（`F000-F199` / `M000-M199`）はそのまま使い、TTL 固有は `program_id=TTL` のレジストリで定義する。足りなければ `F300` 以降も使う。番号表は `08_error_codes.md`（ステップ3）で確定する。
+Tusk_core `ERROR_POLICY.md` に従う `[A5]`。共通番号（`1XX-5XX`、Tusk_core のもの）はそのまま使い、TTL 固有は `6XX-9XX` を `program_id=TTL` のレジストリで定義する。足りなければ `F700` 以降も使う。番号表は `08_error_codes.md`（ステップ3）で確定する。
 
 | 帯 | 担当 |
 | :--- | :--- |
-| `F200-F219` / `M200-M219` | アダプタ・LLM 呼び出し |
-| `F220-F239` / `M220-M239` | 記憶・蒸留 |
-| `F240-F259` / `M240-M259` | 表面ログ・整形 |
-| `F260-F279` / `M260-M279` | ローカル API・クライアント接続・拡張機能 |
-| `F280-F299` / `M280-M299` | ルーター・ルーム |
-| `F300-` | 予備 |
+| `F600-F619` / `M600-M619` | アダプタ・LLM 呼び出し |
+| `F620-F639` / `M620-M639` | 記憶・蒸留 |
+| `F640-F659` / `M640-M659` | 表面ログ・整形 |
+| `F660-F679` / `M660-M679` | ローカル API・クライアント接続・拡張機能 |
+| `F680-F699` / `M680-M699` | ルーター・ルーム |
+| `F700-` | 予備 |

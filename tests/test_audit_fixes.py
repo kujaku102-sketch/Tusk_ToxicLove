@@ -54,8 +54,8 @@ async def test_unexpected_error_is_reported_not_swallowed(kernel, paths, monkeyp
     await kernel.post(DM, "おはよ")
     await kernel.wait(DM)
     notices = [d["line"] for e, d in events if e == "notice"]
-    assert any("code=F281" in n and "ConnectionError" in n for n in notices)
-    assert "code=F281" in paths.issue_log.read_text(encoding="utf-8")
+    assert any("code=F681" in n and "ConnectionError" in n for n in notices)
+    assert "code=F681" in paths.issue_log.read_text(encoding="utf-8")
     end = [d for e, d in events if e == "turn.end"]
     assert end and end[-1]["reason"] == "error"
 
@@ -117,7 +117,7 @@ def test_tools_cannot_touch_ttl_user_data(kernel, paths):
 
     # ユーザーデータを含む親をワークスペースにしても、ユーザーデータの中は触れない
     parent = paths.user_data.parent
-    with pytest.raises(ToolError, match="F300"):
+    with pytest.raises(ToolError, match="F700"):
         tool_path(parent, f"{paths.user_data.name}/settings.json")
     assert tool_path(parent, "other.txt").name == "other.txt"
 
@@ -283,11 +283,11 @@ async def test_token_limits(kernel, paths):
     assert usage_log.today_tokens() == 600
     kernel.settings.set("limits.auto_daily_tokens", 500)
     assert await kernel.heartbeat_tick() == [] and await kernel.check_idle_distill() == []
-    assert "code=M206" in paths.issue_log.read_text(encoding="utf-8")
+    assert "code=M606" in paths.issue_log.read_text(encoding="utf-8")
     kernel.settings.set("limits.daily_tokens", 500)
     with pytest.raises(errors.TTLError) as ei:
         await kernel.post(DM, "おはよ")
-    assert ei.value.code == "F204"
+    assert ei.value.code == "F604"
     kernel.settings.set("limits.daily_tokens", 0)
     mock.SCRIPT.append("はーい。")
     await kernel.post(DM, "おはよ")

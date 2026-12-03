@@ -385,7 +385,7 @@ def _main(argv: Optional[list[str]] = None) -> int:
     except errors.TTLError as exc:
         exc.record()
         _out(exc.marker)
-        if exc.code == "F200":
+        if exc.code == "F600":
             _out(KEY_HINT)
         return EXIT_FORCE_STOP
     except (ValueError, FileExistsError) as exc:

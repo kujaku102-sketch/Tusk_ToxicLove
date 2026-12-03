@@ -81,7 +81,7 @@ async def test_schedule_failure_is_m321_and_retried_on_start(kernel, os_backend,
     os_backend.fail_schedule = True
     r = await _ask(kernel)
     assert not r.os_scheduled
-    assert "code=M321" in paths.issue_log.read_text(encoding="utf-8")
+    assert "code=M721" in paths.issue_log.read_text(encoding="utf-8")
     os_backend.fail_schedule = False
     await kernel.start()
     try:
@@ -98,7 +98,7 @@ async def test_show_failure_is_m322_chat_still_fires(kernel, os_backend, paths):
     mock.SCRIPT.append("時間だよ")
     assert await kernel.fire_due_reminders(now=r.at + 1) == [r.reminder_id]
     await kernel.wait("dm:nanakiba_iroha")
-    assert "code=M322" in paths.issue_log.read_text(encoding="utf-8")
+    assert "code=M722" in paths.issue_log.read_text(encoding="utf-8")
     assert kernel.rooms.history("dm:nanakiba_iroha")[-1]["text"] == "時間だよ"
 
 

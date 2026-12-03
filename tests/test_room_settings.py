@@ -272,7 +272,7 @@ async def test_broken_module_is_stopped_not_the_turn(kernel, paths):
     await kernel.wait("dm:claude")
     assert kernel.rooms.history("dm:claude")[-1]["text"] == "話せる。"
     assert "boom" not in kernel.ext.modules
-    assert "M260" in paths.issue_log.read_text(encoding="utf-8")
+    assert "M660" in paths.issue_log.read_text(encoding="utf-8")
 
 
 def test_extension_manifest_validation(kernel, paths):
@@ -391,7 +391,7 @@ async def test_gemini_cache_falls_back_when_create_fails(kernel):
     assert using_cache is False
     assert config.system_instruction == "PERSONA\n\n---\n\nSTATE"  # 全部 system_instruction に戻す
     assert s._use_cache is False  # 次からは前提を発言の頭に付けない
-    assert "M202" in kernel.paths.issue_log.read_text(encoding="utf-8")
+    assert "M602" in kernel.paths.issue_log.read_text(encoding="utf-8")
 
 
 def _fake_stream_client(seen, *, cache_name="cachedContents/abc"):

@@ -87,7 +87,7 @@ class NeutralHubModule:
             try:
                 await kernel.hub_tick()
             except Exception as exc:
-                errors.minor("M371", "neutral_hub", "clock", "-", repr(exc)[:160])
+                errors.minor("M771", "neutral_hub", "clock", "-", repr(exc)[:160])
 
     def commands(self) -> dict[str, Callable[..., Any]]:
         async def crawl(k, _a):

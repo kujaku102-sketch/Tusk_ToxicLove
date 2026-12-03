@@ -289,7 +289,7 @@ class Shaper:
         else:
             out.append(self._speech("", final=True))
         if self.filtered:
-            errors.minor("M240", "surface", "filter", self.turn_id, f"dropped={self.filtered}")
+            errors.minor("M640", "surface", "filter", self.turn_id, f"dropped={self.filtered}")
         return out
 
     @property
@@ -503,7 +503,7 @@ class Shaper:
             chunk, self.clean = self.clean[:cut], self.clean[cut:]
             chunk = chunk.replace("\n", "").strip()
             if forced:
-                errors.minor("M241", "surface", "split", self.turn_id, f"len={len(chunk)}")
+                errors.minor("M641", "surface", "split", self.turn_id, f"len={len(chunk)}")
             if chunk:
                 out += self._speech_parts(chunk) if self.split_reply else [self._speech(chunk, final=False)]
 
@@ -702,7 +702,7 @@ class SurfaceLog:
                     fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
                     fh.flush()
             except OSError as exc:
-                raise errors.TTLError("F240", "surface", "write", str(exc)) from exc
+                raise errors.TTLError("F640", "surface", "write", str(exc)) from exc
         tid = str(rec.get("turn_id") or "")
         if rec["type"] == "turn_start" and tid:
             self._open.add(tid)
@@ -739,5 +739,5 @@ class SurfaceLog:
                     self.path.replace(self.prev_path)
                 self.path.write_text("", encoding="utf-8")
             except OSError as exc:
-                raise errors.TTLError("F240", "surface", "cut", str(exc)) from exc
+                raise errors.TTLError("F640", "surface", "cut", str(exc)) from exc
             self.seq = 0

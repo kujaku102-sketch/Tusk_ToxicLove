@@ -159,7 +159,7 @@ class RoomStore:
             try:
                 _apply(room, {k: v for k, v in over.items() if k in PRIVATE_FIELDS}, known=None)
             except ValueError as exc:
-                errors.TTLError("F280", "rooms", "load", f"private/{char.character_id}.json:{exc}").record()
+                errors.TTLError("F680", "rooms", "load", f"private/{char.character_id}.json:{exc}").record()
             self.rooms[rid] = room
         known = {c.character_id for c in characters}
         for p in sorted(self.base.glob("*.json")):
@@ -182,7 +182,7 @@ class RoomStore:
                 if room.purpose not in PURPOSES:
                     raise ValueError(f"purpose={room.purpose}")
             except (OSError, KeyError, ValueError, json.JSONDecodeError) as exc:
-                errors.TTLError("F280", "rooms", "load", f"{p.name}:{exc}").record()
+                errors.TTLError("F680", "rooms", "load", f"{p.name}:{exc}").record()
                 continue
             missing = [m for m in data.get("members", []) if m not in known]
             if missing:
@@ -218,7 +218,7 @@ class RoomStore:
             data = json.loads(p.read_text(encoding="utf-8"))
             return data if isinstance(data, dict) else {}
         except (OSError, json.JSONDecodeError):
-            errors.TTLError("F280", "rooms", "load", f"private/{p.name}").record()
+            errors.TTLError("F680", "rooms", "load", f"private/{p.name}").record()
             return {}
 
     def clear_private(self, char_id: str, key: str) -> None:

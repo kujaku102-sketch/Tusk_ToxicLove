@@ -35,7 +35,7 @@ _git = memgit._git
 
 
 def _fail(step: str, reason: str) -> errors.TTLError:
-    return errors.TTLError("F223", "memsync", step, reason)
+    return errors.TTLError("F623", "memsync", step, reason)
 
 
 def parse_github(url: str) -> Optional[tuple[str, str]]:
@@ -189,7 +189,7 @@ def sync_char(char_root: Path, message: str, *, remote: Optional[str] = None, gi
     for attempt in range(2):  # push の間に別の PC が先に送った時は、もう1回合流してから送る
         r = git(char_root, "ls-remote", "--heads", "origin", branch)
         if r.returncode != 0:
-            raise errors.TTLError("F222", "memsync", "fetch", f"git_ls-remote:{memgit._out(r)}")
+            raise errors.TTLError("F622", "memsync", "fetch", f"git_ls-remote:{memgit._out(r)}")
         before = git(char_root, "rev-parse", "HEAD").stdout.strip()
         if r.stdout.strip():
             memgit._must(char_root, git, "fetch", "fetch", "origin", branch)
@@ -200,15 +200,15 @@ def sync_char(char_root: Path, message: str, *, remote: Optional[str] = None, gi
             up = "pushed" if (committed or pulled or "Everything up-to-date" not in r.stderr) else "up_to_date"
             return {"result": up, "committed": committed, "merged": merged}
         if attempt:
-            raise errors.TTLError("F222", "memsync", "push", f"git_push:{memgit._out(r)}")
+            raise errors.TTLError("F622", "memsync", "push", f"git_push:{memgit._out(r)}")
     raise AssertionError("unreachable")
 
 
 def sync(root: Path, message: str, *, remote: Optional[str] = None, only: Optional[list[str]] = None,
          git: GitRunner = _git) -> dict[str, Any]:
-    """ON のキャラ全部（only で絞れる）を送る。1キャラ失敗しても残りは続けて、最後に F222 を投げる。"""
+    """ON のキャラ全部（only で絞れる）を送る。1キャラ失敗しても残りは続けて、最後に F622 を投げる。"""
     if not memgit.available() and git is _git:
-        raise errors.TTLError("F222", "memsync", "sync", "git_not_installed")
+        raise errors.TTLError("F622", "memsync", "sync", "git_not_installed")
     remote = remote or legacy_remote(root, git)
     results: dict[str, Any] = {}
     failed: list[str] = []
@@ -221,5 +221,5 @@ def sync(root: Path, message: str, *, remote: Optional[str] = None, only: Option
             exc.record()
             failed.append(f"{p.name}:{exc.reason}")
     if failed:
-        raise errors.TTLError("F222", "memsync", "sync", ";".join(failed)[:300])
+        raise errors.TTLError("F622", "memsync", "sync", ";".join(failed)[:300])
     return results

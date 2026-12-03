@@ -183,7 +183,7 @@ class Kernel(RoomOps, CharOps, AttachOps, SpeakOps, MemorySyncOps, AutoOps, HubO
                 if asyncio.iscoroutine(r):
                     asyncio.ensure_future(r)
             except Exception as exc:  # クライアント側の不具合で発言を止めない
-                errors.minor("M260", "kernel", "emit", event, repr(exc))
+                errors.minor("M660", "kernel", "emit", event, repr(exc))
 
     def notice(self, line: str, room_id: Optional[str] = None) -> None:
         """画面と CLI へのお知らせ。発言の失敗はどのルームのものか room_id を付ける（CLI がよそのルームの停止を数えない）。"""
@@ -265,7 +265,7 @@ class Kernel(RoomOps, CharOps, AttachOps, SpeakOps, MemorySyncOps, AutoOps, HubO
             hops = max(0, int(raw))
         except (TypeError, ValueError):
             # 手で書いた設定の max_hops が数でない（None・"abc" など）。落とさず既定の 4 で続ける
-            errors.minor("M280", "router", "a2a", room.room_id, f"bad_max_hops={raw!r}")
+            errors.minor("M680", "router", "a2a", room.room_id, f"bad_max_hops={raw!r}")
             hops = 4
         return bool(cfg.get("enabled", True)), hops
 
@@ -300,7 +300,7 @@ class Kernel(RoomOps, CharOps, AttachOps, SpeakOps, MemorySyncOps, AutoOps, HubO
         """ユーザー発言を受けて処理を始める。生成中なら止めてから先頭で処理する [B7]。"""
         room = self.rooms.get(room_id)
         if room is None:
-            raise errors.TTLError("F280", "router", "post", f"room_not_found:{room_id}")
+            raise errors.TTLError("F680", "router", "post", f"room_not_found:{room_id}")
         if kind in ("user", "action"):  # 頼んであったリマインダーは上限でも届ける
             self.check_daily_limit()
         lock = self._post_locks.setdefault(room_id, asyncio.Lock())
@@ -408,11 +408,11 @@ class Kernel(RoomOps, CharOps, AttachOps, SpeakOps, MemorySyncOps, AutoOps, HubO
         ext = payload.get("extension_id", "")
         etype = payload.get("type")
         if ext not in self.settings.get("extensions.enabled", []):
-            errors.minor("M260", "ext", "event", ext or "-", "extension_not_enabled")
+            errors.minor("M660", "ext", "event", ext or "-", "extension_not_enabled")
             return None
         if not self.ext.can_send(ext, str(etype)):
             # 宣言（extension.json の sends_events と capabilities: post_ext_event）が無い入力は受け取らない
-            errors.minor("M260", "ext", "event", ext, f"not_declared:{etype}")
+            errors.minor("M660", "ext", "event", ext, f"not_declared:{etype}")
             return None
         char = self.registry.resolve(str(payload.get("character_id", "")))
         if char is None:
@@ -435,7 +435,7 @@ class Kernel(RoomOps, CharOps, AttachOps, SpeakOps, MemorySyncOps, AutoOps, HubO
             return await self.post(room_id, f"（{where}{desc}）", kind="action", target=char.character_id)
         if etype == "voice_text":
             return await self.post(room_id, str(payload.get("text", "")))
-        errors.minor("M260", "ext", "event", ext, f"unknown_type:{etype}")
+        errors.minor("M660", "ext", "event", ext, f"unknown_type:{etype}")
         return None
 
     # ------------------------------------------------------------------ 処理本体
@@ -470,7 +470,7 @@ class Kernel(RoomOps, CharOps, AttachOps, SpeakOps, MemorySyncOps, AutoOps, HubO
                         break
                     if hops >= max_hops:
                         # 掛け合いを足すのをやめるだけ。ユーザーが話しかけた残りのメンバーは順番どおり話す
-                        errors.minor("M280", "router", "a2a", room.room_id, f"max_hops={max_hops}")
+                        errors.minor("M680", "router", "a2a", room.room_id, f"max_hops={max_hops}")
                         break
                     hops += 1
                     queue.append(nxt)
@@ -479,7 +479,7 @@ class Kernel(RoomOps, CharOps, AttachOps, SpeakOps, MemorySyncOps, AutoOps, HubO
             self.notice(exc.marker, room.room_id)
             return
         except Exception as exc:  # 想定外（ネット切れなど）でも黙って消さない。記録して画面に出す
-            err = errors.TTLError("F281", "router", "turn", f"{type(exc).__name__}:{str(exc)[:160]}")
+            err = errors.TTLError("F681", "router", "turn", f"{type(exc).__name__}:{str(exc)[:160]}")
             err.record()
             self.notice(err.marker, room.room_id)
             return
@@ -523,9 +523,9 @@ class Kernel(RoomOps, CharOps, AttachOps, SpeakOps, MemorySyncOps, AutoOps, HubO
                                session_header=lambda: memory.scratchpad_template(char, room_id),
                                semantic=self.semantic_for(char))
             if pipes.bookmark_hint.last_error_code:
-                errors.minor("M224", "pipes", "routes", char.character_id, "associative_routes.json")
+                errors.minor("M624", "pipes", "routes", char.character_id, "associative_routes.json")
             if pipes.bookmark_hint.fulltext_error_code:
-                errors.minor("M225", "pipes", "fulltext", char.character_id, "sqlite3 FTS5")
+                errors.minor("M625", "pipes", "fulltext", char.character_id, "sqlite3 FTS5")
             self.pipes[key] = pipes
         return pipes
 
@@ -662,7 +662,7 @@ class Kernel(RoomOps, CharOps, AttachOps, SpeakOps, MemorySyncOps, AutoOps, HubO
             from . import permissions
 
             if permissions.add(self.settings, str(spec.get("kind") or ""), str(spec.get("value") or "")):
-                errors.minor("M380", "tools", "always_allow", str(spec.get("kind")), str(spec.get("value"))[:120])
+                errors.minor("M780", "tools", "always_allow", str(spec.get("kind")), str(spec.get("value"))[:120])
                 self.emit("permissions.changed", {"kind": spec.get("kind"), "value": spec.get("value")})
         fut.set_result(bool(approved))
         return True

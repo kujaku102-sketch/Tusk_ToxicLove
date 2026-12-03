@@ -45,10 +45,10 @@ def validate_url(url: str, *, field_name: str = "endpoint") -> str:
     """http(s) 以外の危険なスキームや空 URL を弾く。"""
     raw = (url or "").strip()
     if not raw:
-        raise errors.TTLError("F203", "adapter.webhook", "config", f"{field_name}_missing")
+        raise errors.TTLError("F603", "adapter.webhook", "config", f"{field_name}_missing")
     parsed = urllib.parse.urlsplit(raw)
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
-        raise errors.TTLError("F203", "adapter.webhook", "config", f"invalid_{field_name}:{parsed.scheme or 'none'}")
+        raise errors.TTLError("F603", "adapter.webhook", "config", f"invalid_{field_name}:{parsed.scheme or 'none'}")
     return raw
 
 
@@ -86,7 +86,7 @@ def verify_signature(
 def _safe_detail(text: str) -> str:
     redacted, n = secret_guard.redact(text or "")
     if n:
-        errors.minor("M304", "adapter.webhook", "redact", "detail", f"redacted:{n}")
+        errors.minor("M704", "adapter.webhook", "redact", "detail", f"redacted:{n}")
     return redacted[:240]
 
 
@@ -94,11 +94,11 @@ def _resolve_secret(options: dict[str, Any]) -> Optional[str]:
     env_name = str(options.get("secret_env") or "").strip()
     if not env_name:
         if options.get("require_secret"):
-            raise errors.TTLError("F200", "adapter.webhook", "auth", "secret_env_not_configured")
+            raise errors.TTLError("F600", "adapter.webhook", "auth", "secret_env_not_configured")
         return None
     val = os.environ.get(env_name, "").strip()
     if not val:
-        raise errors.TTLError("F200", "adapter.webhook", "auth", f"{env_name}_not_set")
+        raise errors.TTLError("F600", "adapter.webhook", "auth", f"{env_name}_not_set")
     return val
 
 
@@ -144,7 +144,7 @@ def _http_json_sync(
         status = int(exc.code)
         body_text = exc.read().decode("utf-8", errors="replace") if exc.fp else str(exc)
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
-        raise errors.TTLError("F203", "adapter.webhook", "network", _safe_detail(repr(exc))) from exc
+        raise errors.TTLError("F603", "adapter.webhook", "network", _safe_detail(repr(exc))) from exc
 
     if not body_text.strip():
         return status, {}, body_text
@@ -242,14 +242,14 @@ class WebhookSession:
                 timeout=timeout or self.http_timeout_sec,
             )
             if status in (401, 403):
-                raise errors.TTLError("F200", "adapter.webhook", "auth", f"http_{status}:{_safe_detail(text)}")
+                raise errors.TTLError("F600", "adapter.webhook", "auth", f"http_{status}:{_safe_detail(text)}")
             if status in _RETRYABLE_STATUS and attempt < self.max_retries:
-                errors.minor("M200", "adapter.webhook", "retry", f"http_{status}", f"attempt={attempt + 1}")
+                errors.minor("M600", "adapter.webhook", "retry", f"http_{status}", f"attempt={attempt + 1}")
                 await asyncio.sleep(backoff)
                 backoff = min(backoff * 2, 4.0)
                 continue
             return status, data, text
-        raise errors.TTLError("F203", "adapter.webhook", "retry_exhausted", "retryable_http_failed")
+        raise errors.TTLError("F603", "adapter.webhook", "retry_exhausted", "retryable_http_failed")
 
     def _build_context(self) -> dict[str, Any]:
         ctx: dict[str, Any] = {"recent_history": list(self._history[-DEFAULT_RECENT_HISTORY:])}
@@ -273,7 +273,7 @@ class WebhookSession:
 
     async def _poll_job(self, job_id: str, request_id: str, deadline: float) -> dict[str, Any]:
         if not self.status_url:
-            raise errors.TTLError("F203", "adapter.webhook", "config", "status_url_required_for_async_job")
+            raise errors.TTLError("F603", "adapter.webhook", "config", "status_url_required_for_async_job")
         poll_url = _format_job_url(self.status_url, job_id, field_name="status_url")
         interval = self.poll_interval_sec
         self._active_job_id = job_id
@@ -285,7 +285,7 @@ class WebhookSession:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     await self._send_cancel(job_id)
-                    raise errors.TTLError("F203", "adapter.webhook", "timeout", f"job_timeout:{job_id}")
+                    raise errors.TTLError("F603", "adapter.webhook", "timeout", f"job_timeout:{job_id}")
                 await asyncio.sleep(min(interval, max(0.05, remaining)))
                 if self._cancelled:
                     await self._send_cancel(job_id)
@@ -297,16 +297,16 @@ class WebhookSession:
                     timeout=min(self.http_timeout_sec, max(1.0, deadline - time.monotonic())),
                 )
                 if status >= 400:
-                    raise errors.TTLError("F203", "adapter.webhook", "poll_http", f"http_{status}:{_safe_detail(raw)}")
+                    raise errors.TTLError("F603", "adapter.webhook", "poll_http", f"http_{status}:{_safe_detail(raw)}")
                 job_status = str(data.get("status") or "").lower()
                 if job_status in ("completed", "done", "succeeded"):
                     return data
                 if job_status == "cancelled":
-                    errors.minor("M281", "adapter.webhook", "cancelled", self.room_id or "-", job_id)
+                    errors.minor("M681", "adapter.webhook", "cancelled", self.room_id or "-", job_id)
                     return data
                 if job_status in ("failed", "error"):
                     err = _safe_detail(str(data.get("error") or raw))
-                    raise errors.TTLError("F203", "adapter.webhook", "job_failed", f"{job_id}:{err}")
+                    raise errors.TTLError("F603", "adapter.webhook", "job_failed", f"{job_id}:{err}")
                 interval = min(interval * 1.5, self.max_poll_interval_sec)
         finally:
             if self._active_job_id == job_id:
@@ -341,7 +341,7 @@ class WebhookSession:
         self._cancelled = False
         hop_count = int(self.spec.options.get("_hop_count") or 1)
         if hop_count > self.max_hops:
-            errors.minor("M280", "adapter.webhook", "hop_limit", self.character_id or "-", f"hop={hop_count}")
+            errors.minor("M680", "adapter.webhook", "hop_limit", self.character_id or "-", f"hop={hop_count}")
             yield Delta("done", reason="hop_limit")
             return
 
@@ -387,23 +387,23 @@ class WebhookSession:
             timeout=self.http_timeout_sec,
         )
         if status >= 400:
-            raise errors.TTLError("F203", "adapter.webhook", "http_error", f"http_{status}:{_safe_detail(raw)}")
+            raise errors.TTLError("F603", "adapter.webhook", "http_error", f"http_{status}:{_safe_detail(raw)}")
 
         job_status = str(data.get("status") or "").lower()
         job_id = str(data.get("job_id") or "").strip()
         is_async = status == 202 or job_status in ("queued", "running") or (self.mode == "async" and bool(job_id))
         if is_async:
             if self.mode == "sync":
-                raise errors.TTLError("F203", "adapter.webhook", "mode_mismatch", "received_async_in_sync_mode")
+                raise errors.TTLError("F603", "adapter.webhook", "mode_mismatch", "received_async_in_sync_mode")
             if not job_id:
-                raise errors.TTLError("F203", "adapter.webhook", "protocol", "async_response_missing_job_id")
+                raise errors.TTLError("F603", "adapter.webhook", "protocol", "async_response_missing_job_id")
             data = await self._poll_job(job_id, request_id, deadline)
             if str(data.get("status") or "").lower() == "cancelled":
                 yield Delta("done", reason="cancelled")
                 return
         elif job_status in ("failed", "error"):
             err = _safe_detail(str(data.get("error") or raw))
-            raise errors.TTLError("F203", "adapter.webhook", "remote_failed", err)
+            raise errors.TTLError("F603", "adapter.webhook", "remote_failed", err)
 
         reply = data.get("reply_text")
         if reply is None:
@@ -473,7 +473,7 @@ class WebhookSession:
     async def health_check(self) -> dict[str, Any]:
         """確認用の疎通チェック（health_url へ GET）。"""
         if not self.health_url:
-            raise errors.TTLError("F203", "adapter.webhook", "config", "health_url_missing")
+            raise errors.TTLError("F603", "adapter.webhook", "config", "health_url_missing")
         status, data, raw = await self._request(
             "GET",
             self.health_url,

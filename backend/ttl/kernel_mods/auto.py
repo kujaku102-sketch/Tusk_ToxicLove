@@ -140,7 +140,7 @@ class AutoOps:
             os_shown = await asyncio.to_thread(self.notifier.fired, r, now)
             note = f"（リマインダーの時間：{r.text}）"
             if late:
-                errors.minor("M320", "kernel", "reminder", r.reminder_id, f"late_sec={int(now - r.at)}")
+                errors.minor("M720", "kernel", "reminder", r.reminder_id, f"late_sec={int(now - r.at)}")
                 note = (f"（リマインダー：{r.text}。{r.at_text()} の予定だったけど、TTL が止まっていて遅れた"
                         + ("。時刻には OS の通知で知らせてある）" if os_shown else "）"))
             self.emit("reminder.fired", {"reminder_id": r.reminder_id, "room_id": r.room_id,
@@ -166,7 +166,7 @@ class AutoOps:
                     path = await distill.distill(self, char, rid, reason=reason)
                 except Exception as exc:
                     if not isinstance(exc, errors.TTLError):  # 想定外も蒸留の失敗として同じ扱いに
-                        exc = errors.TTLError("F221", "distill", "run", f"{type(exc).__name__}:{str(exc)[:160]}")
+                        exc = errors.TTLError("F621", "distill", "run", f"{type(exc).__name__}:{str(exc)[:160]}")
                     exc.record()
                     self.notice(exc.marker)
                     archived = self._archive_scratchpad(char, rid) if archive_on_fail else None
@@ -184,10 +184,10 @@ class AutoOps:
         try:
             path = memory.archive_scratchpad(char, room_id)
         except OSError as exc:
-            errors.minor("M227", "memory", "archive", f"{char.character_id}@{room_id}", str(exc))
+            errors.minor("M627", "memory", "archive", f"{char.character_id}@{room_id}", str(exc))
             return None
         if path is not None:
-            errors.minor("M226", "memory", "archive", f"{char.character_id}@{room_id}",
+            errors.minor("M626", "memory", "archive", f"{char.character_id}@{room_id}",
                          path.relative_to(char.root).as_posix())
             self.drop_pipes(char.character_id)  # turn 番号を数え直させる
         return path
@@ -203,18 +203,18 @@ class AutoOps:
         day = time.strftime("%Y-%m-%d")
         if self._limit_noted != day:
             self._limit_noted = day
-            errors.minor("M206", "kernel", what, "-", f"today={used} cap={cap}")
+            errors.minor("M606", "kernel", what, "-", f"today={used} cap={cap}")
             self.notice(f"今日のトークンが自動の上限（{cap:,}）を超えたので、Heartbeat と放置の蒸留を明日まで止める")
         return True
 
     def check_daily_limit(self) -> None:
-        """limits.daily_tokens（0 で無し）を超えていたら発言を受けない（F204）。"""
+        """limits.daily_tokens（0 で無し）を超えていたら発言を受けない（F604）。"""
         from .. import usage_log
 
         cap = int(self.settings.get("limits.daily_tokens", 0) or 0)
         used = usage_log.today_tokens()
         if cap and used >= cap:
-            raise errors.TTLError("F204", "router", "post", f"today={used} cap={cap}")
+            raise errors.TTLError("F604", "router", "post", f"today={used} cap={cap}")
 
     async def check_idle_distill(self, now: Optional[float] = None) -> list[str]:
         if self.auto_over_limit("distill_timer"):
@@ -245,7 +245,7 @@ class AutoOps:
                 continue
             if any(rid in self.runs for rid in memory.all_room_ids_with_buffer(char)):
                 continue
-            errors.minor("M220", "distill", "schedule", char.character_id, f"idle_hours={hours}")
+            errors.minor("M620", "distill", "schedule", char.character_id, f"idle_hours={hours}")
             if await self.run_distill(char, reason="idle"):
                 out.append(char.character_id)
         return out

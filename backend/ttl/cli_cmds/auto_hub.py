@@ -167,7 +167,7 @@ def cmd_reminder(args: argparse.Namespace) -> int:
         return run_scheduled(args.id or "")
     if args.action == "test":
         ok = notifier.test()
-        cli._out(f"出した（{notifier.backend.name}）" if ok else f"出せなかった（{notifier.backend.name}）。runtime/issues.log の M322")
+        cli._out(f"出した（{notifier.backend.name}）" if ok else f"出せなかった（{notifier.backend.name}）。runtime/issues.log の M722")
         return 0 if ok else 1
     if args.action == "list":
         items = store.list()

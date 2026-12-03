@@ -7,7 +7,7 @@
 * 塊の埋め込みは中身のハッシュごとに runtime/embeddings/<キャラ>/<モデル>.json に置いておき、
   変わった塊だけ作り直す（蒸留・remember の後も、増えた分しか API を叩かない）。
 * 作り直しは裏のスレッドで回す。まだできていない間は意味検索をとばして、辞書と全文検索だけで返す。
-* 発言 1 回につき埋め込み 1 回（短い発言・枠が埋まっている時は呼ばない）。失敗しても会話は止めない（M231）。
+* 発言 1 回につき埋め込み 1 回（短い発言・枠が埋まっている時は呼ばない）。失敗しても会話は止めない（M631）。
 
 埋め込みの出どころ：
 * gemini — gemini-embedding-001（GEMINI_API_KEY）。記憶の中身を Google に送る。
@@ -136,7 +136,7 @@ def make_embedder(cfg: dict | None, *, cache_dir: Path | None = None) -> tuple[E
 
     backend: auto（GEMINI_API_KEY があれば gemini、無くて fastembed が入っていれば local、どちらも無ければ off）
              / gemini / local / off
-    auto で何も無いのは選んでいないのと同じなのでコードは出さない。名指しで使えない時だけ M230。
+    auto で何も無いのは選んでいないのと同じなのでコードは出さない。名指しで使えない時だけ M630。
     """
     cfg = cfg or {}
     backend = str(cfg.get("backend") or "auto").lower()

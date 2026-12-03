@@ -23,7 +23,7 @@ INVALID_TOOL_RETRIES = 2  # 壊れた tool_use だけが返った時に、エラ
 
 def _check_key() -> None:
     if not os.environ.get("ANTHROPIC_API_KEY"):
-        raise errors.TTLError("F200", "adapter.anthropic", "auth", "ANTHROPIC_API_KEY_not_set")
+        raise errors.TTLError("F600", "adapter.anthropic", "auth", "ANTHROPIC_API_KEY_not_set")
 
 
 def _tool_defs(tools: list[ToolSpec]) -> list[dict[str, Any]]:
@@ -97,21 +97,21 @@ class AnthropicSession:
                 # ただし、もう文字を流した後なら出し直さない（同じ文が画面・声・履歴に二重に出る）。gemini と同じ
                 json_retries += 1
                 if produced or json_retries > JSON_RETRIES:
-                    raise errors.TTLError("F203", "adapter.anthropic", "stream", "tool_input_json_invalid")
+                    raise errors.TTLError("F603", "adapter.anthropic", "stream", "tool_input_json_invalid")
                 errors.minor("M021", "adapter.anthropic", "stream", self.spec.model, "tool_input_json_retry")
                 continue
             except anthropic.AuthenticationError as exc:
-                raise errors.TTLError("F200", "adapter.anthropic", "stream", "authentication_error") from exc
+                raise errors.TTLError("F600", "adapter.anthropic", "stream", "authentication_error") from exc
             except anthropic.NotFoundError as exc:
-                raise errors.TTLError("F202", "adapter.anthropic", "stream", f"model={self.spec.model}") from exc
+                raise errors.TTLError("F602", "adapter.anthropic", "stream", f"model={self.spec.model}") from exc
             except anthropic.RateLimitError as exc:
                 # SDK が既定で2回リトライ済み。それでもだめなら止める。
-                errors.minor("M200", "adapter.anthropic", "stream", self.spec.model, "rate_limited")
-                raise errors.TTLError("F203", "adapter.anthropic", "stream", "rate_limited") from exc
+                errors.minor("M600", "adapter.anthropic", "stream", self.spec.model, "rate_limited")
+                raise errors.TTLError("F603", "adapter.anthropic", "stream", "rate_limited") from exc
             except anthropic.APIStatusError as exc:
-                raise errors.TTLError("F203", "adapter.anthropic", "stream", f"http_{exc.status_code}") from exc
+                raise errors.TTLError("F603", "adapter.anthropic", "stream", f"http_{exc.status_code}") from exc
             except anthropic.APIConnectionError as exc:
-                raise errors.TTLError("F203", "adapter.anthropic", "stream", "connection_error") from exc
+                raise errors.TTLError("F603", "adapter.anthropic", "stream", "connection_error") from exc
 
         # 返ってきた content はそのまま履歴に積む（thinking ブロックも含めて手を付けない）
         self.messages.append({"role": "assistant", "content": final.content})
@@ -152,7 +152,7 @@ class AnthropicSession:
                 self._pending_invalid = []
                 if self.messages and self.messages[-1].get("role") == "assistant":
                     self.messages.pop()
-                raise errors.TTLError("F203", "adapter.anthropic", "tool_use", "tool_use_invalid_repeated")
+                raise errors.TTLError("F603", "adapter.anthropic", "tool_use", "tool_use_invalid_repeated")
             # 壊れた呼び出しだけなら、エラーを返して続きを書かせる
             self.messages.append({"role": "user", "content": self._result_blocks(self._pending_invalid)})
             self._pending_invalid = []

@@ -6,7 +6,7 @@
   /api/ext/event に入力を送れるのは、宣言の sends_events にその type があり、
   capabilities に post_ext_event がある拡張だけ（§2.2）。
 * モジュール型（kind: module）は entry の .py をカーネルに読み込み、整形の前・書き出しの前・
-  ルーム切替で呼ぶ（§2.3）。例外を出したらその拡張だけ止めて M260、発言は止めない。
+  ルーム切替で呼ぶ（§2.3）。例外を出したらその拡張だけ止めて M660、発言は止めない。
 """
 
 from __future__ import annotations
@@ -120,7 +120,7 @@ class ExtensionHost:
     def _fail(self, ext_id: str, step: str, exc: BaseException) -> None:
         self.modules.pop(ext_id, None)
         self.problems.setdefault(ext_id, []).append(f"{step}: {exc!r}")
-        errors.minor("M260", "ext", step, ext_id, repr(exc))
+        errors.minor("M660", "ext", step, ext_id, repr(exc))
 
     def list(self) -> list[dict[str, Any]]:
         out = []

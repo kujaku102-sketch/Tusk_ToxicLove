@@ -446,7 +446,7 @@ def gather_trend(feeds: list[str], seen: dict[str, list[str]],
         try:
             items = parse_feed(fetch(url))
         except Exception as exc:  # フィード1本が落ちても他は読む
-            errors.minor("M371", "neutral_hub", "feed", url[:80], f"{type(exc).__name__}:{str(exc)[:120]}")
+            errors.minor("M771", "neutral_hub", "feed", url[:80], f"{type(exc).__name__}:{str(exc)[:120]}")
             continue
         known = set(new_seen.get(url) or [])
         first = url not in new_seen
@@ -554,7 +554,7 @@ def gather_github(
         try:
             commits = runner(f"repos/{slug}/commits?per_page=5")
         except Exception as exc:
-            errors.minor("M371", "neutral_hub", "github", slug, f"{type(exc).__name__}:{str(exc)[:120]}")
+            errors.minor("M771", "neutral_hub", "github", slug, f"{type(exc).__name__}:{str(exc)[:120]}")
             continue
         if isinstance(commits, list) and commits:
             head_sha = str(commits[0].get("sha") or "")[:12]
@@ -636,7 +636,7 @@ async def gather_browser(
             # ユーザーがブラウザ操作中（hands_off）や閉じている時は邪魔せず静かに撤退
             if "触らないで" in msg or "hands_off" in msg or "開いてない" in msg or "closed" in msg:
                 break
-            errors.minor("M371", "neutral_hub", "browser", u[:80], msg[:140])
+            errors.minor("M771", "neutral_hub", "browser", u[:80], msg[:140])
             continue
         title = str(page.get("title") or item["label"] or u).strip()[:100]
         text = " ".join(str(page.get("text") or "").split())[:900]

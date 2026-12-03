@@ -1,4 +1,4 @@
-"""12/03 穴掘り監査の回帰テスト：蒸留 F221・かばねイベント永続化(PR#54)・Gemini思考(PR#60)・サバス401フォールバック・`/`分割。"""
+"""12/03 穴掘り監査の回帰テスト：蒸留 F621・かばねイベント永続化(PR#54)・Gemini思考(PR#60)・サバス401フォールバック・`/`分割。"""
 
 from __future__ import annotations
 
@@ -23,11 +23,11 @@ async def _aiter(items):
         yield x
 
 
-# ---------------------------------------------------------------- 1. 蒸留 F221 対策
+# ---------------------------------------------------------------- 1. 蒸留 F621 対策
 
 
 def test_distill_parse_json_repairs_unescaped_quotes_and_newlines() -> None:
-    """日記本文中に未エスケープのダブルクォートや生改行が混ざっても F221 にならず救済できる。"""
+    """日記本文中に未エスケープのダブルクォートや生改行が混ざっても F621 にならず救済できる。"""
     broken = (
         '{"diary": "## 12/03\\n彼が "また来る" と言った。\n少しだけ嬉しかった。", '
         '"current_focus": "# 今\\n静かに読書中", "affection_delta": 0.02}'
@@ -271,7 +271,7 @@ def test_live_session_updates_include_thoughts_when_corpus_log_toggled(kernel: K
 
 
 def test_sabbath_auto_falls_back_when_first_adapter_returns_f200(kernel: Kernel, monkeypatch) -> None:
-    """neutral_hub が auto のとき anthropic が F200(401) で落ちたら自動で次候補アダプタへフォールバックする。"""
+    """neutral_hub が auto のとき anthropic が F600(401) で落ちたら自動で次候補アダプタへフォールバックする。"""
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-invalid")
     monkeypatch.setenv("GEMINI_API_KEY", "gm-valid")
     kernel.settings.set("neutral_hub.adapter", "auto")
@@ -280,7 +280,7 @@ def test_sabbath_auto_falls_back_when_first_adapter_returns_f200(kernel: Kernel,
         id = "anthropic"
 
         def open_session(self, spec):
-            raise errors.TTLError("F200", "adapter.anthropic", "send", "http_401")
+            raise errors.TTLError("F600", "adapter.anthropic", "send", "http_401")
 
     class FakeGemini:
         adapter_id = "gemini"

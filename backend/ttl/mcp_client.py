@@ -3,7 +3,7 @@
 ユーザーデータ直下の mcp.json（Claude Desktop 等と同じ mcpServers 形式）を読み込み、
 外部 MCP サーバーが提供するツールを TTL の Toolbox へ動的登録する。
 * mcp.json が無ければ 0 コスト（何も起動しない）。
-* 個別サーバーの起動失敗やタイムアウトは M390 に記録するだけで、TTL 本体は止めない。
+* 個別サーバーの起動失敗やタイムアウトは M790 に記録するだけで、TTL 本体は止めない。
 * 実行権限は Toolbox の承認ゲート（既定 ask、mcp.allow_servers でサーバー単位の常時許可）に従う。
 """
 
@@ -33,7 +33,7 @@ def resolve_command(cmd: str, env: Optional[dict[str, str]] = None) -> str:
     """Windows で "npx" / "uvx" のような拡張子なしの名前を npx.cmd などの実パスに直す。
 
     CreateProcess は .exe しか補わないので、Claude Desktop の mcp.json をそのまま写すと npx が見つからない。
-    見つからなければそのまま返す（起動失敗は M390 に残る）。
+    見つからなければそのまま返す（起動失敗は M790 に残る）。
     """
     if os.name != "nt" or not cmd or os.path.dirname(cmd) or os.path.splitext(cmd)[1]:
         return cmd
@@ -102,7 +102,7 @@ class MCPServerClient:
             self.error = None
         except Exception as exc:
             self.error = f"{type(exc).__name__}: {exc}"[:180]
-            errors.minor("M390", "mcp", "start", self.name, self.error)
+            errors.minor("M790", "mcp", "start", self.name, self.error)
             await self.close()
 
     async def _send_line(self, obj: dict[str, Any]) -> None:
@@ -208,7 +208,7 @@ class MCPHost:
             raw = json.loads(self.config_path.read_text(encoding="utf-8"))
         except (OSError, ValueError) as exc:
             self.config_error = f"mcp.json を読めない: {exc}"
-            errors.minor("M390", "mcp", "config", self.config_path.name, self.config_error)
+            errors.minor("M790", "mcp", "config", self.config_path.name, self.config_error)
             return {}
         servers = raw.get("mcpServers") if isinstance(raw, dict) else None
         if not isinstance(servers, dict):

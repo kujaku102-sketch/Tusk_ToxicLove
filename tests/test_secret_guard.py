@@ -79,7 +79,7 @@ async def test_file_tools_refuse_secret_paths(tmp_path):
                        ("write_artifact", {"path": "secrets/k.txt", "content": "x"}),
                        ("open_in_artifact", {"path": ".env"}), ("view_image", {"path": "id.pem"})]:
         r = await _call(box, name, **args)
-        assert r.is_error and "F300" in r.content, (name, r.content)
+        assert r.is_error and "F700" in r.content, (name, r.content)
     assert (tmp_path / ".env").read_text(encoding="utf-8").startswith("GEMINI_API_KEY")
     assert not (tmp_path / "secrets").exists()
     listed = (await _call(box, "list_files", glob="**/*")).content
@@ -98,7 +98,7 @@ async def test_symlink_to_secret_is_refused(tmp_path):
     except OSError:
         pytest.skip("symlink not available")
     r = await _call(_box(tmp_path), "read_artifact", path="notes.txt")
-    assert r.is_error and "F300" in r.content
+    assert r.is_error and "F700" in r.content
 
 
 async def test_run_cmd_does_not_leak_env_key(tmp_path, monkeypatch):
@@ -116,7 +116,7 @@ async def test_result_redacts_key_value(tmp_path, monkeypatch):
     monkeypatch.setattr(errors, "_write", lambda line, echo: lines.append(line))
     r = await _call(_box(tmp_path), "read_artifact", path="leak.txt")
     assert FAKE_KEY not in r.content and secret_guard.REDACTED in r.content
-    assert any("M304" in ln for ln in lines) and not any(FAKE_KEY in ln for ln in lines)
+    assert any("M704" in ln for ln in lines) and not any(FAKE_KEY in ln for ln in lines)
 
 
 async def test_secret_command_asks_even_with_allow_all(tmp_path):
@@ -135,7 +135,7 @@ async def test_secret_command_asks_even_with_allow_all(tmp_path):
     # 秘密の場所を cwd にはできない
     (tmp_path / ".git").mkdir()
     r = await _call(_box(tmp_path, run_cmd_policy="allow_all"), "run_cmd", command="ls", cwd=".git")
-    assert r.is_error and "F300" in r.content
+    assert r.is_error and "F700" in r.content
 
 
 def test_default_policy_is_ask(tmp_path):

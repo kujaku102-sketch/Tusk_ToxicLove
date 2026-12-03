@@ -1,4 +1,4 @@
-"""Tusk_core 原則の検証：極小コア（modules.enabled = []）での完全隔離・動的着脱・M395 応答テスト。"""
+"""Tusk_core 原則の検証：極小コア（modules.enabled = []）での完全隔離・動的着脱・F795 応答テスト。"""
 
 from __future__ import annotations
 
@@ -92,7 +92,7 @@ async def test_minimal_core_exposes_only_core_memory_tools(paths):
 
 
 async def test_disabled_module_rpcs_return_m395_while_core_rpcs_work(paths):
-    """無効モジュールの RPC は M395 (module_disabled:<id>) を返し、コア RPC はそのまま動く。"""
+    """無効モジュールの RPC は F795 (module_disabled:<id>) を返し、コア RPC はそのまま動く。"""
     k = _make_minimal_kernel(paths, [])
 
     # コア RPC は動作する
@@ -102,7 +102,7 @@ async def test_disabled_module_rpcs_return_m395_while_core_rpcs_work(paths):
     assert len(mods) == 7
     assert all(not m["enabled"] and not m["loaded"] for m in mods)
 
-    # 7 モジュールすべての代表的な RPC が F395 で拒否される
+    # 7 モジュールすべての代表的な RPC が F795 で拒否される
     cases = [
         ("workspace.list", {}, "ide_workspace"),
         ("changes.list", {}, "ide_workspace"),
@@ -116,7 +116,7 @@ async def test_disabled_module_rpcs_return_m395_while_core_rpcs_work(paths):
     for cmd, args, owner in cases:
         with pytest.raises(errors.TTLError) as ei:
             await server.dispatch(k, cmd, args)
-        assert ei.value.code == "F395"
+        assert ei.value.code == "F795"
         assert f"module_disabled:{owner}" in ei.value.reason
 
 
@@ -132,13 +132,13 @@ async def test_dynamic_module_toggle_attaches_starts_and_detaches(paths):
         st = await server.dispatch(k, "hub.status", {})
         assert st["enabled"] is True
 
-        # neutral_hub を OFF に戻すとクロックが止まり RPC が F395 に戻る
+        # neutral_hub を OFF に戻すとクロックが止まり RPC が F795 に戻る
         await server.dispatch(k, "modules.set", {"module_id": "neutral_hub", "enabled": False})
         assert not k.modules.is_enabled("neutral_hub")
         assert k._sabbath_clock is None
         with pytest.raises(errors.TTLError) as ei:
             await server.dispatch(k, "hub.status", {})
-        assert ei.value.code == "F395"
+        assert ei.value.code == "F795"
 
         # ide_workspace を実行中に ON → OFF
         await server.dispatch(k, "modules.set", {"module_id": "ide_workspace", "enabled": True})
@@ -150,13 +150,13 @@ async def test_dynamic_module_toggle_attaches_starts_and_detaches(paths):
         assert k.changes is None and k.origins is None
         with pytest.raises(errors.TTLError) as ei2:
             await server.dispatch(k, "workspace.list", {})
-        assert ei2.value.code == "F395"
+        assert ei2.value.code == "F795"
     finally:
         await k.stop()
 
 
 def test_ws_browser_attach_returns_f395_when_browser_module_disabled(paths):
-    """browser_agent が無効のとき WebSocket の browser.attach は F395 を返して落ちない。"""
+    """browser_agent が無効のとき WebSocket の browser.attach は F795 を返して落ちない。"""
     k = _make_minimal_kernel(paths, [])
     app = server.create_app(k)
     with TestClient(app) as client, client.websocket_connect("/ws") as ws:
@@ -164,7 +164,7 @@ def test_ws_browser_attach_returns_f395_when_browser_module_disabled(paths):
         msg = ws.receive_json()
         assert msg["id"] == 1
         assert msg["ok"] is False
-        assert msg["error"] == "F395"
+        assert msg["error"] == "F795"
 
 
 def test_cli_module_list_on_off(paths, capsys):

@@ -1,7 +1,7 @@
 """API で使えるモデルの一覧（キャラの Chat / Work を選ぶ画面用）。
 
 * Gemini は google-genai の models.list（generateContent が使えるものだけ）、Claude は anthropic の models.list。
-* 取れなかった API は M350 を残して空の一覧と理由を返す（画面は今のモデルと手入力で選べる）。
+* 取れなかった API は M750 を残して空の一覧と理由を返す（画面は今のモデルと手入力で選べる）。
 * 取れた一覧は 10 分だけ覚えておく（refresh=True で取り直す）。
 """
 
@@ -87,7 +87,7 @@ def list_models(adapters: list[str], *, refresh: bool = False,
             _cache[a] = (now, res)  # 取れた時だけ覚える（キーを入れた直後に取り直せるように）
         except Exception as exc:  # キーが無い・通信できない・SDK が無い
             reason = str(exc)[:200] or type(exc).__name__
-            errors.minor("M350", "models", "list", a, reason)
+            errors.minor("M750", "models", "list", a, reason)
             res = {"models": [], "error": reason}
         out[a] = res
     return out

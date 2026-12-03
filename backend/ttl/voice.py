@@ -3,7 +3,7 @@
 画面が録った声（webm / ogg / wav など）は、文字にせず添付（kind: audio）として room.post に乗せ、
 声を聞けるモデル（Gemini）にそのまま渡す。ここにあるのは、その読み込みと、
 声を聞けないアダプタ（Claude）に渡す時だけ使う文字起こし（Gemini に聞かせて文字だけ返す）。
-キーは GEMINI_API_KEY だけ [A8]。失敗は M330。
+キーは GEMINI_API_KEY だけ [A8]。失敗は M730。
 """
 
 from __future__ import annotations
@@ -52,7 +52,7 @@ async def transcribe_bytes(raw: bytes, mime: str, model: str | None = None, clie
     if client is None:
         key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
         if not key:
-            errors.minor("M330", "voice", "transcribe", "-", "GEMINI_API_KEY_not_set")
+            errors.minor("M730", "voice", "transcribe", "-", "GEMINI_API_KEY_not_set")
             raise VoiceError("GEMINI_API_KEY が無い")
         from google import genai
 
@@ -64,7 +64,7 @@ async def transcribe_bytes(raw: bytes, mime: str, model: str | None = None, clie
             model=model or DEFAULT_MODEL,
             contents=[types.Part.from_bytes(data=raw, mime_type=plain_mime(mime)), PROMPT],
         )
-    except Exception as exc:  # SDK の例外の形はいろいろなので、まとめて M330
-        errors.minor("M330", "voice", "transcribe", model or DEFAULT_MODEL, repr(exc)[:300])
+    except Exception as exc:  # SDK の例外の形はいろいろなので、まとめて M730
+        errors.minor("M730", "voice", "transcribe", model or DEFAULT_MODEL, repr(exc)[:300])
         raise VoiceError(f"文字起こしに失敗: {exc}") from exc
     return (getattr(res, "text", None) or "").strip()

@@ -102,7 +102,7 @@ async def test_revert_one_file_and_too_big(kernel, paths):
     res = await dispatch(kernel, "changes.revert", {"turn_id": msg["turn_id"], "paths": ["small.txt"]})
     assert res["done"] == ["small.txt"]
     assert (paths.workspace / "other.txt").exists() and (paths.workspace / "big.txt").exists()
-    assert "M340" in paths.issue_log.read_text(encoding="utf-8")
+    assert "M740" in paths.issue_log.read_text(encoding="utf-8")
 
 
 async def test_prune_keeps_last_turns(kernel, paths):

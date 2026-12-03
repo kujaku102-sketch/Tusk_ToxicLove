@@ -226,7 +226,7 @@ def test_distribution_repo_rejected_at_use_time(tmp_path):
 
     with pytest.raises(errors.TTLError) as e:
         memtargets.sync_character(ud, c.root, api=fake, runtime=tmp_path / "rt")
-    assert e.value.code == "F223" and "distribution_repo" in e.value.reason
+    assert e.value.code == "F623" and "distribution_repo" in e.value.reason
     assert calls == []
     with pytest.raises(errors.TTLError):
         memtargets.sync_character(ud, c.root, api=fake, runtime=tmp_path / "rt",
@@ -383,7 +383,7 @@ def test_broken_local_character_json_is_handled(tmp_path):
     memtargets.set_persona_sync_config(ud, "c13", {"mode": "pull", "provider": "drive", "path": str(drive)})
     with pytest.raises(errors.TTLError) as e:
         memtargets.sync_persona(ud, c.root, runtime=tmp_path / "rt")
-    assert e.value.code == "F222" and "invalid_local_json" in e.value.reason
+    assert e.value.code == "F622" and "invalid_local_json" in e.value.reason
 
 
 def test_gdrive_sync_rejects_escaping_local_path_and_non_dict_state(tmp_path, monkeypatch):

@@ -1,4 +1,4 @@
-"""Google Drive ネイティブ記憶同期（gdrive_native.py）と M232 抑制のテスト。"""
+"""Google Drive ネイティブ記憶同期（gdrive_native.py）と M632 抑制のテスト。"""
 
 from __future__ import annotations
 
@@ -117,7 +117,7 @@ def test_external_gdrive_fallback_logs_m232_only_once(tmp_path: Path):
         r1 = memtargets.sync_character(user_data, char_root, target=target)
         r2 = memtargets.sync_character(user_data, char_root, target=target)
         assert r1["result"] == "external" and r2["result"] == "external"
-        lines = [ln for ln in log.read_text(encoding="utf-8").splitlines() if "code=M232" in ln]
+        lines = [ln for ln in log.read_text(encoding="utf-8").splitlines() if "code=M632" in ln]
         assert len(lines) == 1
     finally:
         errors.configure(None)

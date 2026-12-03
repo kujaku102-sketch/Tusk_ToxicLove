@@ -22,7 +22,7 @@
 
 - 既定は不可ではなく「毎回聞く」。答える画面が無い・断られた・時間切れなら F042。
 - 「今回だけ」はその発言の間だけ、そのフォルダを通す（同じフォルダのファイルを続けて読むたびに聞かない）。
-- 秘密の場所（`.env`・`.ssh` `.aws` `.gnupg` などのフォルダ丸ごと・鍵・TTL の設定と記憶の置き場）は聞く前に F300 で止める。
+- 秘密の場所（`.env`・`.ssh` `.aws` `.gnupg` などのフォルダ丸ごと・鍵・TTL の設定と記憶の置き場）は聞く前に F700 で止める。
 - 外のファイルは書き換えの控え（changes.py）を取らない（↶ で戻せない）。右の画面にも開かない（`read_artifact` で読む）。
 
 ## 開発者モード
@@ -31,10 +31,10 @@
 
 - コマンド・ブラウザ（`write_policy = deny` でも）・ワークスペースの外を聞かずに全部通す。
 - `browser_open` で localhost（手元の開発サーバー）も開ける。ttl-core 自身のポートと LAN・社内のアドレスは開かない。`write_policy = deny` も開発者モードが勝つ（白リストのサイトは deny に負ける）。
-- 秘密の場所だけはそのまま：ファイルは F300、秘密が出てくるコマンドは聞く。
+- 秘密の場所だけはそのまま：ファイルは F700、秘密が出てくるコマンドは聞く。
 
 ## 口
 
 - `approval.request` の payload に `always: {kind: program|site|folder, value}`（出せる時だけ）。`outside_path` は `op`（read/write/delete/move/run）と `path`。
-- `approval.respond {request_id, approved, always}`。always=true で白リストに足し、`permissions.changed` を出す（M380）。
+- `approval.respond {request_id, approved, always}`。always=true で白リストに足し、`permissions.changed` を出す（M780）。
 - CUI：`[y/N/a]`、a で常に許可。開発者モードは `ttl config set permissions.developer_mode true`。

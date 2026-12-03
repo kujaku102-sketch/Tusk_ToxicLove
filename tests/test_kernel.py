@@ -57,7 +57,7 @@ async def test_a2a_hops_are_capped(kernel, paths):
     await kernel.wait("dev")
     speakers = [m["speaker"] for m in kernel.rooms.history("dev")]
     assert speakers == ["user", "nanakiba_iroha", "claude", "nanakiba_iroha"]
-    assert "M280" in paths.issue_log.read_text(encoding="utf-8")
+    assert "M680" in paths.issue_log.read_text(encoding="utf-8")
 
 
 async def test_interrupt_cancels_and_keeps_partial(kernel, paths):
@@ -131,7 +131,7 @@ async def test_distill_failure_keeps_scratchpad(kernel, paths):
     await kernel.wait("dm:nanakiba_iroha")
     iroha = kernel.registry.get("nanakiba_iroha")
     assert "おやすみ" in memory.scratchpad_buffer(iroha, "dm:nanakiba_iroha")
-    assert "F221" in paths.issue_log.read_text(encoding="utf-8")
+    assert "F621" in paths.issue_log.read_text(encoding="utf-8")
 
 
 async def test_idle_distill_after_24h(kernel):
@@ -183,7 +183,7 @@ async def test_unknown_adapter_is_f201(kernel):
     kernel.reload()
     await kernel.post("dm:claude", "hi")
     await kernel.wait("dm:claude")
-    assert "F201" in kernel.paths.issue_log.read_text(encoding="utf-8")
+    assert "F601" in kernel.paths.issue_log.read_text(encoding="utf-8")
 
 
 def test_scratchpad_migrated_from_template(kernel):

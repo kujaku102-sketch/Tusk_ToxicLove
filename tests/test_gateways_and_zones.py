@@ -209,10 +209,10 @@ async def test_workspace_zones_isolated_per_room_and_secret_paths_denied(kernel,
     r_escape = await tb_default.run(ToolCall("c1", "read_artifact", {"path": str(ws_b / "spec.md")}))
     assert r_escape.is_error and "F042" in r_escape.content
 
-    # 作業部屋 B（Zone 2）からは spec.md を読めるが token.json は F300 で拒否される
+    # 作業部屋 B（Zone 2）からは spec.md を読めるが token.json は F700 で拒否される
     tb_b = Toolbox(ToolContext(character=char, room_id=room_b.room_id, workspace=kernel.workspace_for(kernel.rooms.get(room_b.room_id))))
     r_ok = await tb_b.run(ToolCall("c2", "read_artifact", {"path": "spec.md"}))
     assert not r_ok.is_error and "zone2-only" in r_ok.content
 
     r_secret = await tb_b.run(ToolCall("c3", "read_artifact", {"path": "token.json"}))
-    assert r_secret.is_error and "F300" in r_secret.content
+    assert r_secret.is_error and "F700" in r_secret.content

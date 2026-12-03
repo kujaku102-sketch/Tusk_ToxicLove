@@ -11,7 +11,7 @@ OFF のキャラは git を一切触らない（前と同じ、ファイルだ�
                            last_updated_iso が新しい方。id の付いた配列は id ごとに合わせる
   それ以外 / 片方で消した：残っている方（両方あれば手元）
 
-合流させたファイルは M228 で記録する。合流できない壊れ方（merge 自体が始まらない）だけ F222。
+合流させたファイルは M628 で記録する。合流できない壊れ方（merge 自体が始まらない）だけ F622。
 
 両方の端末で変わっていたファイルは、合流のあとも「ぶつかり」として .git/ttl-conflicts.json に残す
 （端末ごと。履歴にも同期にも乗らない）。画面で 手元／向こう／合流のまま／手で直す を選ぶと、
@@ -88,7 +88,7 @@ def _out(r: subprocess.CompletedProcess) -> str:
 def _must(root: Path, git: GitRunner, step: str, *args: str) -> subprocess.CompletedProcess:
     r = git(root, *args)
     if r.returncode != 0:
-        raise errors.TTLError("F222", "memgit", step, f"git_{args[0]}:{_out(r)}")
+        raise errors.TTLError("F622", "memgit", step, f"git_{args[0]}:{_out(r)}")
     return r
 
 
@@ -131,7 +131,7 @@ def commit(char_root: Path, message: str, git: GitRunner = _git, *, skip_state_o
     if r.returncode != 0:
         if "nothing to commit" in (r.stdout + r.stderr):
             return False
-        raise errors.TTLError("F222", "memgit", "commit", f"git_commit:{_out(r)}")
+        raise errors.TTLError("F622", "memgit", "commit", f"git_commit:{_out(r)}")
     return True
 
 
@@ -186,7 +186,7 @@ def _merge_ref(char_root: Path, ref: str, git: GitRunner) -> list[str]:
     conflicted = [p for p in git(char_root, "diff", "--name-only", "--diff-filter=U", "-z").stdout.split("\0") if p]
     if not conflicted:  # ぶつかり以外の理由で merge が始まらなかった
         git(char_root, "merge", "--abort")
-        raise errors.TTLError("F222", "memgit", "merge", f"git_merge:{_out(r)}")
+        raise errors.TTLError("F622", "memgit", "merge", f"git_merge:{_out(r)}")
     try:
         for path in conflicted:
             _resolve(char_root, path, git)
@@ -195,7 +195,7 @@ def _merge_ref(char_root: Path, ref: str, git: GitRunner) -> list[str]:
     except Exception:
         git(char_root, "merge", "--abort")
         raise
-    errors.minor("M228", "memgit", "merge", char_root.name, "files=" + ",".join(conflicted))
+    errors.minor("M628", "memgit", "merge", char_root.name, "files=" + ",".join(conflicted))
     return conflicted
 
 
@@ -236,7 +236,7 @@ def merge_bytes(path: str, base: Optional[bytes], ours: bytes, theirs: bytes) ->
             # （手元が読めれば手元、手元が壊れていて向こうが読めれば向こう）。両方で変わったファイルは
             # 合流のあと _record がぶつかりとして残すので、画面で選び直せる
             keep = ours if _json_ok(o) or not _json_ok(t) else theirs
-            errors.minor("M228", "memgit", "merge", path,
+            errors.minor("M628", "memgit", "merge", path,
                          "broken_json:kept_" + ("ours" if keep is ours else "theirs"))
             return keep
     return union_text(b, o, t).encode("utf-8")

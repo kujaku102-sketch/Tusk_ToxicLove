@@ -339,7 +339,7 @@ async def test_kernel_missing_and_repaired_meta_are_logged(kernel, paths):
     await _say(kernel, "タグ無しで話しちゃった。ごめんね！")
     await _say(kernel, LEAK_CASES["no_close"])
     log = paths.issue_log.read_text(encoding="utf-8")
-    assert "M242" in log and "M243" in log and "no_close" in log
+    assert "M642" in log and "M643" in log and "no_close" in log
 
 
 async def test_kernel_private_core_records_t13(kernel, paths):

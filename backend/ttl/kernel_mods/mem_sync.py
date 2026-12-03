@@ -35,7 +35,7 @@ class MemorySyncOps:
         if not memgit.available():
             if not self._git_missing_noted:
                 self._git_missing_noted = True
-                errors.minor("M229", "memgit", "check", char.character_id, "git_not_installed")
+                errors.minor("M629", "memgit", "check", char.character_id, "git_not_installed")
             return False
         return True
 
@@ -137,7 +137,7 @@ class MemorySyncOps:
             return res
 
     async def memory_sync_all(self) -> dict[str, Any]:
-        """送り先のあるキャラとグループを全部。1件こけても残りは続けて、最後に F222。"""
+        """送り先のあるキャラとグループを全部。1件こけても残りは続けて、最後に F622。"""
         from .. import memtargets
 
         data = memtargets.load_config(self.paths.user_data)
@@ -153,7 +153,7 @@ class MemorySyncOps:
             except (errors.TTLError, ValueError) as exc:
                 failed.append(f"{key}:{getattr(exc, 'reason', exc)}")
         if failed:
-            raise errors.TTLError("F222", "memtargets", "sync", ";".join(failed)[:300])
+            raise errors.TTLError("F622", "memtargets", "sync", ";".join(failed)[:300])
         return out
 
     # ------------------------------------------------------------------ 取り込み（起動時・文脈を組む前・見回り）
@@ -185,7 +185,7 @@ class MemorySyncOps:
         try:
             return await asyncio.wait_for(asyncio.shield(task), timeout=wait)
         except asyncio.TimeoutError:
-            errors.minor("M233", "memtargets", "pull", char_id, f"slow>{wait}s")
+            errors.minor("M633", "memtargets", "pull", char_id, f"slow>{wait}s")
             return None
 
     async def _memory_pull_one(self, char_id: str) -> Optional[dict[str, Any]]:

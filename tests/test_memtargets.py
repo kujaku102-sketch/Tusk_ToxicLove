@@ -161,7 +161,7 @@ def test_public_and_distribution_repos_are_refused(tmp_path):
     c = make_char(tmp_path)
     with pytest.raises(errors.TTLError) as e:
         memtargets.sync_character(tmp_path, c, api=FakeGitHub(private=False), target=GH)
-    assert e.value.code == "F223" and "public" in e.value.reason
+    assert e.value.code == "F623" and "public" in e.value.reason
     with pytest.raises(errors.TTLError) as e:
         memtargets.set_target(tmp_path, "character", "x", {"provider": "github", "repo": "me/Tusk_ToxicLove"})
     assert "distribution_repo" in e.value.reason
@@ -225,7 +225,7 @@ def test_drive_folder_missing_is_f223(tmp_path):
     c = make_char(tmp_path)
     with pytest.raises(errors.TTLError) as e:
         memtargets.sync_character(tmp_path, c, target={"provider": "drive", "path": str(tmp_path.parent / "nope")})
-    assert e.value.code == "F223" and e.value.reason == "folder_missing"
+    assert e.value.code == "F623" and e.value.reason == "folder_missing"
 
 
 def test_same_length_conflict_keeps_local(tmp_path):

@@ -215,13 +215,13 @@ def args_inside(command: str, workspace: Path, roots: Any = ()) -> bool:
 
 
 def tool_path(workspace: Path, rel: str, extra_roots: Any = (), anywhere: bool = False) -> Path:
-    """AI のツールが触るパス。ワークスペース（と許可した外のフォルダ）の外は F042、中でも秘密の場所は F300。"""
+    """AI のツールが触るパス。ワークスペース（と許可した外のフォルダ）の外は F042、中でも秘密の場所は F700。"""
     target = safe_path(workspace, rel, extra_roots, anywhere)
     root = workspace.resolve()
     guarded = secret_guard.protected_hit(target)
     if guarded:
-        errors.minor("M303", "tools", "path", rel, "ttl_user_data")
-        raise ToolError(f"F300 secret_path_denied: TTL の設定と記憶の置き場は触らない（{rel}）")
+        errors.minor("M703", "tools", "path", rel, "ttl_user_data")
+        raise ToolError(f"F700 secret_path_denied: TTL の設定と記憶の置き場は触らない（{rel}）")
     if target == root or root in target.parents:
         hit = secret_guard.denied_reason(target.relative_to(root)) if target != root else None
     else:
@@ -231,8 +231,8 @@ def tool_path(workspace: Path, rel: str, extra_roots: Any = (), anywhere: bool =
             secret_guard.denied_reason(Path(*target.parts[1:])) if len(target.parts) > 1 else None
         )
     if hit:
-        errors.minor("M303", "tools", "path", rel, f"secret:{hit}")
-        raise ToolError(f"F300 secret_path_denied: 秘密の場所（{hit}）は読み書きしない（{rel}）")
+        errors.minor("M703", "tools", "path", rel, f"secret:{hit}")
+        raise ToolError(f"F700 secret_path_denied: 秘密の場所（{hit}）は読み書きしない（{rel}）")
     return target
 
 
@@ -482,7 +482,7 @@ class Toolbox:
         secret = secret_guard.command_mentions_secret(command)
         inside_ws = args_inside(command, self.ctx.workspace, self._roots())
         if secret:
-            errors.minor("M303", "tools", "run_cmd", command[:120], f"secret:{secret}")
+            errors.minor("M703", "tools", "run_cmd", command[:120], f"secret:{secret}")
         elif self.ctx.developer_mode or policy == "allow_all":
             return True
         elif self._in_allowlist(command) and inside_ws:
@@ -680,7 +680,7 @@ class Toolbox:
     def _redact(tool: str, text: str) -> str:
         text, n = secret_guard.redact(text)
         if n:
-            errors.minor("M304", "tools", tool, "result", f"redacted:{n}")
+            errors.minor("M704", "tools", tool, "result", f"redacted:{n}")
         return text
 
     # ---- 極小コアの記憶・呼び方ツール

@@ -29,7 +29,7 @@ def test_parse_github():
 def test_check_remote_refuses_public_and_distribution():
     with pytest.raises(errors.TTLError) as e:
         memsync.check_remote("https://github.com/me/mem.git", lambda u: "public")
-    assert e.value.code == "F223"
+    assert e.value.code == "F623"
     with pytest.raises(errors.TTLError):
         memsync.check_remote("https://github.com/me/Tusk_ToxicLove.git", lambda u: "private_or_missing")
     assert memsync.check_remote("https://github.com/me/mem.git", lambda u: "private_or_missing") == []
@@ -273,4 +273,4 @@ async def test_late_reminder_is_marked(kernel):
     await kernel.fire_due_reminders(now=r.at + 3600)
     await kernel.wait("dm:nanakiba_iroha")
     assert "遅れた" in kernel.rooms.history("dm:nanakiba_iroha")[-2]["text"]
-    assert "M320" in kernel.paths.issue_log.read_text(encoding="utf-8")
+    assert "M720" in kernel.paths.issue_log.read_text(encoding="utf-8")

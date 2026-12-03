@@ -169,7 +169,7 @@ def test_sync_failure_is_f222(tmp_path):
     git(c, "remote", "add", "origin", str(tmp_path / "nowhere.git"))
     with pytest.raises(errors.TTLError) as e:
         memsync.sync(tmp_path, "x")
-    assert e.value.code == "F222"
+    assert e.value.code == "F622"
 
 
 def test_legacy_root_remote_is_inherited(tmp_path):

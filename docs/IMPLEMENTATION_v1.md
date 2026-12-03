@@ -25,7 +25,7 @@ backend/ttl/
 │   ├── mem_sync.py  記憶の裏の git と同期先
 │   └── auto.py      自分から動くもの（Heartbeat・リマインダー・蒸留・トークンの上限）
 ├── server.py        127.0.0.1 の WebSocket(/ws) + REST
-├── guard.py         /ws と REST の門番（Host・Origin を見て別のサイトを断る、M261）
+├── guard.py         /ws と REST の門番（Host・Origin を見て別のサイトを断る、M661）
 ├── cli.py           ttl コマンド（Headless CUI）
 ├── surface.py       表面ログ（①整形 ②20文字分割 ③感情 ④JSONL書き出し）
 ├── rooms.py         ルーム定義と表示用の会話履歴
@@ -69,27 +69,27 @@ backend/ttl/
 
 * **記憶の GitHub 同期の初期設定（`ttl memory init`）**：`characters/` を git にして `.gitignore`（手元メモは入れない）を置き、push 先を繋ぐ。`--remote <URL>` は先に GitHub で Private のリポを作っておく形、`--create <名前>` は `gh` コマンドがあれば非公開リポを作って push までやる。キーなしで api.github.com を引いて、公開リポなら繋がない。配布物のリポ（`Tusk_ToxicLove`）も断る。確かめられない時（オフラインなど）は注意だけ出して進む。成功したら `memory.sync = github`。`ttl memory sync`（手動）／`status`／`off` もある。蒸留の Step 7 は `pull --rebase` してから push するようにした（別の PC で育った記憶を先に取り込む）。
 * **キャラ追加**：`ttl char new <id>` は足りない所（表示名・アダプタ・対話/作業モデル・別名・一人称・ユーザーの呼び方）をターミナルで聞いて、作ったら有効化まで。`-y` で聞かずに既定値、`--no-enable` で作るだけ。前は雛形に対話/作業モデルが入っていなくて動かなかったので、アダプタごとの既定値を入れた（gemini はいろはと同じ、anthropic は claude-opus-5-5）。`ttl char add <フォルダ>` は育成キットなどで作ったキャラフォルダをコピーして取り込む（元は触らない、旧レイアウトも直す）。API は `character.create` の引数を増やし、`character.import` を足した。
-* **`web_search` / `web_fetch`**：検索は各社の検索付きモデルに頼む形。`tools.web.search = auto` なら Gemini のキーがあれば Google 検索、無ければ Claude の web_search（`web_search_20260209`）。まとめと出典 URL をキャラに返す。`web_fetch` は http(s) だけ、ローカル・社内向けのアドレス（127.0.0.1 のカーネル自身の API を含む）は読まない（M300、リダイレクト先も確かめる）。HTML は本文のテキストにして `tools.web.fetch_max_chars`（既定2万字）で切る。`tools.web.enabled = false` で両方消える。
+* **`web_search` / `web_fetch`**：検索は各社の検索付きモデルに頼む形。`tools.web.search = auto` なら Gemini のキーがあれば Google 検索、無ければ Claude の web_search（`web_search_20260209`）。まとめと出典 URL をキャラに返す。`web_fetch` は http(s) だけ、ローカル・社内向けのアドレス（127.0.0.1 のカーネル自身の API を含む）は読まない（M700、リダイレクト先も確かめる）。HTML は本文のテキストにして `tools.web.fetch_max_chars`（既定2万字）で切る。`tools.web.enabled = false` で両方消える。
 * **`view_image`**：ワークスペース内の png / jpg / gif / webp（5MB まで）。Claude はツール結果の中に画像を入れ、Gemini は関数の答えの後ろに画像を付けて渡す。
-* **`set_reminder`**：`at` は「30分後」「+2h」「1時間半後」「21:00」「明日 8:00」「明日 午後3時半」「2026-11-20 09:30」を読む（PC の時刻）。ユーザーデータの `reminders.json` に貯めて、カーネルが動いている間（`ttl serve` か `ttl chat`）に20秒ごとに見回り、時刻が来たらそのキャラがそのルームで話しかける。止まっていた間に過ぎた分は次の起動で「遅れた」と言って話す（M320）。`ttl reminder list | cancel <id>`、API は `reminder.list` / `reminder.cancel`、イベントは `reminder.fired`。
+* **`set_reminder`**：`at` は「30分後」「+2h」「1時間半後」「21:00」「明日 8:00」「明日 午後3時半」「2026-11-20 09:30」を読む（PC の時刻）。ユーザーデータの `reminders.json` に貯めて、カーネルが動いている間（`ttl serve` か `ttl chat`）に20秒ごとに見回り、時刻が来たらそのキャラがそのルームで話しかける。止まっていた間に過ぎた分は次の起動で「遅れた」と言って話す（M720）。`ttl reminder list | cancel <id>`、API は `reminder.list` / `reminder.cancel`、イベントは `reminder.fired`。
 * **OS の通知**（`reminders.os_notify`、既定 ON）：頼まれた時に OS のスケジューラへ1件ずつ予約するので、TTL を閉じていても時刻に通知が出る。常駐方式にしなかったのは、自動起動の登録が要らず、再起動後や TTL を一度も開いていなくても OS が起こしてくれるから。
   * Windows：`schtasks /Create /XML` で1回きりのタスク `TuskToxicLove-reminder-<id>`（管理者不要）。時刻に `pythonw` が `runtime/reminder_notify.pyw` を起こしてトーストを出す（黒い窓は出ない）。スリープ・電源オフで逃した分は戻った時にすぐ出す（7日まで）。終わったタスクは Windows が消す。トーストは押すまで残り、再通知／閉じるのボタンつき。差出人名のために HKCU に AppUserModelId を書く。
   * Linux：`systemd-run --user` のタイマー → `notify-send`。macOS：予約はせず、TTL が動いている間だけ `osascript`。
-  * 予約から呼ばれる処理は通知を出すだけ（カーネルも LLM も立てない）。出したら `runtime/reminders_notified/<id>` に印を置き、次に TTL を開いた時にキャラがチャットで遅れて話しかける（M320）。TTL が動いている時は、カーネルが先に拾えば予約を外して自分で通知を出す（重ねない）。
+  * 予約から呼ばれる処理は通知を出すだけ（カーネルも LLM も立てない）。出したら `runtime/reminders_notified/<id>` に印を置き、次に TTL を開いた時にキャラがチャットで遅れて話しかける（M720）。TTL が動いている時は、カーネルが先に拾えば予約を外して自分で通知を出す（重ねない）。
   * 取り消し（`ttl reminder cancel`・`reminder.cancel`）で予約も外す。この機能の前に頼んだ分は、次にカーネルを起動した時に予約し直す。`ttl reminder list` の `OS` 列が予約済みの印。`ttl reminder test` で通知を今1回出せる。
-  * 予約できない時は M321（その分は TTL が動いている間だけ）、通知を出せない時は M322。
+  * 予約できない時は M721（その分は TTL が動いている間だけ）、通知を出せない時は M722。
 * 対話モデルにも全部のツールを出す（2026-11-19 後半から。違いはモデルの強さだけ）。
 
 ## Agent ループの切替（2026-11-19、たすこの追加設計メモ §1）
 
 * `/work` は雑談部屋・個チャ・グループでも、その発言だけ作業モデル＋全ツール。
 * 対話モデルのツールから web を外した（書き込み・コマンドは元から無い）。リマインダー・蒸留・呼び方・添付を読む read 系は残す。
-* ツールの往復に上限（`agent.max_steps.chat` 3 / `.work` 24）。前は上限に着くと最後のツール結果への返事を読まずに抜けて、返事が消えていた。今は上限後の呼び出しに「上限」と返して言葉で答えさせる（2回まで、M282）。
+* ツールの往復に上限（`agent.max_steps.chat` 3 / `.work` 24）。前は上限に着くと最後のツール結果への返事を読まずに抜けて、返事が消えていた。今は上限後の呼び出しに「上限」と返して言葉で答えさせる（2回まで、M682）。
 * `policy = ask` の時、読むだけのコマンドは聞かずに通す（`tools.run_cmd.read_only_auto`）。危ないコマンドの一覧で弾くのではなく、通していいものを決め打ちにしている（`;` `&&` `|` `>` `$()` などが入ったら聞く）。
 * ■（cancel）で run_cmd のコマンド自体も止める。前は待つのをやめるだけで、子プロセスは最後まで動いていた。POSIX はプロセスグループごと、Windows は `taskkill /T`。
 
 * **見直し（2026-11-19 後半、文豪）**：雑談と作業の違いはモデルの強さだけにした。対話モデルにも作業と同じツール（書き込み・コマンド・git・web・アーティファクト）を渡し、往復の上限もどちらも 24。雑談の初期文脈には「ツールは頼まれた時や必要な時だけ使う」と一言入れる。auto 部屋で書き込み・コマンドを使ったら作業モデルへ引き継ぐ動きはそのまま。確認ダイアログと ■ も変わらない。
-* **画像生成（`generate_image`）**：会話モデル（雑談でも作業でも、Gemini でも Claude でも）とは別に、Gemini の画像専用モデル（`tools.image.model`、既定 `gemini-3.1-flash-image`）をツールから呼ぶ。ワークスペースに保存して右の画面に開き、描いた画像はキャラにも返す。`source` に画像を渡すと描き直し。「〜描いて」「画像生成して」のような頼みは、対話モデルが口だけで断らないよう `generate_image` を必ず呼ばせる。GEMINI_API_KEY が無い・描けない時は M302。`tools.image.enabled = false` で消える。
+* **画像生成（`generate_image`）**：会話モデル（雑談でも作業でも、Gemini でも Claude でも）とは別に、Gemini の画像専用モデル（`tools.image.model`、既定 `gemini-3.1-flash-image`）をツールから呼ぶ。ワークスペースに保存して右の画面に開き、描いた画像はキャラにも返す。`source` に画像を渡すと描き直し。「〜描いて」「画像生成して」のような頼みは、対話モデルが口だけで断らないよう `generate_image` を必ず呼ばせる。GEMINI_API_KEY が無い・描けない時は M702。`tools.image.enabled = false` で消える。
 
 ## ToxicPipes（記憶パイプ）
 
@@ -148,10 +148,10 @@ cd src-tauri && cargo tauri dev         # 殻を起動（ttl-core も一緒に�
 * **ワークスペース複数**（01 §4）：`settings.json` の `workspaces`、`workspace.add` / `remove` / `roots`。ルームの `workspace` がそのルームの Tools と画面のファイル一覧に効く。
 * **表面ログの `room_change`**（05 §3）：画面が `room.focus` を送ると書く。
 * **添付**（07 §2.1）：`file`（場所だけ）と `image`（ワークスペースの画像か貼り付け、各社のアダプタへ画像として）。
-* **拡張機能**（06）：`extension.json` を確かめる。`/api/ext/event` は `sends_events` の宣言が要る。モジュール型（`on_raw_text` / `on_speech_chunk` / `on_room_change`）を読み込み、例外はその拡張だけ止める（M260）。
-* **Gemini の文脈キャッシュ**（02 §4.2）：ペルソナ・地雷・フォーカスを `cachedContents` に。作れない時は M202 で今までどおり。クラウドのこの環境ではキャッシュの口がプロキシで 404 になるので、実際に載るかは家の PC で確かめる。
+* **拡張機能**（06）：`extension.json` を確かめる。`/api/ext/event` は `sends_events` の宣言が要る。モジュール型（`on_raw_text` / `on_speech_chunk` / `on_room_change`）を読み込み、例外はその拡張だけ止める（M660）。
+* **Gemini の文脈キャッシュ**（02 §4.2）：ペルソナ・地雷・フォーカスを `cachedContents` に。作れない時は M602 で今までどおり。クラウドのこの環境ではキャッシュの口がプロキシで 404 になるので、実際に載るかは家の PC で確かめる。
   * 効いてるかは `ttl cache`（`-f` で流しっぱなし、`--clear` で消す）。記録は `runtime/cache.jsonl`。キャッシュの作成・使い回し・作れなかった理由と、応答ごとの「入力のうちキャッシュから読んだトークン数」（`usage_metadata.cached_content_token_count`）が出る。TTL が作った `cachedContents` に載った応答は「明示」、Gemini が勝手に効かせた分は「暗黙」。Claude も同じ行に `cache_read_input_tokens` を出す。
-* **🎤 の文字起こし**：`voice.transcribe`（Gemini、M330）。
+* **🎤 の文字起こし**：`voice.transcribe`（Gemini、M730）。
 * **トーク画面の保存**（09 §2）：`talk_screen.list` / `read` / `save`。
 * `character.disable`、`keys.status` / `keys.set`（値は返さない）、`extension.list` / `set`。
 * いろはの `state_simulation_rule.md` から「sorrow 上限 0.10」を外した（04 §5）。
@@ -186,7 +186,7 @@ Nanakiba-Tasko の `scripts/common/tasko_heartbeat.py`（退屈度の確率ダ�
 
 ## 溜まった全メモの退避（2026-11-19、TOXICPIPES_SPEC §4 Pipe 1 のローテーション）
 
-* **閾値を超えたらまず蒸留、できなければ退避**：全メモ（`sessions/<room_key>.md`）が500行か64KBを超えたら、そのターンの後に蒸留する（前と同じ）。キーが無い・落ちている・返事が壊れているなどで蒸留できなかった時は、未蒸留分を `sessions/archive/<room_key>/<日時>-NN.md` に `status: pending` で移して手元メモを空に戻す（M226）。手元メモが膨らみ続けて、毎ターン蒸留し直すのを止めるため。
+* **閾値を超えたらまず蒸留、できなければ退避**：全メモ（`sessions/<room_key>.md`）が500行か64KBを超えたら、そのターンの後に蒸留する（前と同じ）。キーが無い・落ちている・返事が壊れているなどで蒸留できなかった時は、未蒸留分を `sessions/archive/<room_key>/<日時>-NN.md` に `status: pending` で移して手元メモを空に戻す（M626）。手元メモが膨らみ続けて、毎ターン蒸留し直すのを止めるため。
 * **次の蒸留で古い順に拾う**：pending があれば、今の手元メモより先に1本ずつ蒸留して `status: distilled` にする。1本ずつなので、途中で失敗しても済んだ分は済んだまま（日記にも入ったまま）。クリップボードは最初に蒸留できた1本で昇格して空に戻す。放置24時間の蒸留チェックも pending だけのルームを拾う。
 * **生ログは残す**：蒸留し終えた手元メモも捨てずに `status: distilled` で退避に残す（「言った・言われた」を消さない）。要らなければ `ttl config set distill.keep_raw false`。
 * **会話はつながる**：退避した直後に作るセッションの初期文脈には、退避した最後の1本の末尾と、その場所が入る。前の話は `read_memory` で `focus_cache/sessions/archive/...` を読める。
@@ -252,9 +252,9 @@ Nanakiba-Tasko の `scripts/common/tasko_heartbeat.py`（退屈度の確率ダ�
 
 ## API キーと秘密ファイルを守る（2026-11-20）
 
-* **秘密の場所**（`secret_guard.py`）：AI が呼ぶツール（read / write / edit / open_in_artifact / view_image / generate_image / run_cmd の cwd / git_commit の paths）は、ワークスペースの中でも秘密の場所を触らない（F300、記録は M303）。並びは Tusk_core の `config/policy-profile.json` と同じ：`.git` `.env` `secrets` `credentials` `truststore` `__pycache__`（パスのどこかの部分）、`.pem` `.pfx` `.p12` `.key`（拡張子）、`token.json` `credentials.json` `developer.key.json` `id_rsa` `id_ed25519`（名前）。TTL では `.env.local` などの `.env.*` も足した（`.example` `.sample` `.template` `.dist` の見本は通す）。大文字小文字は見ない。`list_files` / `search_files` には出さない。GUI のエディタとユーザーの添付は対象外。
+* **秘密の場所**（`secret_guard.py`）：AI が呼ぶツール（read / write / edit / open_in_artifact / view_image / generate_image / run_cmd の cwd / git_commit の paths）は、ワークスペースの中でも秘密の場所を触らない（F700、記録は M703）。並びは Tusk_core の `config/policy-profile.json` と同じ：`.git` `.env` `secrets` `credentials` `truststore` `__pycache__`（パスのどこかの部分）、`.pem` `.pfx` `.p12` `.key`（拡張子）、`token.json` `credentials.json` `developer.key.json` `id_rsa` `id_ed25519`（名前）。TTL では `.env.local` などの `.env.*` も足した（`.example` `.sample` `.template` `.dist` の見本は通す）。大文字小文字は見ない。`list_files` / `search_files` には出さない。GUI のエディタとユーザーの添付は対象外。
 * **環境変数**：`run_cmd` の子プロセスには、名前を `_` で割った語に KEY・TOKEN・SECRET・PASSWORD・CREDENTIAL・AUTH などがある変数を渡さない（`GEMINI_API_KEY`、`GITHUB_TOKEN`、`AWS_SECRET_ACCESS_KEY` など。`SSH_AUTH_SOCK` は渡す）。渡したい名前は `tools.run_cmd.pass_env` に書く。
-* **伏せ字**：それでもツールの結果やエラー文にキーの値（8文字以上）が混ざったら `[伏せ字]` に置き換える（M304）。
+* **伏せ字**：それでもツールの結果やエラー文にキーの値（8文字以上）が混ざったら `[伏せ字]` に置き換える（M704）。
 * **`run_cmd` は既定で聞く**：`tools.run_cmd.policy` の既定を `allow_all` から `ask` にした。読むだけのコマンドは今までどおり聞かずに通す。前の版で保存した settings.json（schema 1）に `allow_all` が残っていたら、一度だけ `ask` に戻す（選び直せばそのまま）。秘密の場所が出てくるコマンド（`type .env`、`cat .git/config` など）は `allow_all` / allowlist でも聞き、聞けない時は断る。
 * シェルの中まで見張るわけではない（`ask` で人が見るのが最後の砦）。Windows のユーザー環境変数を `reg query` で直接読むようなコマンドは、確認の窓で断る。
 

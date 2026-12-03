@@ -53,7 +53,7 @@ def check_url(url: str, resolver: Resolver = _resolve) -> str:
         raise WebError("http:// か https:// の URL だけ読める")
     host = parts.hostname
     if host.lower() in ("localhost",) or host.lower().endswith((".localhost", ".local", ".internal")):
-        errors.minor("M300", "tools", "web_fetch", host, "local_host")
+        errors.minor("M700", "tools", "web_fetch", host, "local_host")
         raise WebError("ローカルのアドレスは読まない")
     try:
         ips = [host] if _is_ip(host) else resolver(host)
@@ -63,7 +63,7 @@ def check_url(url: str, resolver: Resolver = _resolve) -> str:
             return url.strip()
         raise WebError(f"ホストが見つからない: {host}") from exc
     if not ips or any(_blocked_ip(ip) for ip in ips):
-        errors.minor("M300", "tools", "web_fetch", host, "private_address")
+        errors.minor("M700", "tools", "web_fetch", host, "private_address")
         raise WebError("ローカル・社内向けのアドレスは読まない")
     return url.strip()
 
@@ -177,7 +177,7 @@ async def search(query: str, *, backend: str, model: Optional[str] = None) -> st
         raise WebError("調べることが空")
     chosen = pick_backend(backend)
     if chosen is None:
-        errors.minor("M301", "tools", "web_search", backend, "no_backend_key")
+        errors.minor("M701", "tools", "web_search", backend, "no_backend_key")
         raise WebError("検索に使える API キーが無い（Gemini か Claude のキーを ttl setup で入れて）")
     try:
         if chosen == "gemini":
@@ -186,7 +186,7 @@ async def search(query: str, *, backend: str, model: Optional[str] = None) -> st
     except WebError:
         raise
     except Exception as exc:  # 各社 SDK の例外はここでまとめて「検索できなかった」にする
-        errors.minor("M301", "tools", "web_search", chosen, repr(exc)[:200])
+        errors.minor("M701", "tools", "web_search", chosen, repr(exc)[:200])
         raise WebError(f"検索できなかった（{chosen}）: {type(exc).__name__}") from exc
 
 

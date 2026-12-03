@@ -74,7 +74,7 @@ async def _t_generate_image(
         raise ToolError("画像生成は設定で切ってある")
     key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
     if not key:
-        errors.minor("M302", "tools", "generate_image", tb.ctx.image_model, "no_gemini_key")
+        errors.minor("M702", "tools", "generate_image", tb.ctx.image_model, "no_gemini_key")
         raise ToolError("画像生成には GEMINI_API_KEY が要る（ttl setup で入れられる）")
     from google import genai
     from google.genai import types
@@ -98,7 +98,7 @@ async def _t_generate_image(
             model=tb.ctx.image_model, contents=contents, config=types.GenerateContentConfig(**cfg)
         )
     except Exception as exc:
-        errors.minor("M302", "tools", "generate_image", tb.ctx.image_model, repr(exc)[:200])
+        errors.minor("M702", "tools", "generate_image", tb.ctx.image_model, repr(exc)[:200])
         raise ToolError(f"描けなかった（{tb.ctx.image_model}）: {type(exc).__name__}")
     data, mime, note = None, "image/png", []
     for cand in resp.candidates or []:
@@ -109,7 +109,7 @@ async def _t_generate_image(
             elif getattr(part, "text", None):
                 note.append(part.text.strip())
     if not data:
-        errors.minor("M302", "tools", "generate_image", tb.ctx.image_model, "no_image_in_response")
+        errors.minor("M702", "tools", "generate_image", tb.ctx.image_model, "no_image_in_response")
         raise ToolError("画像が返ってこなかった" + (f"：{' '.join(note)[:200]}" if note else ""))
     ext = {"image/jpeg": ".jpg", "image/webp": ".webp"}.get(mime, ".png")
     if out.suffix.lower() != ext and not path:
@@ -134,7 +134,7 @@ class MediaWebModule:
             try:
                 text = await voice.transcribe(a["data"], a.get("mime", "audio/webm"), k.settings.get("voice.model"))
             except voice.VoiceError as exc:
-                raise ValueError(f"M330 {exc}") from None
+                raise ValueError(f"M730 {exc}") from None
             return {"text": text}
 
         return {"voice.transcribe": transcribe}

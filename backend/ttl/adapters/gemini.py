@@ -78,7 +78,7 @@ def _is_model_cache_unsupported_error(exc: BaseException) -> bool:
 def _api_key() -> str:
     key = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
     if not key:
-        raise errors.TTLError("F200", "adapter.gemini", "auth", "GEMINI_API_KEY_not_set")
+        raise errors.TTLError("F600", "adapter.gemini", "auth", "GEMINI_API_KEY_not_set")
     return key
 
 
@@ -224,7 +224,7 @@ class GeminiSession:
             self._use_cache = False
             if _is_model_cache_unsupported_error(exc):
                 _mark_cache_unsupported(self.spec.model, self._cache_caps_path)
-            errors.minor("M202", "adapter.gemini", "cache", self.spec.model, repr(exc)[:300])
+            errors.minor("M602", "adapter.gemini", "cache", self.spec.model, repr(exc)[:300])
             usage_log.record("fail", who=who, model=self.spec.model, reason=repr(exc)[:300])
             return None
         meta = getattr(cache, "usage_metadata", None)
@@ -476,25 +476,25 @@ class GeminiSession:
             except gerr.APIError as exc:
                 code = getattr(exc, "code", 0) or 0
                 if not produced and not self._thinking_disabled and _is_thinking_unsupported_error(exc):
-                    errors.minor("M202", "adapter.gemini", "thinking", self.spec.model, "unsupported_fallback")
+                    errors.minor("M602", "adapter.gemini", "thinking", self.spec.model, "unsupported_fallback")
                     self._thinking_disabled = True
                     continue
                 if self._cache_key and not produced and code in (400, 403, 404) and "cach" in str(exc).lower():
-                    errors.minor("M202", "adapter.gemini", "cache", self.spec.model, f"http_{code}_drop")
+                    errors.minor("M602", "adapter.gemini", "cache", self.spec.model, f"http_{code}_drop")
                     self._drop_cache(f"http_{code}")
                     continue
                 if code in (401, 403):
-                    raise errors.TTLError("F200", "adapter.gemini", "send", f"http_{code}") from exc
+                    raise errors.TTLError("F600", "adapter.gemini", "send", f"http_{code}") from exc
                 if code == 404:
-                    raise errors.TTLError("F202", "adapter.gemini", "send", f"model={self.spec.model}") from exc
+                    raise errors.TTLError("F602", "adapter.gemini", "send", f"model={self.spec.model}") from exc
                 retryable = code == 429 or code >= 500
                 if retryable and not produced and attempt < RETRIES:
                     attempt += 1
-                    errors.minor("M200" if code == 429 else "M021", "adapter.gemini", "send",
+                    errors.minor("M600" if code == 429 else "M021", "adapter.gemini", "send",
                                  self.spec.model, f"http_{code}_retry_{attempt}")
                     await asyncio.sleep(2 ** attempt)
                     continue
-                raise errors.TTLError("F203", "adapter.gemini", "send", f"http_{code}") from exc
+                raise errors.TTLError("F603", "adapter.gemini", "send", f"http_{code}") from exc
             except errors.TTLError:
                 raise
             except Exception as exc:
@@ -505,7 +505,7 @@ class GeminiSession:
                                  f"{type(exc).__name__}_retry_{attempt}")
                     await asyncio.sleep(2 ** attempt)
                     continue
-                raise errors.TTLError("F203", "adapter.gemini", "send",
+                raise errors.TTLError("F603", "adapter.gemini", "send",
                                       f"{type(exc).__name__}:{str(exc)[:120]}") from exc
 
     def _log_usage(self, usage: Any, forced: bool) -> None:
@@ -602,7 +602,7 @@ class GeminiAdapter:
 
     def open_session(self, spec: SessionSpec) -> GeminiSession:
         if not spec.model:
-            raise errors.TTLError("F202", "adapter.gemini", "open", "model_id_empty")
+            raise errors.TTLError("F602", "adapter.gemini", "open", "model_id_empty")
         return GeminiSession(self._get_client(), spec)
 
 

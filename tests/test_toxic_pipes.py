@@ -171,7 +171,7 @@ class TestToxicPipes(unittest.TestCase):
             self.assertFalse(r_abs["ok"])
             self.assertEqual(r_abs["code"], ERR_PATH_OUT_OF_SCOPE)
 
-            # 不在ファイル (M223)
+            # 不在ファイル (M623)
             r_missing = pipes.read_memory("long_term_memory/projects/nonexistent.md")
             self.assertFalse(r_missing["ok"])
             self.assertEqual(r_missing["code"], WARN_MEMORY_NOT_FOUND)

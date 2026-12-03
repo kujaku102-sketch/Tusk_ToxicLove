@@ -39,8 +39,8 @@ def test_openai_compat_sends_layer_a_persona():
     assert "PERSONA_A" in msgs[0]["content"] and "SNAP_B" in msgs[0]["content"]
 
 
-@pytest.mark.parametrize("status,code", [(404, "F202"), (401, "F200"), (403, "F200"), (429, "F203"),
-                                         (500, "F203"), (503, "F203")])
+@pytest.mark.parametrize("status,code", [(404, "F602"), (401, "F600"), (403, "F600"), (429, "F603"),
+                                         (500, "F603"), (503, "F603")])
 def test_openai_compat_http_error_codes(monkeypatch, status, code):
     from ttl.adapters import openai_compat
 
@@ -62,7 +62,7 @@ def test_openai_compat_network_error_is_provider_fatal(monkeypatch):
     monkeypatch.setattr(openai_compat.urllib.request, "urlopen", boom)
     with pytest.raises(errors.TTLError) as ei:
         openai_compat._stream_chat_sync("http://127.0.0.1:1/v1/chat/completions", "", {}, 1.0, [False])
-    assert ei.value.code == "F203"
+    assert ei.value.code == "F603"
 
 
 # ---------------------------------------------------------------- 7 / 25 anthropic
@@ -82,7 +82,7 @@ async def test_anthropic_invalid_tool_use_retries_are_capped():
 
     s = _anthropic(stream)
     _out, err = await _collect_until_error(s.send("x", TOOLS))
-    assert err.code == "F203"
+    assert err.code == "F603"
     assert n[0] == 3  # 1回目 + 出し直し2回まで
     # 答えの無い tool_use を履歴に残さない（次の送信が壊れない）
     assert s.messages[-1]["role"] == "user"
@@ -102,7 +102,7 @@ async def test_anthropic_json_error_after_text_does_not_retry():
         return FakeStream(["こんにちは"], final([SimpleNamespace(type="text", text="こんにちは")], "end_turn"))
 
     out, err = await _collect_until_error(_anthropic(stream).send("x", []))
-    assert err.code == "F203"
+    assert err.code == "F603"
     assert "".join(d.text for d in out if d.kind == "text") == "こんにちは"
     assert n[0] == 1
 

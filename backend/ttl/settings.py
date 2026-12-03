@@ -117,7 +117,7 @@ DEFAULTS: dict[str, Any] = {
             "syntax": {"preset": None, "colors": {}}},
     "server": {"host": "127.0.0.1", "port": 8765, "allowed_origins": [], "require_token": True},
     # 使いすぎの上限（1日のトークン数、0 で無し）。auto_daily_tokens を超えたら Heartbeat と放っておいた時の蒸留を止める。
-    # daily_tokens を超えたら発言も受けない（F204）。数えるのは会話の応答だけ（埋め込み・検索・画像は入らない）
+    # daily_tokens を超えたら発言も受けない（F604）。数えるのは会話の応答だけ（埋め込み・検索・画像は入らない）
     "limits": {"auto_daily_tokens": 1_000_000, "daily_tokens": 0},
 }
 

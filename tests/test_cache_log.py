@@ -111,7 +111,7 @@ def test_cli_cache_prints_summary_and_lines(paths, capsys):
 
 
 async def test_gemini_cache_disabled_and_persisted_unsupported_model(kernel, tmp_path):
-    """cache_disabled_models と 404 永続学習により、非対応モデルで M202 を繰り返さない。"""
+    """cache_disabled_models と 404 永続学習により、非対応モデルで M602 を繰り返さない。"""
     pytest.importorskip("google.genai")
     from ttl.adapters import SessionSpec, gemini
 

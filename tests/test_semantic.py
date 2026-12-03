@@ -190,7 +190,7 @@ def test_failures_do_not_stop_the_conversation(tmp_path):
     pipes = ToxicPipes(char_dir, semantic=idx)
     assert pipes.find_bookmark_hints("甘いもの好き？") == []
     assert pipes.find_bookmark_hints("甘いもの好き？") == []
-    assert issues == ["M231"]  # 落ちっぱなしの間は 1 回だけ
+    assert issues == ["M631"]  # 落ちっぱなしの間は 1 回だけ
     # 辞書は今までどおり
     assert [h.path for h in pipes.find_bookmark_hints("Aivisの話")] == ["long_term_memory/projects/voice.md"]
     emb.fail_query = False
@@ -207,7 +207,7 @@ def test_failures_do_not_stop_the_conversation(tmp_path):
     idx2 = SemanticIndex(char_dir, b, min_score=0.8, background=False, on_issue=lambda c, d: issues.append(c))
     assert idx2.search("甘いもの好き？") == []
     assert idx2.search("甘いもの好き？") == []
-    assert issues == ["M231"]
+    assert issues == ["M631"]
 
 
 def test_make_embedder_choice(monkeypatch):
@@ -216,9 +216,9 @@ def test_make_embedder_choice(monkeypatch):
     monkeypatch.setattr(sem, "fastembed_installed", lambda: False)
     assert make_embedder({"backend": "off"}) == (None, None, "off")
     assert make_embedder({"backend": "auto"}) == (None, None, "no_backend")
-    assert make_embedder({"backend": "gemini"})[1] == "M230"
-    assert make_embedder({"backend": "local"})[1] == "M230"
-    assert make_embedder({"backend": "nope"})[1] == "M230"
+    assert make_embedder({"backend": "gemini"})[1] == "M630"
+    assert make_embedder({"backend": "local"})[1] == "M630"
+    assert make_embedder({"backend": "nope"})[1] == "M630"
 
     monkeypatch.setattr(sem, "fastembed_installed", lambda: True)
     e, code, why = make_embedder({"backend": "auto"})

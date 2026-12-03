@@ -346,7 +346,7 @@ def test_persona_sync_local_folder_pull_bidirectional_and_conflict(paths, tmp_pa
 
 
 def test_distribution_repo_allows_pull_only_and_blocks_bidirectional_with_f223(paths):
-    """配布リポ Tusk_ToxicLove は pull のみ許可（characters/<cid> 自動設定）し、bidirectional は F223 で絶対拒否。"""
+    """配布リポ Tusk_ToxicLove は pull のみ許可（characters/<cid> 自動設定）し、bidirectional は F623 で絶対拒否。"""
     cid = "domeki_kabane"
     chars_mod.install_templates(paths.templates, paths.characters, ids=[cid])
     root = paths.characters / cid
@@ -354,14 +354,14 @@ def test_distribution_repo_allows_pull_only_and_blocks_bidirectional_with_f223(p
         f.relative_to(root).as_posix() for f in (root / "00_AGENT").glob("00_PERSONA_*.md")
     )
 
-    # bidirectional 設定は F223 で拒否
+    # bidirectional 設定は F623 で拒否
     with pytest.raises(errors.TTLError) as ei:
         memtargets.set_persona_sync_config(
             paths.user_data,
             cid,
             {"mode": "bidirectional", "provider": "github", "repo": "kujaku102-sketch/Tusk_ToxicLove"},
         )
-    assert ei.value.code == "F223"
+    assert ei.value.code == "F623"
     assert "distribution_repo_pull_only" in ei.value.reason
 
     # pull 設定は許可され、dir=characters/<cid>, allow_public=True が自動設定される
@@ -374,7 +374,7 @@ def test_distribution_repo_allows_pull_only_and_blocks_bidirectional_with_f223(p
     assert cfg["dir"] == f"characters/{cid}"
     assert cfg["allow_public"] is True
 
-    # mode_override="bidirectional" で実行しようとしても F223 で拒否
+    # mode_override="bidirectional" で実行しようとしても F623 で拒否
     gh = FakeGitHub(
         private=False,
         files={
@@ -383,7 +383,7 @@ def test_distribution_repo_allows_pull_only_and_blocks_bidirectional_with_f223(p
     )
     with pytest.raises(errors.TTLError) as ei2:
         memtargets.sync_persona(paths.user_data, root, api=gh, runtime=paths.runtime, mode_override="bidirectional")
-    assert ei2.value.code == "F223"
+    assert ei2.value.code == "F623"
 
     # pull は公開配布リポから安全に取り込める（一切 write 系 API を呼ばない）
     res = memtargets.sync_persona(paths.user_data, root, api=gh, runtime=paths.runtime)
@@ -417,7 +417,7 @@ async def test_startup_pull_runs_persona_pull_once(paths, tmp_path):
 
 
 async def test_persona_edit_works_in_minimal_core_while_sync_requires_memory_sync_module(paths):
-    """modules.enabled=[] でもペルソナ編集・診断・復元はコアで動き、外部同期だけ F395 になる。"""
+    """modules.enabled=[] でもペルソナ編集・診断・復元はコアで動き、外部同期だけ F795 になる。"""
     k = _make_kernel(paths, enabled_modules=[], ids=["nanakiba_iroha"])
     cid = "nanakiba_iroha"
 
@@ -430,11 +430,11 @@ async def test_persona_edit_works_in_minimal_core_while_sync_requires_memory_syn
     meta = await server.dispatch(k, "persona.meta_get", {"character_id": cid})
     assert meta["character_id"] == cid
 
-    # 外部同期 RPC は memory_sync 無効により F395 で拒否
+    # 外部同期 RPC は memory_sync 無効により F795 で拒否
     for cmd in ("persona.sync_config", "persona.sync"):
         with pytest.raises(errors.TTLError) as ei:
             await server.dispatch(k, cmd, {"character_id": cid})
-        assert ei.value.code == "F395"
+        assert ei.value.code == "F795"
         assert "module_disabled:memory_sync" in ei.value.reason
 
 

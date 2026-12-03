@@ -70,7 +70,7 @@ class AutonomyModule:
             try:
                 await asyncio.to_thread(kernel.reminders.schedule_missing)
             except Exception as exc:
-                errors.minor("M321", "kernel", "reminder_sync", "-", repr(exc))
+                errors.minor("M721", "kernel", "reminder_sync", "-", repr(exc))
         if self._task is None or self._task.done():
             self._task = asyncio.create_task(self._loop(kernel))
 

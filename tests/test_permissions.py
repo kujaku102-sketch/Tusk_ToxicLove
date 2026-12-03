@@ -110,7 +110,7 @@ async def test_secret_outside_is_never_asked(tmp_path):
     for dev in (False, True):
         r = await _call(_box(ws, developer_mode=dev, request_approval=_asker(True, log)),
                         "read_artifact", path=str(tmp_path / ".ssh" / "id_rsa"))
-        assert r.is_error and "F300" in r.content
+        assert r.is_error and "F700" in r.content
     assert not log
 
 
@@ -201,7 +201,7 @@ async def test_ssh_dir_and_deny_policy_and_bad_urls(tmp_path):
     for dev in (False, True):
         r = await _call(_box(ws, developer_mode=dev, request_approval=_asker(True, log)),
                         "read_artifact", path=str(tmp_path / ".ssh" / "config"))
-        assert r.is_error and "F300" in r.content
+        assert r.is_error and "F700" in r.content
     assert not log
     hub = BrowserHub()
     FakeHost(hub, {"inspect": BUTTON})

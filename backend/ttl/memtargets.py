@@ -22,7 +22,7 @@ TTL 全体で1つの送り先を持つのはやめた。キャラは自分の家
 前回そろえた版の印（runtime/memory_sync_base.json、端末ごと）と比べて、片方だけ変わっていればその側を採る。
 両方で変わっていた時（と、印がまだ無くて違う時）だけ合わせて（memmerge）、ぶつかり画面（memgit の記録）に載せる
   diary_log*.md → 見出しごとの和集合 / state.json → 新しい方＋累積の印は残す / *.jsonl → id ごとの和集合 /
-  *.json → キーの和集合（ぶつかったキーは手元）/ ほか → 長い方（同じ長さで中身が違えば手元を送る、M232）
+  *.json → キーの和集合（ぶつかったキーは手元）/ ほか → 長い方（同じ長さで中身が違えば手元を送る、M632）
 手元を書き換える前に .sync_backups/<日時>/ に控えを取る。
 """
 
@@ -45,7 +45,7 @@ CONFIG_NAME = "memory_sync.json"
 STATE_NAME = "memory_sync_state.json"  # runtime/ に置く、最後に同期した結果（画面に出すだけ）
 PROVIDERS = ("github", "drive", "gdrive")  # 本体が送れる種類（gdrive は token.json＋mappings がある時ネイティブ実行）
 EXTERNAL = ("gdrive",)  # token 不在などの環境では外部ツール（tools/memory_sync）へ委譲
-_EXTERNAL_NOTED: set[tuple[str, str]] = set()  # 外部委譲の M232 は1プロセスにつき1回だけ記録してノイズを防ぐ
+_EXTERNAL_NOTED: set[tuple[str, str]] = set()  # 外部委譲の M632 は1プロセスにつき1回だけ記録してノイズを防ぐ
 DISTRIBUTION_REPOS = {"tusk_toxiclove"}  # 配布物のリポ。ここに記憶を入れるのは絶対にだめ
 
 DEFAULT_INCLUDE_PREFIXES = ["long_term_memory/"]
@@ -62,11 +62,11 @@ GhRunner = Callable[..., Any]
 
 
 def _fail(step: str, reason: str) -> errors.TTLError:
-    return errors.TTLError("F223", "memtargets", step, reason)
+    return errors.TTLError("F623", "memtargets", step, reason)
 
 
 def _sync_fail(step: str, reason: str) -> errors.TTLError:
-    return errors.TTLError("F222", "memtargets", step, reason)
+    return errors.TTLError("F622", "memtargets", step, reason)
 
 
 # ---------------------------------------------------------------- 設定
@@ -129,7 +129,7 @@ def _reject_distribution(t: Optional[dict[str, Any]]) -> None:
 
 
 def get_target(user_data: Path, scope: str, key: str) -> Optional[dict[str, Any]]:
-    """記憶の送り先。配布リポを指していたら F223 を記録して「送り先なし」として扱う（記憶を送らない）。"""
+    """記憶の送り先。配布リポを指していたら F623 を記録して「送り先なし」として扱う（記憶を送らない）。"""
     t = _target_raw(user_data, scope, key)
     if distribution_repo(t):
         try:
@@ -149,7 +149,7 @@ def parse_repo(text: str) -> Optional[tuple[str, str]]:
 
 
 def normalize(target: dict[str, Any], user_data: Optional[Path] = None) -> dict[str, Any]:
-    """画面・CUI から来た送り先を、保存する形にそろえる。おかしければ F223。"""
+    """画面・CUI から来た送り先を、保存する形にそろえる。おかしければ F623。"""
     kind = str(target.get("provider") or target.get("kind") or "").lower()
     keep = {k: target[k] for k in ("include_prefixes", "include_files", "exclude_files", "dir") if k in target}
     if kind == "github":
@@ -562,7 +562,7 @@ def sync_files(local: dict[str, Path], store: Any, *, ok: Callable[[str], bool],
                     merged, decided = merge_file(rel, lt, rt)
                     if not decided:  # 決められない：手元を残して送る。向こうの版はぶつかりに残る
                         kept.append(rel)
-                        errors.minor("M232", "memtargets", "merge", who, f"kept_local:{rel}")
+                        errors.minor("M632", "memtargets", "merge", who, f"kept_local:{rel}")
                     conflicts.append({"path": rel, "ours": lt, "theirs": rt, "merged": merged,
                                       "how": _how(rel), "first": b is None})
             if (lb is None or _norm(merged) != _norm(lt)) and lp is not None:
@@ -650,7 +650,7 @@ def _note_external_once(target_key: str, provider: str) -> None:
     k = (target_key, provider)
     if k not in _EXTERNAL_NOTED:
         _EXTERNAL_NOTED.add(k)
-        errors.minor("M232", "memtargets", "sync", target_key, f"external:{provider}")
+        errors.minor("M632", "memtargets", "sync", target_key, f"external:{provider}")
 
 
 def sync_character(user_data: Path, char_root: Path, *, api: GhRunner = gh_api,
@@ -660,7 +660,7 @@ def sync_character(user_data: Path, char_root: Path, *, api: GhRunner = gh_api,
     t = target or _target_raw(user_data, "character", cid)
     if not t:
         return {"result": "local"}
-    _reject_distribution(t)  # F223：配布リポへは記憶を送らない（手書きの設定・直接渡された target も）
+    _reject_distribution(t)  # F623：配布リポへは記憶を送らない（手書きの設定・直接渡された target も）
     if t.get("provider") == "gdrive":
         from . import gdrive_native
 
@@ -871,7 +871,7 @@ def _persona_effective_target(user_data: Path, cid: str, cfg: dict[str, Any]) ->
 
 
 def _local_meta(text: str, rel: str) -> dict[str, Any]:
-    """手元の character.json を読む。壊れていたらトレースバックではなく F222 で止める（手元は書き換えない）。"""
+    """手元の character.json を読む。壊れていたらトレースバックではなく F622 で止める（手元は書き換えない）。"""
     try:
         obj = json.loads(text)
     except ValueError:
@@ -907,7 +907,7 @@ def sync_persona(
     """キャラのペルソナ定義（00_AGENT / 10_SOURCE / 20_INTERPRETATION / ルール / character.json 人格部分）を安全同期する。
 
     * mode=pull: 外部の変更だけをローカルへ取り込む（配布リポ Tusk_ToxicLove からの読み取りも可）。
-    * mode=bidirectional: 双方向同期（配布リポへの書き込みは F223 で絶対拒否）。
+    * mode=bidirectional: 双方向同期（配布リポへの書き込みは F623 で絶対拒否）。
     * 衝突時：記憶同期の「長い方優先」は使わず、手元を保護しつつぶつかり画面（memgit）へ登録する。
     """
     from . import persona_ops
@@ -1012,7 +1012,7 @@ def sync_persona(
                         new_base[rel] = lh or ""
                 else:
                     conflicts.append({"path": rel, "ours": lt, "theirs": rt_text, "merged": lt, "how": "persona", "first": b is None})
-                    errors.minor("M232", "memtargets", "persona_conflict", cid, rel)
+                    errors.minor("M632", "memtargets", "persona_conflict", cid, rel)
                 continue
 
             # 通常ペルソナテキストファイル（.md / .txt / .json）
@@ -1053,7 +1053,7 @@ def sync_persona(
                         "path": rel, "ours": lt, "theirs": rt_text, "merged": lt,
                         "how": "persona", "first": b is None,
                     })
-                    errors.minor("M232", "memtargets", "persona_conflict", cid, rel)
+                    errors.minor("M632", "memtargets", "persona_conflict", cid, rel)
 
         try:
             if pushed:

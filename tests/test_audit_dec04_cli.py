@@ -15,7 +15,7 @@ def _lines(capsys):
 def test_remote_rpc_refusal_prints_kernel_marker(paths, monkeypatch, capsys):
     from ttl import cli
 
-    marker = "[TUSK_FORCE_STOP] code=F221 program_id=TTL run_id=x component=distill step=run reason=boom"
+    marker = "[TUSK_FORCE_STOP] code=F621 program_id=TTL run_id=x component=distill step=run reason=boom"
 
     def boom(*a, **k):
         raise RuntimeError(marker)
@@ -121,7 +121,7 @@ def test_match_char_uses_aliases():
 def test_force_stop_notice_filtered_by_room():
     from ttl.cli_cmds.chat import _is_own_force_stop
 
-    stop = "[TUSK_FORCE_STOP] code=F281 program_id=TTL run_id=x component=router step=turn reason=x"
+    stop = "[TUSK_FORCE_STOP] code=F681 program_id=TTL run_id=x component=router step=turn reason=x"
     assert _is_own_force_stop({"line": stop, "room_id": "dm:a"}, "dm:a", False)
     assert not _is_own_force_stop({"line": stop, "room_id": "dm:b"}, "dm:a", True)
     assert _is_own_force_stop({"line": stop}, "dm:a", True)
@@ -241,7 +241,7 @@ def test_distill_unknown_char_is_input_warning(paths, capsys):
     assert cli.main(["distill", "--char", "no_such_char"]) == 1
     last = _lines(capsys)[-1]
     assert last.startswith("[TUSK_MINOR_ISSUE] code=M040 ") and "target=no_such_char" in last
-    assert "F220" not in last
+    assert "F620" not in last
 
 
 def test_minor_line_validates_code():
@@ -249,7 +249,7 @@ def test_minor_line_validates_code():
 
     assert " code=M040 " in errors.minor_line("M040", "c", "s", "t", "d")
     assert " code=M000 " in errors.minor_line("M999", "c", "s", "t", "d")
-    assert " code=M000 " in errors.minor_line("F200", "c", "s", "t", "d")
+    assert " code=M000 " in errors.minor_line("F600", "c", "s", "t", "d")
 
 
 def test_kit_default_goes_to_workspace_not_cwd(paths, monkeypatch, tmp_path, capsys):

@@ -1,7 +1,7 @@
 """蒸留（docs/spec/04 §3）。オンデマンドモジュール：呼ばれた時だけ読み込む [A4]。
 
 distillation_rule.md の5ステップ ＋ 表面ログを切る ＋ 裏の git に commit ＋（github 設定なら）push。
-途中で失敗したら F221 で止め、手元メモは消さない（Step 5 より前で止まれば再実行できる）。
+途中で失敗したら F621 で止め、手元メモは消さない（Step 5 より前で止まれば再実行できる）。
 """
 
 from __future__ import annotations
@@ -193,9 +193,9 @@ async def _generate(kernel: Any, char: Character, room_id: str, buffer: str, cli
             raw2 = await one_shot(adapter, spec, retry_prompt)
             return _parse_json(raw2)
     except errors.TTLError as exc:
-        raise errors.TTLError("F221", "distill", "generate", f"{exc.code}:{exc.reason}") from exc
+        raise errors.TTLError("F621", "distill", "generate", f"{exc.code}:{exc.reason}") from exc
     except (ValueError, json.JSONDecodeError) as exc:
-        raise errors.TTLError("F221", "distill", "parse", str(exc)) from exc
+        raise errors.TTLError("F621", "distill", "parse", str(exc)) from exc
 
 
 def _write(char: Character, room_id: str, data: dict[str, Any]) -> Path:
@@ -236,11 +236,11 @@ async def distill(kernel: Any, char: Character, room_id: str, *, reason: str = "
                     distill_aff_delta += _parse_affection_delta(data)
                     clips = _promote_clips(char, clips)
                 except OSError as exc:
-                    raise errors.TTLError("F221", "distill", "write", str(exc)) from exc
+                    raise errors.TTLError("F621", "distill", "write", str(exc)) from exc
             try:
                 memory.mark_archive_distilled(path, keep=keep_raw)
             except OSError as exc:
-                raise errors.TTLError("F221", "distill", "archive", str(exc)) from exc
+                raise errors.TTLError("F621", "distill", "archive", str(exc)) from exc
         # 読んだ時点の③を控えておき、片付けるのはそこまでだけにする（LLM を待つ間に足されたターンは③に残す）
         snapshot = memory.scratchpad_snapshot(char, room_id)
         buffer = memory.buffer_from_snapshot(snapshot)
@@ -259,7 +259,7 @@ async def distill(kernel: Any, char: Character, room_id: str, *, reason: str = "
                     memory.reset_scratchpad(char, room_id, keep_recent=keep_recent, upto=snapshot)
                 clips = _promote_clips(char, clips)
             except OSError as exc:
-                raise errors.TTLError("F221", "distill", "write", str(exc)) from exc
+                raise errors.TTLError("F621", "distill", "write", str(exc)) from exc
     except errors.TTLError as exc:
         if diary is None:
             raise
@@ -284,7 +284,7 @@ async def distill(kernel: Any, char: Character, room_id: str, *, reason: str = "
             aff_mod.follow_mode(state, aff_mod.levels(char.meta, tmpl))
         memory.save_state(char, state)
     except OSError as exc:
-        raise errors.TTLError("F221", "distill", "write", str(exc)) from exc
+        raise errors.TTLError("F621", "distill", "write", str(exc)) from exc
 
     # Step 6：表面ログを切る [E3]
     kernel.surface.cut()

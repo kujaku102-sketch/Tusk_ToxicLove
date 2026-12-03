@@ -29,7 +29,7 @@ PRESETS: dict[str, dict[str, str]] = {
 
 DEFAULT_CONTEXT_LIMIT = 128_000
 # ローカル（Ollama / LM Studio）の窓は既定で数千トークンしかない。黙って頭（人格）が切られないよう、
-# provider.options.context_limit が無ければ小さめに見て、7割判定・前判定（M203/M204）を効かせる。
+# provider.options.context_limit が無ければ小さめに見て、7割判定・前判定（M603/M604）を効かせる。
 # 窓を広げた時（Ollama の OLLAMA_CONTEXT_LENGTH / LM Studio のロード設定）は context_limit も合わせる。
 LOCAL_CONTEXT_LIMIT = 8_192
 DEFAULT_TIMEOUT_SEC = 180.0
@@ -249,11 +249,11 @@ def _stream_chat_sync(
             body_err = exc.read(400).decode("utf-8", errors="replace")
         except Exception:
             pass
-        # 認証は F200、モデルが無い（404）だけ F202。混雑（429）・サーバー側（5xx）・その他は F203（anthropic / gemini と同じ）
-        code = "F200" if exc.code in (401, 403) else "F202" if exc.code == 404 else "F203"
+        # 認証は F600、モデルが無い（404）だけ F602。混雑（429）・サーバー側（5xx）・その他は F603（anthropic / gemini と同じ）
+        code = "F600" if exc.code in (401, 403) else "F602" if exc.code == 404 else "F603"
         raise errors.TTLError(code, "adapter.openai_compat", f"http_{exc.code}", body_err[:180] or str(exc)) from exc
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
-        raise errors.TTLError("F203", "adapter.openai_compat", "network", str(exc)[:180]) from exc
+        raise errors.TTLError("F603", "adapter.openai_compat", "network", str(exc)[:180]) from exc
 
     calls = [
         ToolCall(call_id=v["id"], name=v["name"], args=_parse_args(v["arguments"]))
@@ -288,7 +288,7 @@ class OpenAICompatSession:
         self._cancel[0] = False
         base_url, api_key, key_env = resolve_config(self.spec.options)
         if key_env and not api_key and not _is_local_url(base_url):
-            raise errors.TTLError("F200", "adapter.openai_compat", "auth", f"{key_env}_not_set")
+            raise errors.TTLError("F600", "adapter.openai_compat", "auth", f"{key_env}_not_set")
         model = self.spec.model or "gpt-4o-mini"
         payload: dict[str, Any] = {
             "model": model,

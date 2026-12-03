@@ -61,7 +61,7 @@
 
 ## 6. エラーコード
 
-`M360` browser_unavailable / `M361` browser_op_failed / `M362` browser_write_refused（08_error_codes.md）。
+`M760` browser_unavailable / `M761` browser_op_failed / `M762` browser_write_refused（08_error_codes.md）。
 
 ## 7. まだ（次の段）
 

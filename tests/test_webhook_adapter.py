@@ -249,7 +249,7 @@ async def test_webhook_retry_auth_and_guards(webhook_server, monkeypatch):
     deltas = await _collect(sess.send("テスト", []))
     assert "".join(d.text for d in deltas if d.kind == "text") == "リトライ成功"
 
-    # 署名シークレット未設定は F200
+    # 署名シークレット未設定は F600
     monkeypatch.delenv("TTL_WEBHOOK_SECRET_MISSING", raising=False)
     with pytest.raises(errors.TTLError) as exc_info:
         adapter.open_session(
@@ -259,14 +259,14 @@ async def test_webhook_retry_auth_and_guards(webhook_server, monkeypatch):
                 options={"endpoint": f"{webhook_server.base_url}/v1/turn", "secret_env": "TTL_WEBHOOK_SECRET_MISSING"},
             )
         )
-    assert exc_info.value.code == "F200"
+    assert exc_info.value.code == "F600"
 
-    # 危険スキームは F203
+    # 危険スキームは F603
     with pytest.raises(errors.TTLError) as exc_url:
         adapter.open_session(SessionSpec(model="muse-chat", system_context="sys", options={"endpoint": "file:///etc/passwd"}))
-    assert exc_url.value.code == "F203"
+    assert exc_url.value.code == "F603"
 
-    # hop_count 超過は発信せず打ち切る（M280）
+    # hop_count 超過は発信せず打ち切る（M680）
     before = len(webhook_server.received_turns)
     hop_sess = adapter.open_session(
         SessionSpec(

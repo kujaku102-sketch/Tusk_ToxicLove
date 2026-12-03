@@ -65,7 +65,7 @@ async def _browser_ask(tb: Any, tool: str, info: dict[str, Any], text: Optional[
     if tb.ctx.browser_write_policy != "deny" and site_allowed(info.get("url"), tb.ctx.browser_allow_sites):
         return
     if tb.ctx.browser_write_policy == "deny" or tb.ctx.request_approval is None:
-        errors.minor("M362", "tools", tool, str(info.get("url", "-"))[:120], "write_denied_by_policy")
+        errors.minor("M762", "tools", tool, str(info.get("url", "-"))[:120], "write_denied_by_policy")
         raise ToolError("ブラウザで押す・入れるのは設定で止めてある（読むだけ）")
     payload: dict[str, Any] = {
         "tool": tool, "target": str(info.get("label") or "")[:200], "kind": info.get("kind"),
@@ -80,7 +80,7 @@ async def _browser_ask(tb: Any, tool: str, info: dict[str, Any], text: Optional[
     if site:
         payload["always"] = {"kind": "site", "value": site}
     if not await tb.ctx.request_approval(payload):
-        errors.minor("M362", "tools", tool, str(info.get("url", "-"))[:120], "user_declined")
+        errors.minor("M762", "tools", tool, str(info.get("url", "-"))[:120], "user_declined")
         raise ToolError("ユーザーが止めた（押していない・入れていない）")
 
 

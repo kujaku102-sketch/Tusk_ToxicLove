@@ -3,7 +3,7 @@
 ペルソナ更新やモデル切替のたびに、目視＋ログ掘りではなく定量で健全性を測る：
 - オフライン検査（既定・API コスト 0 円）：
   Layer A/B サイズ（文字数・推定トークン）、`<turn_meta>` 規約と旧タグ規約の重複チェック、
-  `character.json` / `state.json` 整合性、直近 `issues.log`・表面ログの `M242`/`M241` 集計。
+  `character.json` / `state.json` 整合性、直近 `issues.log`・表面ログの `M642`/`M641` 集計。
 - ライブ回帰（`--live`）：
   実メモ・`state.json` を一切汚さない隔離セッションで固定プロンプト群を流し、
   `<turn_meta>` 遵守率・崩れタグ・生タグ漏れ・応答長・吹き出し数を計測する。
@@ -45,11 +45,11 @@ class _DummyRoom:
 
 
 def _scan_recent_logs(paths: Paths, char_id: str, *, tail_issues: int = 500) -> dict[str, Any]:
-    counts = {"M242": 0, "M241": 0, "M202": 0, "M232": 0}
+    counts = {"M642": 0, "M641": 0, "M602": 0, "M632": 0}
     if paths.issue_log.is_file():
         lines = paths.issue_log.read_text(encoding="utf-8", errors="replace").splitlines()[-tail_issues:]
         for ln in lines:
-            if char_id not in ln and "code=M202" not in ln:
+            if char_id not in ln and "code=M602" not in ln:
                 continue
             for code in counts:
                 if f"code={code}" in ln:
@@ -68,7 +68,7 @@ def _scan_recent_logs(paths: Paths, char_id: str, *, tail_issues: int = 500) -> 
                 seen_turns.add(str(rec["turn_id"]))
         turns = len(seen_turns)
 
-    m242_rate = round(counts["M242"] / turns, 3) if turns > 0 else 0.0
+    m242_rate = round(counts["M642"] / turns, 3) if turns > 0 else 0.0
     return {"recent_turns": turns, "issues": counts, "m242_rate": m242_rate}
 
 
@@ -309,7 +309,7 @@ def format_report(rep: dict[str, Any]) -> str:
         f"  turn_meta: {'ON' if tm['enabled'] else 'OFF'} | rule_issues={tm['rule_issues'] or 'none'}",
         f"  state    : mode={st['current_mode'] or '-'} ({'ok' if st['mode_valid'] else 'INVALID'}) | modes={st['emotion_modes_count']} | affection={st['affection']}",
         f"  heartbeat: {'ON' if hb['enabled'] else 'OFF'} ({hb['preset']})",
-        f"  logs     : recent_turns={lg['recent_turns']} | M242={lg['issues']['M242']} ({lg['m242_rate']*100:.1f}%) | M241={lg['issues']['M241']} | M202={lg['issues']['M202']} | M232={lg['issues']['M232']}",
+        f"  logs     : recent_turns={lg['recent_turns']} | M642={lg['issues']['M642']} ({lg['m242_rate']*100:.1f}%) | M641={lg['issues']['M641']} | M602={lg['issues']['M602']} | M632={lg['issues']['M632']}",
     ]
     if rep.get("warnings"):
         lines.append(f"  warnings : {', '.join(rep['warnings'])}")
