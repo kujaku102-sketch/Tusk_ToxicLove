@@ -521,19 +521,37 @@ def build_kit(kernel: Any, kind: str, icons: Optional[dict[str, str]] = None) ->
 
 # ---------------------------------------------------------------- キャラ配布用 ZIP 書き出し（記憶抜き）
 
-_EXPORT_SKIP_DIRS = {".git", "__pycache__", "long_term_memory", "sessions", "90_ARCHIVE"}
-_EXPORT_SKIP_FILES = {
-    "session_scratchpad.md",
-    "current_focus.md",
-    "state.json",
-    "clipboard.md",
-    "spillover_log.md",
-    ".DS_Store",
-}
+# 配布 ZIP（記憶抜き）は「入れてよい物だけ」を並べる許可リスト。並べていない物（.sync_conflicts.json・
+# .sync_backups/・state.tmp・育った landmine.md / associative_routes.json・日記など）は入れない。
+_EXPORT_ALLOW_DIRS = ("00_AGENT", "10_SOURCE", "20_INTERPRETATION")
+_EXPORT_ALLOW_FILES = {"character.json", "ARCHITECTURE_MAP.md"}
+_EXPORT_RULE_RE = re.compile(r"^focus_cache/[^/]+_rule\.md$")  # distillation_rule.md・state_simulation_rule.md など
+_EXPORT_ALWAYS_SKIP_DIRS = {".git", "__pycache__"}
+
+
+def _export_never(rel: Path) -> bool:
+    """記憶の有無にかかわらず入れない物：. で始まる名前（どの階層でも）と *.tmp。"""
+    if any(part.startswith(".") for part in rel.parts):
+        return True
+    if set(rel.parts[:-1]) & _EXPORT_ALWAYS_SKIP_DIRS:
+        return True
+    return rel.name.lower().endswith(".tmp")
+
+
+def _export_allowed(rel: Path, icon_rel: Optional[str]) -> bool:
+    posix = rel.as_posix()
+    if rel.parts[0] in _EXPORT_ALLOW_DIRS and len(rel.parts) > 1:
+        return True
+    if posix in _EXPORT_ALLOW_FILES or _EXPORT_RULE_RE.match(posix):
+        return True
+    if icon_rel and posix == icon_rel:
+        return True
+    return len(rel.parts) == 1 and rel.stem == "icon" and rel.suffix.lower() in IMAGE_EXTS
 
 
 def export_character(char_root: Path, *, include_memory: bool = False) -> tuple[str, bytes]:
-    """キャラフォルダを配布用 ZIP にまとめる。既定（include_memory=False）では個人記憶・状態・パスを自動除外する。"""
+    """キャラフォルダを配布用 ZIP にまとめる。既定（include_memory=False）では許可リストにある物だけを入れ、
+    個人記憶・状態・パスは入れない（地雷・連想ルートは育つので、初期の雛形を入れる）。"""
     import io
     import zipfile
 
@@ -543,20 +561,21 @@ def export_character(char_root: Path, *, include_memory: bool = False) -> tuple[
         raise FileNotFoundError(f"character.json が無い: {root}")
     meta = json.loads(meta_path.read_text(encoding="utf-8"))
     cid = str(meta.get("character_id") or root.name)
+    icon = char_icon_file(root, meta)
+    try:
+        icon_rel = icon.resolve().relative_to(root).as_posix() if icon else None
+    except ValueError:
+        icon_rel = None
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         for p in sorted(root.rglob("*")):
             if not p.is_file():
                 continue
             rel = p.relative_to(root)
-            parts = set(rel.parts[:-1])
-            if ".git" in parts or "__pycache__" in parts:
+            if _export_never(rel):
                 continue
-            if not include_memory:
-                if parts & _EXPORT_SKIP_DIRS:
-                    continue
-                if rel.name in _EXPORT_SKIP_FILES:
-                    continue
+            if not include_memory and not _export_allowed(rel, icon_rel):
+                continue
             arc = f"{cid}/{rel.as_posix()}"
             if rel.as_posix() == "character.json" and not include_memory:
                 cleaned = dict(meta)
@@ -576,5 +595,9 @@ def export_character(char_root: Path, *, include_memory: bool = False) -> tuple[
             z.writestr(f"{cid}/focus_cache/state.json", json.dumps(clean_state, ensure_ascii=False, indent=2) + "\n")
             z.writestr(f"{cid}/focus_cache/current_focus.md", "# 現在のフォーカス\n\n（初期状態）\n")
             z.writestr(f"{cid}/long_term_memory/.keep", "")
+            z.writestr(f"{cid}/focus_cache/landmine.md",
+                       "# 地雷リスト\n\n- （言われたら傷つくこと・触れてはいけない話題を箇条書きで書く）\n")
+            z.writestr(f"{cid}/focus_cache/associative_routes.json", json.dumps(
+                {"schema_version": 1, "character_id": cid, "routes": []}, ensure_ascii=False, indent=2) + "\n")
     suffix = "full" if include_memory else "share"
     return f"{cid}-{suffix}.zip", buf.getvalue()

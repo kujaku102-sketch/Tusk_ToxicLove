@@ -119,6 +119,7 @@ class Snapshot:
     files: dict[str, tuple[int, int]] = field(default_factory=dict)  # rel -> (mtime_ns, size)
     content: dict[str, bytes] = field(default_factory=dict)
     partial: bool = False
+    truncated: bool = False  # 件数の上限で打ち切った（載っていないファイルが「無い」とは限らない）
 
 
 def snapshot(workspace: Path, *, max_files: int = 5000, max_bytes: int = 1024 * 1024) -> Snapshot:
@@ -139,6 +140,7 @@ def snapshot(workspace: Path, *, max_files: int = 5000, max_bytes: int = 1024 * 
                 continue
             if len(snap.files) >= max_files:
                 snap.partial = True
+                snap.truncated = True
                 return snap
             key = rel.as_posix()
             snap.files[key] = (st.st_mtime_ns, st.st_size)
@@ -291,7 +293,7 @@ class ChangeStore:
                 raise errors.TTLError("F340", "changes", "revert", f"控えが無い（{turn_id}）")
             ws = Path(rec["workspace"]).resolve()
             targets = [p for p in (paths or list(rec["files"])) if p in rec["files"] and not rec["files"][p].get("skipped")]
-            conflicts, plan = [], []
+            conflicts, plan, refused = [], [], []
             for rel in targets:
                 f = rec["files"][rel]
                 dst = (ws / rel).resolve()
@@ -305,14 +307,23 @@ class ChangeStore:
                     continue  # この時に戻していないファイル
                 if now_h == want:
                     continue  # もうその中身
+                if (not undo and want is None and _unproven_create(rec, f)):
+                    # 打ち切った見比べでは「新しく作った」と言い切れない。既存のファイルを消さないよう断る
+                    refused.append(rel)
+                    continue
                 if now_h != expect:
                     conflicts.append(rel)
                     if not force:
                         continue
                 plan.append((rel, dst, now, now_h, want))
+            if refused:
+                errors.minor("M341", "changes", "revert", turn_id, ("unproven:" + ",".join(refused))[:200])
             if conflicts and not force:
                 errors.minor("M341", "changes", "revert", turn_id, ",".join(conflicts)[:200])
-                return {"turn_id": turn_id, "done": [], "conflicts": conflicts}
+                out = {"turn_id": turn_id, "done": [], "conflicts": conflicts}
+                if refused:
+                    out["refused"] = refused
+                return out
             done = []
             for rel, dst, now, now_h, want in plan:
                 f = rec["files"][rel]
@@ -326,14 +337,27 @@ class ChangeStore:
                     if data is None:
                         raise errors.TTLError("F340", "changes", "revert", f"控えの中身が無い（{rel}）")
                     dst.parent.mkdir(parents=True, exist_ok=True)
-                    dst.write_bytes(data)
+                    tmp = dst.with_name(dst.name + ".ttl-revert.tmp")
+                    tmp.write_bytes(data)
+                    os.replace(tmp, dst)
                 if undo:
                     f.pop("undo", None)
                     f.pop("undo_from", None)
                 done.append(rel)
             rec["reverted_at"] = time.time() if any("undo" in f for f in rec["files"].values()) else None
             self.save(rec)
-            return {"turn_id": turn_id, "done": done, "conflicts": conflicts}
+            out = {"turn_id": turn_id, "done": done, "conflicts": conflicts}
+            if refused:
+                out["refused"] = refused
+            return out
+
+
+def _unproven_create(rec: dict[str, Any], f: dict[str, Any]) -> bool:
+    """run_cmd の見比べだけで「新しく作った」とされたファイルで、その見比べが打ち切られていた（前の版の控えは
+    partial としか分からないので、打ち切りとみなす）。"""
+    if f.get("before") is not None or f.get("how") != ["run_cmd"]:
+        return False
+    return bool(rec.get("partial")) and bool(rec.get("truncated", True))
 
 
 class TurnChanges:
@@ -412,7 +436,14 @@ class TurnChanges:
 
     def after_cmd(self, before: Snapshot) -> None:
         after = snapshot(self.workspace)
-        for rel in sorted(set(before.files) | set(after.files)):
+        truncated = before.truncated or after.truncated
+        if truncated:
+            # 片方でも件数で打ち切っていたら、両方に載っているファイルだけを見比べる。
+            # 片方に無いのは「作った・消した」ではなく「数え漏れ」かもしれないので控えない
+            paths = set(before.files) & set(after.files)
+        else:
+            paths = set(before.files) | set(after.files)
+        for rel in sorted(paths):
             if before.files.get(rel) == after.files.get(rel):
                 continue
             if rel in before.files and rel not in before.content:
@@ -427,6 +458,7 @@ class TurnChanges:
             with self.store.lock:
                 if self.rec:
                     self.rec["partial"] = True
+                    self.rec["truncated"] = bool(self.rec.get("truncated")) or truncated
                     self.store.save(self.rec)
 
     def note_skipped(self, rel: str, how: str) -> None:

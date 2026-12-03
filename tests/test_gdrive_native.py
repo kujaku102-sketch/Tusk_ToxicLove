@@ -121,3 +121,19 @@ def test_external_gdrive_fallback_logs_m232_only_once(tmp_path: Path):
         assert len(lines) == 1
     finally:
         errors.configure(None)
+
+
+def test_gdrive_native_plain_text_keeps_both_sides(tmp_path: Path):
+    """日記以外の文字ファイルは長い方を採らず、手元にしか無い行も向こうにしか無い行も残す（監査 2026-12-04 #18）。"""
+    user_data = tmp_path / "user"
+    char_root = user_data / "characters" / "hiro_personal"
+    lm = char_root / "focus_cache" / "landmine.md"
+    lm.parent.mkdir(parents=True)
+    lm.write_text("# 地雷\n- 手元だけの行\n", encoding="utf-8")
+    drv = _FakeDriveClient({"fid_lm": "# 地雷\n- 向こうだけのとても長い行ですよ\n"})
+    target = {"provider": "gdrive", "mappings": [{"file_id": "fid_lm", "local_path": "focus_cache/landmine.md"}]}
+
+    memtargets.sync_character(user_data, char_root, target=target, gdrive_client=drv)
+    local = lm.read_text(encoding="utf-8")
+    assert "手元だけの行" in local and "向こうだけのとても長い行ですよ" in local
+    assert "手元だけの行" in drv.docs["fid_lm"] and "向こうだけのとても長い行ですよ" in drv.docs["fid_lm"]

@@ -141,7 +141,39 @@ def migrate_layout(char: Character) -> None:
     if old.exists() and not new.exists():
         shutil.move(str(old), str(new))
     elif old.exists():
+        _archive_legacy_scratchpad(char, old)
+
+
+def _archive_legacy_scratchpad(char: Character, old: Path) -> None:
+    """dm.md がもうある時の旧 session_scratchpad.md。未蒸留分が残っていれば消さずに
+    sessions/archive/dm/ へ status: pending で退避する（次の蒸留で日記へ入る）。空なら消す。"""
+    from . import memory
+
+    text = old.read_text(encoding="utf-8", errors="replace")
+    body = text.split(memory.BUFFER_MARK, 1)[1] if memory.BUFFER_MARK in text else text
+    buffer = "\n".join(ln for ln in body.splitlines()
+                       if ln.strip() and not ln.strip().startswith("<!--")).strip()
+    if not buffer:
         old.unlink()
+        return
+    d = char.sessions_dir / "archive" / "dm"
+    d.mkdir(parents=True, exist_ok=True)
+    stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(old.stat().st_mtime))
+    n = 1
+    while (d / f"{stamp}-{n:02d}.md").exists():
+        n += 1
+    path = d / f"{stamp}-{n:02d}.md"
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(
+        f"# {char.display_name} 退避した全メモ（dm・旧 session_scratchpad.md）\n\n"
+        f"- room_id: \"dm\"\n"
+        f"- status: {memory.ARCHIVE_PENDING}\n"
+        f"- archived_at: \"{time.strftime('%Y-%m-%dT%H:%M:%S')}\"\n\n"
+        f"{memory.BUFFER_MARK}\n{buffer}\n",
+        encoding="utf-8",
+    )
+    tmp.replace(path)
+    old.unlink()
 
 
 # 配布テンプレートの更新を、もう入っているキャラへ写す（ttl char refresh）。記憶（long_term_memory・sessions・

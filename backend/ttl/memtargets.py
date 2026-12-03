@@ -106,9 +106,38 @@ def _section(scope: str) -> str:
     return "characters" if scope == "character" else "groups"
 
 
-def get_target(user_data: Path, scope: str, key: str) -> Optional[dict[str, Any]]:
+def _target_raw(user_data: Path, scope: str, key: str) -> Optional[dict[str, Any]]:
     t = load_config(user_data)[_section(scope)].get(key)
     return t if isinstance(t, dict) and t.get("enabled", True) is not False and t.get("provider") else None
+
+
+def distribution_repo(t: Optional[dict[str, Any]]) -> Optional[str]:
+    """送り先が配布物のリポ（Tusk_ToxicLove）なら "owner/repo"。記憶を送ってはいけない。"""
+    if not t or str(t.get("provider") or "").lower() != "github":
+        return None
+    parsed = parse_repo(str(t.get("repo") or t.get("url") or ""))
+    if parsed and parsed[1].lower() in DISTRIBUTION_REPOS:
+        return f"{parsed[0]}/{parsed[1]}"
+    return None
+
+
+def _reject_distribution(t: Optional[dict[str, Any]]) -> None:
+    """使う時にも配布リポを弾く（memory_sync.json を手で書いた時は normalize を通らないので）。"""
+    repo = distribution_repo(t)
+    if repo:
+        raise _fail("target", f"distribution_repo:{repo}")
+
+
+def get_target(user_data: Path, scope: str, key: str) -> Optional[dict[str, Any]]:
+    """記憶の送り先。配布リポを指していたら F223 を記録して「送り先なし」として扱う（記憶を送らない）。"""
+    t = _target_raw(user_data, scope, key)
+    if distribution_repo(t):
+        try:
+            _reject_distribution(t)
+        except errors.TTLError as exc:
+            exc.record()
+        return None
+    return t
 
 
 def parse_repo(text: str) -> Optional[tuple[str, str]]:
@@ -229,7 +258,10 @@ def _save_state(runtime: Path, scope: str, key: str, row: Optional[dict[str, Any
     else:
         d[k] = row
     runtime.mkdir(parents=True, exist_ok=True)
-    _state_file(runtime).write_text(json.dumps(d, ensure_ascii=False, indent=2), encoding="utf-8")
+    f = _state_file(runtime)
+    tmp = f.with_suffix(".tmp")
+    tmp.write_text(json.dumps(d, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(tmp, f)
 
 
 def forget_state(runtime: Path, scope: str, key: str) -> None:
@@ -473,11 +505,8 @@ def merge_file(rel: str, local: str, remote: str) -> tuple[str, bool]:
         if merged_obj == ro:  # 書き方の違いで行ったり来たりしないように、同じ中身なら向こうの文字のまま
             return remote, True
         return json.dumps(merged_obj, ensure_ascii=False, indent=2) + "\n", True
-    if len(_norm(remote)) > len(_norm(local)):
-        return remote, True
-    if len(_norm(local)) > len(_norm(remote)):
-        return local, True
-    return local, False
+    # 文字のファイルは「長い方を採る」と手元にしかない行が落ちるので、行単位で両方を残す（gdrive も同じ）
+    return memmerge.merge_text(local, remote), True
 
 
 def text_hash(text: str) -> str:
@@ -542,7 +571,9 @@ def sync_files(local: dict[str, Path], store: Any, *, ok: Callable[[str], bool],
                     bk.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copy2(lp, bk)
                 lp.parent.mkdir(parents=True, exist_ok=True)
-                lp.write_text(merged, encoding="utf-8", newline="")
+                tmp = lp.with_name(lp.name + ".tmp")  # 途中で落ちても手元の記憶を半端にしない
+                tmp.write_text(merged, encoding="utf-8", newline="")
+                os.replace(tmp, lp)
                 pulled.append(rel)
             if rb is None or _norm(merged) != _norm(rt):
                 store.write(rel, merged)
@@ -567,7 +598,7 @@ def _how(rel: str) -> str:
         return "union"
     if name.endswith(".json"):
         return "json"
-    return "longer"
+    return "lines"
 
 
 # ---------------------------------------------------------------- 前回そろえた版の印（端末ごと、runtime/）
@@ -626,9 +657,10 @@ def sync_character(user_data: Path, char_root: Path, *, api: GhRunner = gh_api,
                    target: Optional[dict[str, Any]] = None, message: Optional[str] = None,
                    runtime: Optional[Path] = None, gdrive_client: Optional[Any] = None) -> dict[str, Any]:
     cid = char_root.name
-    t = target or get_target(user_data, "character", cid)
+    t = target or _target_raw(user_data, "character", cid)
     if not t:
         return {"result": "local"}
+    _reject_distribution(t)  # F223：配布リポへは記憶を送らない（手書きの設定・直接渡された target も）
     if t.get("provider") == "gdrive":
         from . import gdrive_native
 
@@ -668,9 +700,10 @@ def _keep_conflicts(char_root: Path, res: dict[str, Any]) -> None:
 def sync_group(user_data: Path, rooms_dir: Path, room_id: str, *, api: GhRunner = gh_api,
                target: Optional[dict[str, Any]] = None, message: Optional[str] = None,
                runtime: Optional[Path] = None) -> dict[str, Any]:
-    t = target or get_target(user_data, "group", room_id)
+    t = target or _target_raw(user_data, "group", room_id)
     if not t:
         return {"result": "local"}
+    _reject_distribution(t)
     if t.get("provider") in EXTERNAL:
         _note_external_once(room_id, str(t.get("provider")))
         return {"result": "external"}
@@ -823,7 +856,7 @@ def _persona_effective_target(user_data: Path, cid: str, cfg: dict[str, Any]) ->
     if cfg.get("provider"):
         t = dict(cfg)
     else:
-        mem_t = get_target(user_data, "character", cid)
+        mem_t = _target_raw(user_data, "character", cid)  # ペルソナは配布リポからの pull だけ許す（下で is_dist）
         if not mem_t or mem_t.get("provider") not in ("github", "drive"):
             return None, False
         t = dict(mem_t)
@@ -835,6 +868,17 @@ def _persona_effective_target(user_data: Path, cid: str, cfg: dict[str, Any]) ->
             t.setdefault("dir", f"characters/{cid}")
             t["allow_public"] = True
     return t, is_dist
+
+
+def _local_meta(text: str, rel: str) -> dict[str, Any]:
+    """手元の character.json を読む。壊れていたらトレースバックではなく F222 で止める（手元は書き換えない）。"""
+    try:
+        obj = json.loads(text)
+    except ValueError:
+        raise _sync_fail("pull", f"invalid_local_json:{rel}")
+    if not isinstance(obj, dict):
+        raise _sync_fail("pull", f"invalid_local_json:{rel}")
+    return obj
 
 
 def _persona_meta_hash(raw_text: str) -> str:
@@ -934,14 +978,14 @@ def sync_persona(
                     continue  # character.json は既存キャラの枠を守る
                 if rb is None:
                     if mode == "bidirectional" and lb is not None:
-                        lobj = json.loads(lt)
+                        lobj = _local_meta(lt, rel)
                         out_remote = json.dumps(persona_ops.extract_persona_meta(lobj), ensure_ascii=False, indent=2) + "\n"
                         store.write(rel, out_remote)
                         pushed.append(rel)
                         new_base[rel] = lh or ""
                     continue
                 # 両方あり、人格定義部分に差分がある
-                lobj = json.loads(lt)
+                lobj = _local_meta(lt, rel)
                 try:
                     robj = json.loads(rt_text)
                     if not isinstance(robj, dict):

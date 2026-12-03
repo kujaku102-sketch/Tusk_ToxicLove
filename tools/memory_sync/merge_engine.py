@@ -28,9 +28,19 @@ def _section_fingerprint(heading: str, body: str) -> str:
     """見出し＋本文先頭から安定キーを作る（同日複数エントリも区別しつつ同一エントリは重複排除）。"""
     h = _norm_ws(heading)
     # Markdown 強調記号や全角スペースの微小揺れ（Google Docs export 等）を吸収
-    b_clean = re.sub(r"[*`_#>\-・•\s]+", "", body or "")[:120].lower()
-    digest = hashlib.sha1(b_clean.encode("utf-8")).hexdigest()[:10]
+    # 本文は全体で見る（先頭だけだと、同じ書き出しで後ろに追記された版を「同じ」として落とす）
+    digest = hashlib.sha1(_body_key(body).encode("utf-8")).hexdigest()[:10]
     return f"{h}::{digest}"
+
+
+def _body_key(body: str) -> str:
+    """本文の比較用キー（Markdown 強調記号や空白の揺れを吸収）。"""
+    return re.sub(r"[*`_#>\-・•\s]+", "", body or "").lower()
+
+
+def _body_lines(body: str) -> set[str]:
+    """本文を行ごとの比較用キーの集合にする（片方がもう片方の行を全部含むかを見る）。"""
+    return {k for k in (_body_key(ln) for ln in normalize_newlines(body).split("\n")) if k}
 
 
 def _heading_only_key(heading: str) -> str:
@@ -74,7 +84,8 @@ def merge_markdown_diary(
     """diary_log.md を非破壊ユニオンマージする。
 
     base_text を土台に、incoming_text（および extra_incoming_texts）にしか存在しない
-    `## ` セクションだけを末尾へ追加する。同一見出しで片方の本文がより長い場合は長い方を採用する。
+    `## ` セクションだけを末尾へ追加する。同一見出しで片方の本文がもう片方を全部含む時はそちらを採用し、
+    中身が別の時は両方を（同じ見出しの別の節として）残す。
     """
     base_pre, base_secs = parse_markdown_sections(base_text)
     inc_pre, inc_secs = parse_markdown_sections(incoming_text)
@@ -83,25 +94,27 @@ def merge_markdown_diary(
 
     merged: list[tuple[str, str]] = []
     seen_fp: set[str] = set()
-    by_heading: dict[str, int] = {}
+    by_heading: dict[str, list[int]] = {}
 
     def _add(heading: str, body: str, is_incoming: bool) -> bool:
         fp = _section_fingerprint(heading, body)
         if fp in seen_fp:
             return False
         hk = _heading_only_key(heading)
-        if hk and hk in by_heading:
-            idx = by_heading[hk]
-            old_h, old_b = merged[idx]
-            # 同じ見出しなら長い方（追記された方）を採用し、短い方の独自内容は落とさない
-            if len(body) > len(old_b) + 20:
-                merged[idx] = (heading, body)
+        nb = _body_lines(body)
+        for idx in by_heading.get(hk, []) if hk else []:
+            ob = _body_lines(merged[idx][1])
+            if nb <= ob:
+                seen_fp.add(fp)  # もう入っている中身（同じか、その一部）
+                return False
+            if ob <= nb:
+                merged[idx] = (heading, body)  # 同じ見出しに追記された版：前の中身を全部含むので置き換える
                 seen_fp.add(fp)
                 return is_incoming
-            return False
+        # 同じ見出しでも中身が別なら、どちらも落とさず別の節として残す
         seen_fp.add(fp)
         if hk:
-            by_heading[hk] = len(merged)
+            by_heading.setdefault(hk, []).append(len(merged))
         merged.append((heading, body))
         return is_incoming
 
@@ -200,3 +213,42 @@ def merge_state_json(local_state: dict[str, Any], remote_state: dict[str, Any]) 
 
     changed = merged != local_state
     return merged, changed
+
+
+def merge_lines(ours: str, theirs: str) -> str:
+    """行単位の非破壊マージ（difflib）。両方にある行は1回、片方にしかない行はその位置に残す。
+
+    手元と同じ行を全部捨てる単純な和集合と違い、向こうで同じ行がもう一度書かれた（別の日の「- はい」など）分も落とさない。
+    """
+    import difflib
+
+    o = normalize_newlines(ours).split("\n")
+    t = normalize_newlines(theirs).split("\n")
+    if o and o[-1] == "":
+        o.pop()
+    if t and t[-1] == "":
+        t.pop()
+    if o == t:
+        return ours
+    out: list[str] = []
+    for op, i1, i2, j1, j2 in difflib.SequenceMatcher(None, o, t, autojunk=False).get_opcodes():
+        if op == "equal":
+            out.extend(o[i1:i2])
+        else:
+            out.extend(o[i1:i2])  # 手元にしかない行
+            out.extend(t[j1:j2])  # 向こうにしかない行
+    return "\n".join(out) + "\n" if out else ""
+
+
+def merge_text(local: str, remote: str) -> str:
+    """日記・state 以外の文字ファイル（landmine.md など）を合わせる。手元・向こうのどちらの行も落とさない。
+
+    片方がもう片方の行を全部（同じ並びで）含む時はそちらの文字のまま返す（書き直しで行ったり来たりしない）。
+    同じ長さでも向こう優先・手元優先のような偏りは持たない（本体と tools/memory_sync で同じ結果）。
+    """
+    merged = merge_lines(local, remote)
+    if normalize_newlines(merged).strip() == normalize_newlines(local).strip():
+        return local
+    if normalize_newlines(merged).strip() == normalize_newlines(remote).strip():
+        return remote
+    return merged

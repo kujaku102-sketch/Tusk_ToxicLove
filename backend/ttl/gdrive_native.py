@@ -285,14 +285,16 @@ def sync_gdrive_target(
         if _norm(l_text) == _norm(r_text):
             continue
 
-        if sync_kind == "pull_only" or len(r_text) >= len(l_text):
+        # 長い方を採るのはやめる（片方にしかない行が落ちる）。pull_only 以外は両方の行を残して合わせる
+        merged = r_text if sync_kind == "pull_only" else memmerge.merge_text(l_text, r_text)
+        if _norm(merged) != _norm(l_text):
             _backup_local(char_root, local_rel, stamp)
             local_path.parent.mkdir(parents=True, exist_ok=True)
-            local_path.write_text(r_text, encoding="utf-8")
+            local_path.write_text(merged, encoding="utf-8")
             pulled.append(local_rel)
-        else:
+        if sync_kind != "pull_only" and _norm(merged) != _norm(r_text):
             try:
-                client.write_text(file_id, mime, l_text)
+                client.write_text(file_id, mime, merged)
             except Exception as exc:
                 raise errors.TTLError("F222", "memtargets", "gdrive_push", f"{local_rel}:{exc}") from exc
             pushed.append(local_rel)

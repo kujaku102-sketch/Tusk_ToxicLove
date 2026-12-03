@@ -106,6 +106,26 @@ class ClipboardPipe:
         self._ensure_clipboard_file()
         self._session_clip_count = 0
 
+    def remove_entries(self, entries: list[str]) -> None:
+        """渡した項目（distill で読んで昇格した分）だけを消す。読んだ後にピン留めされた分は残す."""
+        if not self.clipboard_path.exists():
+            self._ensure_clipboard_file()
+            return
+        from collections import Counter
+
+        todo = Counter(e.strip() for e in entries if e.strip())
+        kept: list[str] = []
+        for line in self.clipboard_path.read_text(encoding="utf-8", errors="replace").splitlines(keepends=True):
+            key = line.strip()
+            if key.startswith("- [") and todo.get(key, 0) > 0:
+                todo[key] -= 1
+                continue
+            kept.append(line)
+        tmp = self.clipboard_path.with_name(self.clipboard_path.name + ".tmp")
+        tmp.write_text("".join(kept), encoding="utf-8")
+        tmp.replace(self.clipboard_path)
+        self._session_clip_count = 0
+
     def read_recent_entries(self, limit: int = 8) -> list[str]:
         """プロンプト先頭への軽量注入用に、直近のピン留め項目を返す."""
         if not self.clipboard_path.exists() or limit <= 0:

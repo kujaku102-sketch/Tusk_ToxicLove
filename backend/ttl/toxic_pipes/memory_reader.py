@@ -20,6 +20,24 @@ DEFAULT_ALLOWED_FILES = (
 )
 
 
+_WIN_INVALID = '<>:"|?*'
+_WIN_RESERVED = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
+
+
+def safe_person_dirname(name: str) -> str:
+    """people/<呼び名>/ のフォルダ名にしてよい形にする。空なら ""。
+
+    / と \\ は前の版と同じく "_" に、Windows で使えない文字（: * ? " < > |）と制御文字は落とす。
+    ドライブ指定（"C:"）や ".." でキャラフォルダの外を指さないように、前後の空白と "." も落とす。
+    """
+    s = str(name or "").replace("/", "_").replace("\\", "_")
+    s = "".join(ch for ch in s if ch not in _WIN_INVALID and ord(ch) >= 0x20)
+    s = s.strip(" .　")
+    if s.split(".", 1)[0].upper() in _WIN_RESERVED:
+        s = "_" + s
+    return s
+
+
 @dataclass
 class MemoryReaderPipe:
     """記憶層を見る・持つツール（完全 Read-Only）.
@@ -34,6 +52,8 @@ class MemoryReaderPipe:
     allowed_dirs: tuple[str, ...] = field(default_factory=lambda: DEFAULT_ALLOWED_DIRS)
     allowed_files: tuple[str, ...] = field(default_factory=lambda: DEFAULT_ALLOWED_FILES)
     denied_files: set[str] = field(default_factory=set)  # キャラフォルダ基準。グループで隠すファイルなど
+    denied_dirs: set[str] = field(default_factory=set)  # キャラフォルダ基準。この下は丸ごと読めない（グループの個チャ記憶）
+    denied_except: set[str] = field(default_factory=set)  # denied_dirs の中でも読んでよいファイル（そのルーム自身の手元メモ）
 
     def __post_init__(self) -> None:
         self.char_dir = Path(self.char_dir).resolve()
@@ -57,7 +77,10 @@ class MemoryReaderPipe:
                 message=f"キャラ記憶フォルダ外へのアクセスは禁止されています: {rel_path!r}",
             )
 
-        if any(candidate == (self.char_dir / f).resolve() for f in self.denied_files):
+        excepted = any(candidate == (self.char_dir / f).resolve() for f in self.denied_except)
+        if any(candidate == (self.char_dir / f).resolve() for f in self.denied_files) or (
+            not excepted and any(candidate.is_relative_to((self.char_dir / d).resolve()) for d in self.denied_dirs)
+        ):
             return None, PipeResult(
                 ok=False,
                 code=ERR_PATH_OUT_OF_SCOPE,
@@ -93,8 +116,14 @@ class MemoryReaderPipe:
                 message=f"指定された記憶ファイルが見つかりません: {path}",
             )
 
-        start = max(1, int(start_line))
-        requested_end = max(start, int(end_line))
+        try:
+            start = max(1, int(start_line))
+        except (TypeError, ValueError):
+            start = 1  # モデルが "a" などを渡しても落ちずに先頭から
+        try:
+            requested_end = max(start, int(end_line))
+        except (TypeError, ValueError):
+            requested_end = start + self.max_lines - 1
         clamped_end = min(requested_end, start + self.max_lines - 1)
 
         all_lines = resolved.read_text(encoding="utf-8", errors="replace").splitlines()

@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from .characters import Character
-from .toxic_pipes import ClipboardPipe, resolve_session_filename
+from .toxic_pipes import ClipboardPipe, resolve_session_filename, safe_person_dirname
 
 BUFFER_MARK = "## バッファログ（未蒸留）"
 HOT_MARK = "## ホット記憶索引（蒸留しても残る）"
@@ -81,8 +81,52 @@ def scratchpad_buffer(char: Character, room_id: str) -> str:
     text = read_scratchpad(char, room_id)
     if BUFFER_MARK in text:
         text = text.split(BUFFER_MARK, 1)[1]
+    return _clean_buffer_lines(text)
+
+
+def _clean_buffer_lines(text: str) -> str:
     lines = [ln for ln in text.splitlines() if ln.strip() and not ln.strip().startswith("<!--")]
     return "\n".join(lines).strip()
+
+
+def _raw_buffer_part(text: str) -> str:
+    return text.split(BUFFER_MARK, 1)[1] if BUFFER_MARK in text else ""
+
+
+def scratchpad_snapshot(char: Character, room_id: str) -> str:
+    """蒸留に渡す時点の③（生のまま）。archive_scratchpad / reset_scratchpad の upto に渡すと、
+    読んだ所までだけを片付け、LLM を待つ間に AutoLogPipe が足したターンは③に残す。"""
+    path = scratchpad_path(char, room_id)
+    if not path.exists():
+        return ""
+    return _raw_buffer_part(path.read_text(encoding="utf-8"))
+
+
+def buffer_from_snapshot(snapshot: str) -> str:
+    """scratchpad_snapshot の中身を scratchpad_buffer と同じ形（未蒸留分のテキスト）にする。"""
+    from . import turn_meta
+
+    return _clean_buffer_lines(turn_meta.scrub(snapshot, strip=False))
+
+
+def _unread_tail(current_raw: str, snapshot: str) -> str:
+    """今の③から、snapshot を読んだ後に足された分だけを返す。
+
+    AutoLogPipe は追記だけなので、ふつうは今の③が snapshot で始まる。始まらない時（途中で書き換わった）は
+    行単位で、snapshot に無い行だけを残す（読んでいない行は捨てない）。
+    """
+    if current_raw.startswith(snapshot):
+        return current_raw[len(snapshot):]
+    from collections import Counter
+
+    seen = Counter(snapshot.splitlines())
+    rest: list[str] = []
+    for ln in current_raw.splitlines():
+        if seen.get(ln, 0) > 0:
+            seen[ln] -= 1
+            continue
+        rest.append(ln)
+    return ("\n".join(rest) + "\n") if rest else ""
 
 
 _TURN_HEAD_RE = re.compile(r"^### \[[^\]]*\] turn=\d+")
@@ -100,7 +144,13 @@ def scratchpad_turn_blocks(char: Character, room_id: str) -> list[tuple[str, lis
         return []
     from . import turn_meta
 
-    text = turn_meta.scrub(path.read_text(encoding="utf-8", errors="replace"), strip=False)
+    return _turn_blocks_from_text(path.read_text(encoding="utf-8", errors="replace"))
+
+
+def _turn_blocks_from_text(text: str) -> list[tuple[str, list[tuple[str, str]]]]:
+    from . import turn_meta
+
+    text = turn_meta.scrub(text, strip=False)
     if BUFFER_MARK in text:
         text = text.split(BUFFER_MARK, 1)[1]
     blocks: list[tuple[str, list[tuple[str, str]]]] = []
@@ -128,18 +178,30 @@ def recent_entries(blocks: list[tuple[str, list[tuple[str, str]]]]) -> list[str]
     return out
 
 
-def reset_scratchpad(char: Character, room_id: str, *, keep_recent: int = RECENT_MAX) -> None:
+def reset_scratchpad(char: Character, room_id: str, *, keep_recent: int = RECENT_MAX,
+                     upto: Optional[str] = None) -> None:
     """バッファだけ空に戻す。ホット索引と本音ログはそのまま残す（scratchpad v2.0）。
 
     v2.1：空にする前に、③の最後の keep_recent 往復を日時つきで「直前の生会話」へ移す（足りない分は前の回の分で埋める）。
+    upto（scratchpad_snapshot の値）を渡すと、そこまでだけを片付けて、後から足された分は③に残す。
     """
     path = scratchpad_path(char, room_id)
-    hot, spill, recent = _kept_sections(path.read_text(encoding="utf-8")) if path.exists() else ([], [], [])
+    current = path.read_text(encoding="utf-8") if path.exists() else ""
+    hot, spill, recent = _kept_sections(current) if current else ([], [], [])
+    tail = ""
+    if upto is None:
+        consumed = current
+    else:
+        consumed = BUFFER_MARK + upto
+        tail = _unread_tail(_raw_buffer_part(current), upto)
     n = max(0, int(keep_recent))
-    recent = (recent + recent_entries(scratchpad_turn_blocks(char, room_id)))[-n:] if n else []
+    recent = (recent + recent_entries(_turn_blocks_from_text(consumed)))[-n:] if n else []
     path.parent.mkdir(parents=True, exist_ok=True)
+    body = scratchpad_template(char, room_id, hot=hot, spill=spill, recent=recent)
+    if tail.strip():
+        body += tail.lstrip("\n") if tail.endswith("\n") else tail.lstrip("\n") + "\n"
     tmp = path.with_suffix(".tmp")
-    tmp.write_text(scratchpad_template(char, room_id, hot=hot, spill=spill, recent=recent), encoding="utf-8")
+    tmp.write_text(body, encoding="utf-8")
     tmp.replace(path)
 
 
@@ -308,12 +370,13 @@ def archive_buffer(path: Path) -> str:
 
 
 def archive_scratchpad(char: Character, room_id: str, *, status: str = ARCHIVE_PENDING,
-                       keep_recent: int = RECENT_MAX) -> Optional[Path]:
+                       keep_recent: int = RECENT_MAX, upto: Optional[str] = None) -> Optional[Path]:
     """手元メモの未蒸留分を sessions/archive/<room_key>/<日時>.md へ移して、手元メモを空に戻す。
 
     未蒸留分が無ければ何もしない。書けなかったら手元メモは消さない（OSError をそのまま上げる）。
+    upto（scratchpad_snapshot の値）を渡すと、読んだ所までだけを退避し、後から足された分は③に残す。
     """
-    buffer = scratchpad_buffer(char, room_id)
+    buffer = scratchpad_buffer(char, room_id) if upto is None else buffer_from_snapshot(upto)
     if not buffer:
         return None
     now = datetime.now().astimezone()
@@ -334,7 +397,7 @@ def archive_scratchpad(char: Character, room_id: str, *, status: str = ARCHIVE_P
         encoding="utf-8",
     )
     tmp.replace(path)
-    reset_scratchpad(char, room_id, keep_recent=keep_recent)
+    reset_scratchpad(char, room_id, keep_recent=keep_recent, upto=upto)
     return path
 
 
@@ -345,7 +408,15 @@ def mark_archive_distilled(path: Path, *, keep: bool = True) -> None:
         return
     text = path.read_text(encoding="utf-8")
     text = text.replace(f"- status: {ARCHIVE_PENDING}\n", f"- status: {ARCHIVE_DISTILLED}\n", 1)
-    path.write_text(text, encoding="utf-8")
+    _atomic_write_text(path, text)
+
+
+def _atomic_write_text(path: Path, text: str) -> None:
+    """tmp に書いてから置き換える（途中で落ちても元のファイルを半端にしない）。"""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    tmp.replace(path)
 
 
 def scratchpad_over_limit(char: Character, room_id: str, *, max_lines: int = 500, max_bytes: int = 65536) -> bool:
@@ -527,6 +598,11 @@ def merge_event_state(char: Character, patch: dict[str, Any]) -> dict[str, Any]:
         elif key in ("address_stage", "active_target_person", "user_name"):
             if isinstance(val, str) and val.strip():
                 s = val.strip()
+                if key == "active_target_person":
+                    # 日記のフォルダ名（people/<相手>/）になるので、拡張機能から来た値でも外を指せない形にする
+                    s = safe_person_dirname(s)[:NICKNAME_MAX]
+                    if not s:
+                        continue
                 if state.get(key) != s:
                     state[key] = s
                     changed = True
@@ -617,6 +693,45 @@ def propose_nickname(char: Character, name: str) -> str:
     return name
 
 
+def _add_private_person_route(char: Character, name: str) -> None:
+    """people/<呼称>/ のファイルを PRIVATE_CORE の route に載せる（グループのしおり・全文検索・read_memory に出さない）。
+
+    route の無いファイルは PUBLIC_SAFE 扱いになるので、個チャで作った相手のフォルダを ここで印付けする。
+    routes が読めない・壊れている時は触らない（M224 は kernel 側で出る）。
+    """
+    path = char.routes_file
+    try:
+        data = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {
+            "schema_version": 1, "character_id": char.character_id, "routes": []}
+    except (OSError, json.JSONDecodeError):
+        return
+    if not isinstance(data, dict) or not isinstance(data.get("routes", []), list):
+        return
+    routes = data.setdefault("routes", [])
+    have = {str(r.get("file")) for r in routes if isinstance(r, dict)}
+    changed = False
+    for fname, label in (("profile.md", "プロフィール"), ("diary_log.md", "日記")):
+        rel = f"long_term_memory/people/{name}/{fname}"
+        if rel in have:
+            continue
+        routes.append({
+            "id": f"person_{name}_{fname.split('.', 1)[0]}",
+            "label": f"{name}（{label}・個チャ）",
+            "category": "people",
+            "scope": "PRIVATE_CORE",
+            "file": rel,
+            "keywords": [name],
+            "fallback_mode": "tail",
+            "description": f"個チャで「{name}」と呼ぶ相手の{label}（グループには出さない）",
+        })
+        changed = True
+    if changed:
+        try:
+            _atomic_write_text(path, json.dumps(data, ensure_ascii=False, indent=2) + "\n")
+        except OSError:
+            pass
+
+
 def confirm_nickname(char: Character, accepted: bool) -> dict[str, Any]:
     """候補にユーザーが答えた。肯定なら解禁して people/<呼称>/ を作る。状態はここでだけ書き換える。"""
     state = load_state(char)
@@ -635,6 +750,7 @@ def confirm_nickname(char: Character, accepted: bool) -> dict[str, Any]:
             stamp = datetime.now().astimezone().strftime("%Y-%m-%d")
             profile.write_text(f"# {name}\n\n- {stamp}：「{name}」って呼んでいいって言ってくれた（個チャ解禁）。\n",
                                encoding="utf-8")
+        _add_private_person_route(char, name)
     save_state(char, state)
     state["nickname"] = name
     return state
@@ -652,14 +768,19 @@ def clipboard_entries(char: Character) -> list[str]:
     return ClipboardPipe(char_dir=char.root).read_recent_entries(limit=10_000)
 
 
-def clear_clipboard(char: Character) -> None:
-    ClipboardPipe(char_dir=char.root).clear()
+def clear_clipboard(char: Character, entries: Optional[list[str]] = None) -> None:
+    """entries を渡すと、その分（蒸留で読んだ分）だけ消す。蒸留中にピン留めされた分は残す。"""
+    if entries is None:
+        ClipboardPipe(char_dir=char.root).clear()
+    else:
+        ClipboardPipe(char_dir=char.root).remove_entries(entries)
 
 
 # ---------------------------------------------------------------- 第3層：日記
 
 def diary_path(char: Character, person: str) -> Path:
-    safe = person.replace("/", "_").replace("\\", "_").strip() or "ユーザー"
+    # "C:" や ".." でキャラフォルダの外を指さないように（Windows で使えない文字も落とす）
+    safe = safe_person_dirname(person) or "ユーザー"
     return char.root / "long_term_memory" / "people" / safe / "diary_log.md"
 
 

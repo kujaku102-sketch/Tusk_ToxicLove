@@ -11,13 +11,14 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 import time
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from merge_engine import merge_markdown_diary, merge_state_json, normalize_newlines
+from merge_engine import merge_markdown_diary, merge_state_json, merge_text, normalize_newlines
 
 DISTRIBUTION_REPOS = {"tusk_toxiclove"}
 
@@ -63,8 +64,17 @@ def _git_blob_sha(data: bytes) -> str:
     return hashlib.sha1(header + data).hexdigest()
 
 
+def _atomic_write(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, path)
+
+
 def _is_in_scope(rel_posix: str, prefixes: list[str], files: list[str]) -> bool:
     norm = rel_posix.strip("/")
+    if ".." in norm.replace("\\", "/").split("/") or ":" in norm or rel_posix.startswith("/"):
+        return False  # キャラフォルダの外へ出るパス（リモートのツリーに混ざっていても書かない）
     if any(norm.startswith(fp) for fp in FORBIDDEN_PREFIXES):
         return False
     if norm in files:
@@ -224,6 +234,8 @@ def sync_github_character(
             try:
                 l_obj = json.loads(l_text)
                 r_obj = json.loads(r_text)
+                if not (isinstance(l_obj, dict) and isinstance(r_obj, dict)):
+                    raise json.JSONDecodeError("state.json is not an object", l_text, 0)
                 merged_obj, _ = merge_state_json(l_obj, r_obj)
                 merged_str = json.dumps(merged_obj, ensure_ascii=False, indent=2) + "\n"
                 if mode in ("pull", "sync") and merged_obj != l_obj:
@@ -250,18 +262,18 @@ def sync_github_character(
                 _put_remote_text(rel, l_text, sha=content_sha)
             actions.append({"path": rel, "action": "push_update", "chars": len(l_text)})
         else:
-            # sync 時はサイズ増加側（追記された方）を採用し、同程度ならログだけ残して安全側へ
-            if len(r_text) > len(l_text):
+            # sync 時は「長い方を採る」と手元にしかない行が落ちるので、本体（memtargets.merge_file）と同じく
+            # 行単位で両方を残して両側へ書く
+            merged_text = merge_text(l_text, r_text)
+            if normalize_newlines(merged_text).strip() != normalize_newlines(l_text).strip():
                 if not dry_run:
                     _backup_local(char_root, rel, stamp)
-                    (char_root / rel).write_text(r_text, encoding="utf-8")
-                actions.append({"path": rel, "action": "sync_pull_longer", "delta_chars": len(r_text) - len(l_text)})
-            elif len(l_text) > len(r_text):
+                    _atomic_write(char_root / rel, merged_text)
+                actions.append({"path": rel, "action": "sync_pull_merge", "chars": len(merged_text)})
+            if normalize_newlines(merged_text).strip() != normalize_newlines(r_text).strip():
                 if not dry_run:
-                    _put_remote_text(rel, l_text, sha=content_sha)
-                actions.append({"path": rel, "action": "sync_push_longer", "delta_chars": len(l_text) - len(r_text)})
-            else:
-                actions.append({"path": rel, "action": "conflict_same_len_skipped"})
+                    _put_remote_text(rel, merged_text, sha=content_sha)
+                actions.append({"path": rel, "action": "sync_push_merge", "chars": len(merged_text)})
 
     return {
         "character_id": char_id,

@@ -204,7 +204,10 @@ def _write(char: Character, room_id: str, data: dict[str, Any]) -> Path:
     diary = memory.append_diary(char, person, room_id, str(data["diary"]))
     new_focus = str(data.get("current_focus") or "").strip()
     if new_focus:
-        memory.current_focus_path(char).write_text(new_focus + "\n", encoding="utf-8")
+        fp = memory.current_focus_path(char)
+        tmp = fp.with_name(fp.name + ".tmp")  # 途中で落ちても current_focus.md を半端にしない
+        tmp.write_text(new_focus + "\n", encoding="utf-8")
+        tmp.replace(fp)
     return diary
 
 
@@ -238,7 +241,9 @@ async def distill(kernel: Any, char: Character, room_id: str, *, reason: str = "
                 memory.mark_archive_distilled(path, keep=keep_raw)
             except OSError as exc:
                 raise errors.TTLError("F221", "distill", "archive", str(exc)) from exc
-        buffer = memory.scratchpad_buffer(char, room_id)
+        # 読んだ時点の③を控えておき、片付けるのはそこまでだけにする（LLM を待つ間に足されたターンは③に残す）
+        snapshot = memory.scratchpad_snapshot(char, room_id)
+        buffer = memory.buffer_from_snapshot(snapshot)
         if buffer:
             data = await _generate(kernel, char, room_id, buffer, clips)
             try:
@@ -248,9 +253,10 @@ async def distill(kernel: Any, char: Character, room_id: str, *, reason: str = "
                 # 昇格したクリップボードも空に戻す（ToxicPipes Phase 2）
                 # v2.1：最後の3往復（distill.keep_recent_turns）は日時つきで残して、再開の一言目につなぐ
                 if keep_raw:
-                    memory.archive_scratchpad(char, room_id, status=memory.ARCHIVE_DISTILLED, keep_recent=keep_recent)
+                    memory.archive_scratchpad(char, room_id, status=memory.ARCHIVE_DISTILLED,
+                                              keep_recent=keep_recent, upto=snapshot)
                 else:
-                    memory.reset_scratchpad(char, room_id, keep_recent=keep_recent)
+                    memory.reset_scratchpad(char, room_id, keep_recent=keep_recent, upto=snapshot)
                 clips = _promote_clips(char, clips)
             except OSError as exc:
                 raise errors.TTLError("F221", "distill", "write", str(exc)) from exc
@@ -310,7 +316,9 @@ async def distill(kernel: Any, char: Character, room_id: str, *, reason: str = "
 
 
 def _promote_clips(char: Character, clips: list[str]) -> list[str]:
-    """クリップボードは最初に蒸留できた1本で昇格させて空に戻す。後の分には渡さない。"""
+    """クリップボードは最初に蒸留できた1本で昇格させて、読んだ分だけ消す。後の分には渡さない。
+
+    蒸留の LLM を待つ間にピン留めされた分は読んでいないので残す（次の蒸留で昇格する）。"""
     if clips:
-        memory.clear_clipboard(char)
+        memory.clear_clipboard(char, clips)
     return []

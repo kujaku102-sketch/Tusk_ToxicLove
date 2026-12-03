@@ -71,7 +71,9 @@ def set_on(char_root: Path, on: bool) -> dict[str, Any]:
     f = char_root / "character.json"
     meta = json.loads(f.read_text(encoding="utf-8"))
     meta["memory_git"] = bool(on)
-    f.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+    tmp = f.with_name(f.name + ".tmp")  # 途中で落ちても character.json を半端にしない
+    tmp.write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(tmp, f)
     return meta
 
 
@@ -224,21 +226,39 @@ def merge_bytes(path: str, base: Optional[bytes], ours: bytes, theirs: bytes) ->
     if path.endswith(".json"):
         try:
             bj = json.loads(b) if b else {}
+        except json.JSONDecodeError:
+            bj = {}  # 共通の祖先だけ壊れていても、両方読めれば合わせられる
+        try:
             merged = merge_json(bj, json.loads(o), json.loads(t))
             return (json.dumps(merged, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
         except json.JSONDecodeError:
-            pass
+            # 行で混ぜると壊れた JSON ができて、読む側で状態が全部初期値に戻る。混ぜずに片方を残す
+            # （手元が読めれば手元、手元が壊れていて向こうが読めれば向こう）。両方で変わったファイルは
+            # 合流のあと _record がぶつかりとして残すので、画面で選び直せる
+            keep = ours if _json_ok(o) or not _json_ok(t) else theirs
+            errors.minor("M228", "memgit", "merge", path,
+                         "broken_json:kept_" + ("ours" if keep is ours else "theirs"))
+            return keep
     return union_text(b, o, t).encode("utf-8")
 
 
+def _json_ok(text: str) -> bool:
+    try:
+        json.loads(text)
+        return True
+    except json.JSONDecodeError:
+        return False
+
+
 def union_text(base: Optional[str], ours: str, theirs: str) -> str:
-    """手元の全行のあとに、向こうにしかない行を足す（git の union が使えなかった時の受け皿）。"""
-    have = set(ours.splitlines())
-    extra = [ln for ln in theirs.splitlines() if ln not in have]
-    if not extra:
-        return ours
-    out = ours if ours.endswith("\n") or not ours else ours + "\n"
-    return out + "\n".join(extra) + "\n"
+    """両方の行を残して合わせる（git の union が使えなかった時の受け皿）。
+
+    difflib で並びを見て、両方にある行は1回、片方にしかない行はその位置に残す。手元と同じ文字の行でも、
+    向こうで別の場所に書き足された分（別の日の「- はい」など）は落とさない。
+    """
+    from . import memmerge
+
+    return memmerge.merge_lines(ours, theirs)
 
 
 _MISSING = object()

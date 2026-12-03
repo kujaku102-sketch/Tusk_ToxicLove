@@ -26,7 +26,7 @@ from .errors import (
     WARN_SEMANTIC_FAILED,
     WARN_SEMANTIC_UNAVAILABLE,
 )
-from .memory_reader import MemoryReaderPipe
+from .memory_reader import MemoryReaderPipe, safe_person_dirname
 from .semantic import SemanticIndex, make_embedder
 
 __all__ = [
@@ -141,7 +141,40 @@ class ToxicPipes:
         self.memory_reader.denied_files = (
             self.bookmark_hint.files_in_scopes(self.denied_scopes) if self.denied_scopes else set()
         )
+        self.memory_reader.denied_dirs, self.memory_reader.denied_except = self._group_private_dirs()
         return self.memory_reader.read_memory(path, start_line=start_line, end_line=end_line).to_dict()
+
+    def _group_private_dirs(self) -> tuple[set[str], set[str]]:
+        """グループ（PRIVATE_CORE を隠すルームで、個チャでないもの）では、route が無くても個チャの記憶を読ませない。
+
+        * focus_cache/sessions/ の下（個チャの dm.md・ほかのルームの手元メモ・退避分）。そのルーム自身の手元メモだけは読める
+        * long_term_memory/people/<active_target_person>/（個チャの相手の日記・プロフィール）
+        """
+        if "PRIVATE_CORE" not in self.denied_scopes:
+            return set(), set()
+        try:
+            own = resolve_session_filename(self.room_id)
+        except ValueError:
+            own = ""
+        if own.startswith("dm"):
+            return set(), set()  # 個チャ（解禁前）は自分の部屋なので、ここでは絞らない
+        dirs = {"focus_cache/sessions"}
+        person = self._active_target_person()
+        if person:
+            dirs.add(f"long_term_memory/people/{person}")
+        return dirs, ({f"focus_cache/sessions/{own}"} if own else set())
+
+    def _active_target_person(self) -> str:
+        import json
+
+        try:
+            state = json.loads((self.char_dir / "focus_cache" / "state.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return ""
+        person = state.get("active_target_person") if isinstance(state, dict) else None
+        if not isinstance(person, str):
+            return ""
+        return safe_person_dirname(person)  # memory.diary_path と同じ決め方
 
     def clip_remember(
         self,

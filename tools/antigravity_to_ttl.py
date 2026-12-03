@@ -5,7 +5,7 @@
    - `<USER_REQUEST>` / `<ADDITIONAL_METADATA>` 等のシステムラッパを剥がし、純粋な発話だけを抽出する。
    - `--redact` / `--redact-file` で持ち出し不可の固有名詞・パスを置換し、安全に個人側へ移行できる。
 2. Stage 1（決定論・即時・無料）:
-   - TTL `corpus_log.py` (v1) 互換の月別 JSONL (`runtime/corpus/<char_id>/<YYYY-MM>.jsonl`) を生成する。
+   - TTL `corpus_log.py` (v1) 互換の月別 JSONL (`runtime/corpus/<char_id>/antigravity_<YYYY-MM>.jsonl`。本番の `<YYYY-MM>.jsonl` は上書きしない) を生成する。
    - TTL の `associative_routes.json` & `hints.py` でそのまま引き当てられる月別エピソード (`long_term_memory/episodes/<YYYY-MM>.md`) を生成する。
    - `associative_routes.json` の `routes` 配列へ月別エピソードのしおりを自動追加/更新する。
 3. Stage 2（任意・Thinking -> キャラ本音 `inner` 翻訳用 Gemini Batch JSONL）:
@@ -297,6 +297,31 @@ def _extract_top_keywords(turns: list[dict[str, Any]], top_k: int = 18) -> list[
     return [k for k, _ in cnt.most_common(top_k)]
 
 
+AGY_CORPUS_PREFIX = "antigravity_"  # 変換分のコーパス：antigravity_<YYYY-MM>.jsonl（本番の <YYYY-MM>.jsonl とは別）
+
+
+def _atomic_write_text(path: Path, text: str) -> None:
+    """tmp に書いてから置き換える（途中で落ちても元のファイルを半端にしない）。"""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def _corpus_turn_ids(path: Path) -> set[str]:
+    ids: set[str] = set()
+    if not path.is_file():
+        return ids
+    for ln in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        try:
+            rec = json.loads(ln)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(rec, dict) and rec.get("turn_id"):
+            ids.add(str(rec["turn_id"]))
+    return ids
+
+
 def write_stage1_outputs(
     turns: list[dict[str, Any]],
     *,
@@ -328,29 +353,36 @@ def write_stage1_outputs(
 
     for month in sorted(by_month.keys()):
         month_turns = by_month[month]
-        cpath = char_corpus_dir / f"{month}.jsonl"
-        with cpath.open("w", encoding="utf-8") as cfh:
-            for tr in month_turns:
-                tail = rolling_history[-(history_tail_turns * 2) :] if history_tail_turns > 0 else []
-                rec = build_corpus_record(
-                    tr,
-                    tail,
-                    character_id=character_id,
-                    character_name=character_name,
-                )
-                cfh.write(json.dumps(rec, ensure_ascii=False) + "\n")
-                rolling_history.append(
-                    {"role": "user", "kind": "user", "speaker": "user", "name": "大将", "text": tr["user"][:400]}
-                )
-                rolling_history.append(
-                    {
-                        "role": "assistant",
-                        "kind": "char",
-                        "speaker": character_id,
-                        "name": character_name,
-                        "text": tr["speech"][:400],
-                    }
-                )
+        # 本番の月別コーパス（<YYYY-MM>.jsonl）はカーネルが Append-Only で書き足しているので触らない。
+        # 変換分は別ファイル antigravity_<YYYY-MM>.jsonl に丸ごと書き直す（corpus_log.compile_dataset は *.jsonl を読む）。
+        # 前の版で本番ファイルへ入れた turn_id は重ねて書かない。
+        live_ids = _corpus_turn_ids(char_corpus_dir / f"{month}.jsonl")
+        cpath = char_corpus_dir / f"{AGY_CORPUS_PREFIX}{month}.jsonl"
+        out_lines: list[str] = []
+        for tr in month_turns:
+            tail = rolling_history[-(history_tail_turns * 2) :] if history_tail_turns > 0 else []
+            rec = build_corpus_record(
+                tr,
+                tail,
+                character_id=character_id,
+                character_name=character_name,
+            )
+            if str(rec.get("turn_id")) not in live_ids:
+                out_lines.append(json.dumps(rec, ensure_ascii=False) + "\n")
+            # 履歴の尻尾は、重複で飛ばした分も含めてつなぐ
+            rolling_history.append(
+                {"role": "user", "kind": "user", "speaker": "user", "name": "大将", "text": tr["user"][:400]}
+            )
+            rolling_history.append(
+                {
+                    "role": "assistant",
+                    "kind": "char",
+                    "speaker": character_id,
+                    "name": character_name,
+                    "text": tr["speech"][:400],
+                }
+            )
+        _atomic_write_text(cpath, "".join(out_lines))
         written_corpus.append(str(cpath))
 
         # episodes/YYYY-MM.md（TTL hints.py がキーワード＆全文検索で引き当てられる会話記憶索引）
@@ -402,7 +434,7 @@ def write_stage1_outputs(
             rdata = {"schema_version": 1, "character_id": character_id, "routes": []}
         existing = [r for r in (rdata.get("routes") or []) if not str(r.get("id", "")).startswith("episode_")]
         rdata["routes"] = existing + route_entries
-        routes_file.write_text(json.dumps(rdata, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        _atomic_write_text(routes_file, json.dumps(rdata, ensure_ascii=False, indent=2) + "\n")
 
     return {
         "total_turns": len(turns),
@@ -497,7 +529,9 @@ def apply_stage2_batch_output(batch_output_jsonl: Path, char_corpus_dir: Path) -
         return 0
 
     updated = 0
-    for cpath in sorted(char_corpus_dir.glob("20*.jsonl")):
+    # 変換分（antigravity_<YYYY-MM>.jsonl）と、前の版が本番の <YYYY-MM>.jsonl へ入れた分
+    cpaths = sorted(char_corpus_dir.glob(f"{AGY_CORPUS_PREFIX}20*.jsonl")) + sorted(char_corpus_dir.glob("20*.jsonl"))
+    for cpath in cpaths:
         rows = [json.loads(ln) for ln in cpath.read_text(encoding="utf-8").splitlines() if ln.strip()]
         changed = False
         for rec in rows:
@@ -516,10 +550,7 @@ def apply_stage2_batch_output(batch_output_jsonl: Path, char_corpus_dir: Path) -
                 updated += 1
                 changed = True
         if changed:
-            cpath.write_text(
-                "\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + "\n",
-                encoding="utf-8",
-            )
+            _atomic_write_text(cpath, "\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + "\n")
     return updated
 
 

@@ -235,8 +235,9 @@ def test_same_length_conflict_keeps_local(tmp_path):
     (c / "long_term_memory" / "note.md").write_text("AAAA\n", encoding="utf-8")
     (drive / "nanakiba_tasko" / "long_term_memory" / "note.md").write_text("BBBB\n", encoding="utf-8")
     res = memtargets.sync_character(tmp_path, c, target={"provider": "drive", "path": str(drive)})
-    assert res["kept"] == ["long_term_memory/note.md"]
-    assert (c / "long_term_memory" / "note.md").read_text(encoding="utf-8") == "AAAA\n"
+    # 2026-12-04 監査 #18：同じ長さでも片方を捨てない。行単位で両方を残し、ぶつかりとして記録する
+    assert res["conflicts"] == ["long_term_memory/note.md"]
+    assert (c / "long_term_memory" / "note.md").read_text(encoding="utf-8") == "AAAA\nBBBB\n"
 
 
 # ---------------------------------------------------------------- 画面の口
