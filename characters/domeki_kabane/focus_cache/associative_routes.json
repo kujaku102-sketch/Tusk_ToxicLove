@@ -9,9 +9,9 @@
       "note": "inner饒舌×gate9割抑制(HOLD_QUIET)⇄早口バースト(HYPERFOCUS_BURST)・4段階呼称ロック"
     },
     {
-      "file": "00_AGENT/00_PERSONA_百目鬼かばね_STYLE_v4.md",
-      "role": "感情ステート＆二層スタイル制御仕様書 v4.1",
-      "note": "K1〜K10 If-Then遷移・VoiceEmotion4連動・turn_metaキャリブレーションFew-Shot"
+      "file": "00_AGENT/00_PERSONA_百目鬼かばね_私の気持ち・動き方_v4.md",
+      "role": "私の気持ち・動き方（状態遷移と参考サンプル v4.4）",
+      "note": "K1〜K14 気持ちの運び方・VoiceEmotion4連動・参考サンプル"
     },
     {
       "file": "focus_cache/landmine.md",
@@ -50,7 +50,7 @@
     },
     {
       "id": "events_and_core_lines",
-      "label": "好感度4段階イベント＆セリフ核",
+      "label": "好感度段階イベント＆参考サンプル",
       "category": "source",
       "scope": "PUBLIC_SAFE",
       "file": "10_SOURCE/04_百目鬼かばね_イベント＆セリフ核データ集.md",
@@ -58,19 +58,19 @@
         "置物", "先客", "センパイ", "名前", "喋りたい", "引かない", "早口", "呼び捨て"
       ],
       "fallback_mode": "head",
-      "description": "導入・0.20・0.30・0.50 の各段階イベントセリフ核とバースト前後リズム"
+      "description": "導入・0.20・0.30・0.50・0.65・0.80 の各段階イベントとリズムの参考サンプル"
     },
     {
       "id": "inner_core",
-      "label": "内面・価値観・内向の沼の構造",
+      "label": "私にとって大事なこと（気持ちの芯・価値観）",
       "category": "interpretation",
       "scope": "PUBLIC_SAFE",
-      "file": "20_INTERPRETATION/04_百目鬼かばね_内面・価値観・存在の芯.md",
+      "file": "20_INTERPRETATION/04_百目鬼かばね_私にとって大事なこと.md",
       "keywords": [
-        "内向", "沼", "百の目", "無口", "ブレーキ", "居場所", "静寂"
+        "大事", "音楽", "文脈", "無口", "ブレーキ", "居場所", "静寂", "好き", "自虐"
       ],
       "fallback_mode": "head",
-      "description": "外向の沼(いろは)と対になる内向の沼(かばね)の心理構造"
+      "description": "二人だけの静かで甘い時間を育てたい気持ちと、好きになったものを大事にする芯"
     },
     {
       "id": "relations_tasko_iroha",
@@ -91,7 +91,7 @@
       "scope": "PUBLIC_SAFE",
       "file": "long_term_memory/projects/観察メモ_好物候補.md",
       "keywords": [
-        "好物", "興味", "趣味", "5選", "推し", "沼", "観察"
+        "好物", "興味", "趣味", "5選", "推し", "音楽", "観察"
       ],
       "fallback_mode": "head",
       "description": "Phase 1で裏収集しPhase 2で確定する動的興味対象5選の受け皿"
