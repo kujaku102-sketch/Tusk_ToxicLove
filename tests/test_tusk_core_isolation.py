@@ -81,7 +81,7 @@ async def test_minimal_core_exposes_only_core_memory_tools(paths):
     for forbidden in (
         "read_artifact", "write_artifact", "run_cmd", "git_commit",
         "web_search", "web_fetch", "generate_image",
-        "browser_open", "set_reminder", "sabbath_sticky", "sabbath_research",
+        "browser_open", "set_reminder", "sabbath_sticky", "sabbath_research", "sabbath_watch",
     ):
         assert forbidden not in names
 

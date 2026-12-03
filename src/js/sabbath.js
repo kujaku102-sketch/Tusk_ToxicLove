@@ -4,7 +4,7 @@
 "use strict";
 
 const sabbath = { on: false, state: "idle", timer: 0, seeds: [], stickies: [], log: [] };
-const SABBATH_SRC = { chat: "chat", inbox: "import", trend: "sparkle", browser: "globe", github: "github" };
+const SABBATH_SRC = { chat: "chat", inbox: "import", trend: "sparkle", browser: "globe", github: "github", screen: "tv" };
 
 function sabbathPose(st, text) {
   const box = $("sabbath");
@@ -97,7 +97,7 @@ function renderSabbathPop() {
   const inp = document.createElement("input");
   inp.type = "text";
   inp.className = "sb-cmd-in";
-  inp.placeholder = "付箋: … / 調べて … / 巡回 / URL追加 …";
+  inp.placeholder = "付箋: … / 調べて … / 画面: … / 動画: … / 巡回";
   inp.autocomplete = "off";
   const send = el("button", "icon sm");
   send.type = "submit";
@@ -169,6 +169,13 @@ function renderSabbathPop() {
     src.classList.add("src");
     const txt = el("div", "sb-text");
     txt.append(el("span", "topic", sd.topic), el("span", "sum", sd.summary));
+    if (sd.artifact_path) {
+      row.style.cursor = "pointer";
+      row.onclick = () => {
+        if (typeof openFile === "function") openFile(sd.artifact_path, null, sd.workspace || "default");
+        $("sabbath-pop").hidden = true;
+      };
+    }
     const used = el("span", "used", (sd.consumed_by || []).length ? String(sd.consumed_by.length) : "");
     const rm = el("button", "icon xs");
     rm.title = "消す";

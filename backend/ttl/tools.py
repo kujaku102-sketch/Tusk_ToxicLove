@@ -244,6 +244,7 @@ class ToolContext:
     character: Character
     room_id: str
     workspace: Path
+    workspace_name: str = "default"
     run_cmd_policy: str = "ask"
     run_cmd_allowlist: list[str] = field(default_factory=list)
     run_cmd_read_only_auto: bool = True
@@ -273,6 +274,7 @@ class ToolContext:
     core_port: int = 0
     hub_sticky: Optional[Callable[..., str]] = None
     hub_research: Optional[Callable[..., Awaitable[dict[str, Any]]]] = None
+    hub_watch: Optional[Callable[..., Awaitable[dict[str, Any]]]] = None
     mcp: Any = None
     mcp_allow_servers: list[str] = field(default_factory=list)
     module_host: Any = None  # ModuleHost（設定されていれば有効モジュールのツールだけを公開・実行する）

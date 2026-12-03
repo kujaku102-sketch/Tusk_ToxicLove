@@ -510,3 +510,109 @@ async def test_research_via_builtin_browser_saves_private_seed(kernel):
     res = await kernel.hub_research("受信箱", url="https://mail.example.com/inbox", save_seed=True)
     assert res["seed"] is not None
     assert res["seed"]["scope"] == "PRIVATE_CORE" and res["seed"]["source"] == "browser"
+
+
+
+async def test_screen_watch_crawl_zero_api_and_dedup(kernel, monkeypatch):
+    """定期見守りの画面監視：API 0円で撮影し、ハッシュ変化時だけ artifact.open ＋ PRIVATE_CORE シード化。"""
+    calls = []
+    events = []
+    kernel.subscribe(lambda ev, d: events.append((ev, d)))
+
+    def fake_capture(workspace, title, *, mode="still", fps=5, duration=1.0, pid=None, gamerseye_cfg=None, max_keep=30, now=None):
+        calls.append((title, mode))
+        watch_dir = workspace / "images" / "sabbath_watch"
+        watch_dir.mkdir(parents=True, exist_ok=True)
+        idx = len(calls)
+        p = watch_dir / f"win_{idx}.png"
+        p.write_bytes(b"png")
+        return {
+            "ok": True,
+            "path": f"images/sabbath_watch/win_{idx}.png",
+            "abs_path": str(p),
+            "title": "龍頂!! 電脳積層都市",
+            "pid": 1234,
+            "width": 1280,
+            "height": 720,
+            "bytes": 3,
+            "hash": "hash_v1" if idx <= 2 else "hash_v2",
+            "mode": mode,
+        }
+
+    monkeypatch.setattr(nh, "capture_window", fake_capture)
+    kernel.settings.set("neutral_hub.adapter", "off")  # API キーもアダプタも無しで動く
+    kernel.settings.set("neutral_hub.screen_windows", ["龍頂"])
+
+    r1 = await kernel.hub_crawl(reason="timer", now=1_700_000_000)
+    assert len(r1["added"]) == 1
+    sd1 = r1["added"][0]
+    assert sd1["source"] == "screen"
+    assert sd1["scope"] == "PRIVATE_CORE"
+    assert sd1["artifact_path"] == "images/sabbath_watch/win_1.png"
+    assert any(ev == "artifact.open" and d["path"] == "images/sabbath_watch/win_1.png" for ev, d in events)
+
+    # 2回目：ハッシュが同じなのでシードは増えず、重複画像も消される
+    events.clear()
+    r2 = await kernel.hub_crawl(reason="timer", now=1_700_000_120)
+    assert r2["added"] == [] and r2["skipped"] == "nothing_new"
+    assert not (kernel.workspace_for(name="default") / "images/sabbath_watch/win_2.png").exists()
+
+    # 3回目：ハッシュ変化で新しいシードが立つ
+    r3 = await kernel.hub_crawl(reason="timer", now=1_700_000_240)
+    assert len(r3["added"]) == 1
+    assert r3["added"][0]["artifact_path"] == "images/sabbath_watch/win_3.png"
+
+
+async def test_sabbath_watch_tool_command_and_heartbeat_prompt(kernel, monkeypatch):
+    """sabbath_watch ツール（still / burst）、命令ハブの 画面:/動画:/画面追加:、Heartbeat 案内を検証。"""
+    from ttl.kernel import Turn
+    from ttl.tools import ToolCall
+
+    events = []
+    kernel.subscribe(lambda ev, d: events.append((ev, d)))
+
+    def fake_capture(workspace, title, *, mode="still", fps=5, duration=1.0, pid=None, gamerseye_cfg=None, max_keep=30, now=None):
+        ext = "webp" if mode == "burst" else "png"
+        rel = f"images/sabbath_watch/cap.{ext}"
+        return {
+            "ok": True,
+            "path": rel,
+            "abs_path": str(workspace / rel),
+            "title": f"Win({title})",
+            "pid": 999,
+            "width": 800,
+            "height": 600,
+            "bytes": 1024,
+            "hash": "h1",
+            "mode": mode,
+        }
+
+    monkeypatch.setattr(nh, "capture_window", fake_capture)
+    kernel.settings.set("neutral_hub.adapter", "off")
+
+    # 1) 命令ハブのショートカット（画面追加 / 画面: / 動画:）
+    r_add = await kernel.hub_command("画面追加: Siege")
+    assert r_add["ok"] and "Siege" in kernel.settings.get("neutral_hub.screen_windows")
+
+    r_still = await kernel.hub_command("画面: Siege")
+    assert r_still["ok"] and r_still["action"] == "screen_watch"
+    assert r_still["watch"]["mode"] == "still"
+    assert any(ev == "artifact.open" and d["path"] == "images/sabbath_watch/cap.png" for ev, d in events)
+
+    events.clear()
+    r_burst = await kernel.hub_command("動画: Siege")
+    assert r_burst["ok"] and r_burst["watch"]["mode"] == "burst"
+    assert any(ev == "artifact.open" and d["path"] == "images/sabbath_watch/cap.webp" for ev, d in events)
+
+    # 2) キャラ用ツール sabbath_watch（burst で右画面へ飛ばす）
+    iroha = kernel.registry.get("nanakiba_iroha")
+    room = kernel.rooms.get("dm:nanakiba_iroha")
+    tb = kernel._toolbox(Turn(room=room, start_index=0), iroha)
+    assert "sabbath_watch" in {s.name for s in tb.specs_for("chat")}
+    res = await tb.run(ToolCall(call_id="w1", name="sabbath_watch", args={"title": "龍頂", "mode": "burst", "duration": 1.0}))
+    assert not res.is_error and "images/sabbath_watch/cap.webp" in res.content
+
+    # 3) Heartbeat の ping_text が screen シードの時は view_image / sabbath_watch を案内する
+    verdict = hb.Verdict(fire=True, reason="test", mode="base", ping="normal", prob=1.0, dice=0.1, directive="様子を見る")
+    txt = hb.ping_text(verdict, {"kind": "seed", "source": "screen", "title": "画面「Siege」12:00", "excerpt": "パス: images/sabbath_watch/cap.png"})
+    assert "view_image" in txt and "sabbath_watch" in txt

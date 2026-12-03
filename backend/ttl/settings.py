@@ -91,8 +91,10 @@ DEFAULTS: dict[str, Any] = {
     # sources：chat（ユーザー発言）・inbox（inbox/ のファイル）・trend（feeds の RSS）・browser（browser_urls）・github（github_repos）。
     # inject_on_chat：久々の会話（chat_idle_min 分以上空き）にも未消費シードを1枚添える（Heartbeat OFF キャラにも届く）
     "neutral_hub": {"enabled": True, "clock_sec": 60, "interval_min": 60, "adapter": "auto", "model": None,
-                    "sources": {"chat": True, "inbox": True, "trend": True, "browser": True, "github": True},
+                    "sources": {"chat": True, "inbox": True, "trend": True, "browser": True, "github": True, "screen": True},
                     "feeds": [], "browser_urls": [], "github_repos": [], "github_from_memory_sync": True,
+                    "screen_windows": [], "screen_open_artifact": True,
+                    "gamerseye": {"python": "", "dir": ""},
                     "inject_prob": 0.6, "inject_on_chat": True, "chat_idle_min": 30,
                     "max_per_crawl": 5, "max_seeds": 500},
     # 同期先はキャラ・グループごと（ユーザーデータの memory_sync.json、memtargets.py）。ここには持たない

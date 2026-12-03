@@ -68,7 +68,7 @@ async def dispatch(kernel: Kernel, cmd: str, args: dict[str, Any]) -> Any:
 BACKGROUND_CMDS = {
     "workspace.exec", "workspace.search",
     "distill.run", "memory.sync", "memory.target", "persona.sync", "persona.eval",
-    "hub.crawl", "hub.command", "mcp.reload", "models.list", "character.models", "voice.transcribe",
+    "hub.crawl", "hub.watch", "hub.command", "mcp.reload", "models.list", "character.models", "voice.transcribe",
 }
 
 

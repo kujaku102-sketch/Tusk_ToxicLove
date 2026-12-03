@@ -459,7 +459,10 @@ def pick_recall_snippet(
 def ping_text(verdict: Verdict, recall: Optional[dict[str, str]] = None) -> str:
     if not recall:
         return f"{PING_TAG}（ユーザーの発言ではない。{verdict.directive}）"
-    if recall.get("kind") == "seed":
+    if recall.get("kind") == "seed" and recall.get("source") == "screen":
+        lead = ("サバスちゃんがウィンドウ画面を撮って置いておいた話題（中立の記録。静止画を見るなら view_image に "
+                "パスを渡して確認できるし、今のリアルタイムの様子や5FPS動画が欲しければ sabbath_watch を呼べる）：")
+    elif recall.get("kind") == "seed":
         lead = ("最近のユーザーの日常・世の中の話題のメモ（中立の記録。読み上げず、「そういえばさー」と自分から"
                 "話を広げるきっかけにしてよい。自分の視点で反応する。無理に使わなくてもよい）：")
     elif recall.get("kind") == "focus":

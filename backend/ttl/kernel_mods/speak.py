@@ -130,10 +130,16 @@ class SpeakOps:
             elapsed_m = float(pre_el.get("_elapsed_min") or 0.0)
             chat_seed = self.hub_seed_for_chat(char, room, state, elapsed_m)
             if chat_seed:
-                seed_note = (
-                    f"[サバスちゃんが集めた最近のネタ（話のきっかけに使いたければ自然に拾っていい。無理に触れなくてよい）]\n"
-                    f"- {chat_seed['title']}: {chat_seed['excerpt']}"
-                )
+                if chat_seed.get("source") == "screen":
+                    seed_note = (
+                        f"[サバスちゃんがウィンドウ画面を撮って置いておいた話題（静止画を見るなら view_image にパスを渡して確認できるし、今の様子や5FPS動画が欲しければ sabbath_watch を呼べる）]\n"
+                        f"- {chat_seed['title']}: {chat_seed['excerpt']}"
+                    )
+                else:
+                    seed_note = (
+                        f"[サバスちゃんが集めた最近のネタ（話のきっかけに使いたければ自然に拾っていい。無理に触れなくてよい）]\n"
+                        f"- {chat_seed['title']}: {chat_seed['excerpt']}"
+                    )
                 tone = "\n".join(p for p in (tone, seed_note) if p)
         # 吹き出しの連投（TTL だけ。人格には書かない）：毎ターン発言の直前に一言添えて、表面ログの整形で分ける
         split_on = split_reply.enabled(self.settings, char.character_id, room, kind)
@@ -609,6 +615,7 @@ class SpeakOps:
             character=char,
             room_id=turn.room.room_id,
             workspace=self.workspace_for(turn.room),
+            workspace_name=turn.room.workspace or "default",
             run_cmd_policy=self.settings.get("tools.run_cmd.policy", "ask"),
             run_cmd_allowlist=list(self.settings.get("tools.run_cmd.allowlist", [])),
             run_cmd_read_only_auto=bool(self.settings.get("tools.run_cmd.read_only_auto", True)),
@@ -639,6 +646,7 @@ class SpeakOps:
             core_port=int(getattr(self, "core_port", 0) or self.settings.get("server.port", 8765) or 0),
             hub_sticky=self.hub_sticky_tool if self.hub_enabled() else None,
             hub_research=self.hub_research if self.hub_enabled() else None,
+            hub_watch=self.hub_watch if self.hub_enabled() else None,
             mcp=getattr(self, "mcp", None),
             mcp_allow_servers=list(self.settings.get("mcp.allow_servers") or []),
             module_host=self.modules,

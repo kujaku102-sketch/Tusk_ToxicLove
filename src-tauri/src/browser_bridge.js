@@ -210,15 +210,16 @@
   async function click(args, who) {
     const el = pick(args.n, args.label);
     const { x, y } = await aim(el, who);
-    const opts = { bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, button: 0, view: window };
+    const opts = { bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, button: 0, detail: 1, view: window };
     const P = window.PointerEvent || MouseEvent;
     el.dispatchEvent(new P("pointerdown", { ...opts, pointerType: "mouse", isPrimary: true }));
     el.dispatchEvent(new MouseEvent("mousedown", opts));
-    if (el.focus) el.focus({ preventScroll: true });
+    if (typeof el.focus === "function") el.focus({ preventScroll: true });
     el.dispatchEvent(new P("pointerup", { ...opts, pointerType: "mouse", isPrimary: true }));
     el.dispatchEvent(new MouseEvent("mouseup", opts));
     if (el.tagName === "A" && el.target && el.target !== "_self" && /^https?:/.test(el.href)) location.assign(el.href);
-    else el.click();
+    else if (typeof el.click === "function") el.click();
+    else el.dispatchEvent(new MouseEvent("click", opts));
     await sleep(500);
     return { url: location.href };
   }

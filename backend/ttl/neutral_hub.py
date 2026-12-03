@@ -25,6 +25,8 @@ import os
 import random
 import re
 import shutil
+import subprocess
+import sys
 import time
 import urllib.error
 import urllib.request
@@ -37,7 +39,7 @@ from typing import Any, Callable, Optional
 
 from . import errors, secret_guard
 
-SOURCES = ("chat", "inbox", "trend", "browser", "browser_private", "github")
+SOURCES = ("chat", "inbox", "trend", "browser", "browser_private", "github", "screen")
 SCOPE_OF = {
     "chat": "PRIVATE_CORE",
     "inbox": "PRIVATE_CORE",
@@ -45,6 +47,7 @@ SCOPE_OF = {
     "browser": "PUBLIC_SAFE",
     "browser_private": "PRIVATE_CORE",
     "github": "PRIVATE_CORE",
+    "screen": "PRIVATE_CORE",
 }
 DEFAULT_MODELS = {"anthropic": "claude-haiku-5-5", "gemini": "gemini-3.5-flash-lite", "openai_compat": "gpt-4o-mini"}
 INBOX_SUFFIXES = (".txt", ".md", ".json", ".eml")
@@ -67,6 +70,8 @@ LINES = {
     "happy": "ﾈﾀ ﾜﾀｼﾀﾖ！",
     "powerup": "ｾｲﾉｳ ｶｲﾎｳ！",
     "research": "ｼﾗﾍﾞﾃﾙﾖ！",
+    "watch": "ｶﾞﾒﾝ ﾐﾃﾙﾖ…",
+    "screen": "ｶﾞﾒﾝ ﾄｯﾃｷﾀﾖ！",
     "sticky": "ﾌｾﾝ ﾊｯﾀﾖ！",
     "done": "ｶﾝﾘｮｳ ｼﾀﾖ！",
     "fail": "ﾐﾏﾜﾚﾅｶｯﾀ…",
@@ -100,10 +105,12 @@ COMMAND_SYSTEM = """\
 - "research": 話題やURLを調べる（"query": 調べる内容, "url": URLがあれば）
 - "add_url": 巡回URLリストに足す（"url": "https://...", "private": false）
 - "add_repo": GitHub流し見リポを足す（"repo": "owner/repo"）
+- "screen_watch": 指定ウィンドウの画面を撮って見せる（"title": ウィンドウ名, "mode": "still" または "burst"）
+- "add_screen": 画面見守りリストにウィンドウ名を足す（"title": ウィンドウ名）
 - "reply": ツール操作が不要な短い返答（"reply": 1〜2文の簡潔な返答）
 
 出力は JSON だけ（コードブロックなし）：
-{{"action": "...", "text": "", "target": "", "query": "", "url": "", "repo": "", "private": false, "reply": "", "report": "半角カナ20字以内"}}
+{{"action": "...", "text": "", "target": "", "query": "", "url": "", "repo": "", "title": "", "mode": "still", "private": false, "reply": "", "report": "半角カナ20字以内"}}
 """
 
 RESEARCH_SYSTEM = """\
@@ -204,6 +211,12 @@ class HubStore:
                     "tags": c.get("tags") or [], "consumed_by": []}
             if c.get("origin_room"):
                 seed["origin_room"] = str(c["origin_room"])
+            if c.get("artifact_path"):
+                seed["artifact_path"] = str(c["artifact_path"])
+            if c.get("workspace"):
+                seed["workspace"] = str(c["workspace"])
+            if c.get("window"):
+                seed["window"] = str(c["window"])
             seeds.append(seed)
             added.append(seed)
         if added:
@@ -693,6 +706,15 @@ def parse_command_fast(text: str) -> Optional[dict[str, Any]]:
     if s.endswith(("調べて", "調べてきて", "を調査して", "検索して")):
         um = _URL_IN_TEXT.search(s)
         return {"action": "research", "query": s, "url": um.group(0) if um else ""}
+    m = re.match(r"^(?:画面追加|監視追加|ウィンドウ追加|add\s+screen)\s*[:： ]?\s*(.+)$", s, re.I)
+    if m:
+        return {"action": "add_screen", "title": m.group(1).strip()}
+    m = re.match(r"^(?:動画|連射|録画|画面動画|burst)\s*[:： ]\s*(.+)$", s, re.I)
+    if m:
+        return {"action": "screen_watch", "title": m.group(1).strip(), "mode": "burst"}
+    m = re.match(r"^(?:画面|スクショ|撮って|ウォッチ|watch)\s*[:： ]\s*(.+)$", s, re.I)
+    if m:
+        return {"action": "screen_watch", "title": m.group(1).strip(), "mode": "still"}
     return None
 
 
@@ -708,3 +730,239 @@ def parse_command_json(raw: str) -> dict[str, Any]:
     if not isinstance(data, dict):
         return {"action": "reply", "reply": "うまく読めなかった…"}
     return data
+
+
+
+# ---------------------------------------------------------------------- GamersEYE 画面見守り（API 0円ローカル撮影）
+
+SCREEN_SUBDIR = "images/sabbath_watch"
+SCREEN_MAX_BYTES = 4_800_000
+SCREEN_MAX_KEEP = 30
+
+_GAMERSEYE_CAPTURE_SCRIPT = """
+import hashlib, json, sys
+from io import BytesIO
+from pathlib import Path
+
+cfg = json.loads(sys.argv[1])
+skill_dir = Path(cfg["skill_dir"])
+core_dir = skill_dir / "gamerseye_core"
+for d in (str(skill_dir), str(core_dir)):
+    if d not in sys.path:
+        sys.path.insert(0, d)
+
+from gamerseye_core.runner import ComputerUseRunner
+from PIL import Image
+
+def _shrink(img, scale):
+    w = max(64, int(img.width * scale))
+    h = max(64, int(img.height * scale))
+    return img.resize((w, h), Image.Resampling.LANCZOS)
+
+def _hash_img(img):
+    g = img.convert("L").resize((64, 64), Image.Resampling.BILINEAR)
+    quant = bytes(p >> 4 for p in g.tobytes())
+    return hashlib.sha256(quant).hexdigest()[:16]
+
+runner = ComputerUseRunner(title_regex=cfg.get("title") or None, pid=cfg.get("pid"))
+try:
+    st = runner.get_status()
+    out_path = Path(cfg["out_path"])
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    mode = cfg.get("mode") or "still"
+    max_bytes = int(cfg.get("max_bytes") or 4_800_000)
+
+    if mode == "burst":
+        fps = max(1, min(15, int(cfg.get("fps") or 5)))
+        dur = max(0.3, min(5.0, float(cfg.get("duration") or 1.0)))
+        frames = runner.vision.capture_burst(duration=dur, fps=fps, mode="full")
+        if not frames:
+            raise RuntimeError("no frames captured")
+        raw = runner.vision.build_animated_bytes(frames, fps=fps, format="WEBP")
+        for scale in (0.75, 0.55):
+            if len(raw) <= max_bytes:
+                break
+            frames = [_shrink(f, scale) for f in frames]
+            raw = runner.vision.build_animated_bytes(frames, fps=fps, format="WEBP")
+        out_path.write_bytes(raw)
+        ref = frames[-1]
+        w, h = ref.width, ref.height
+    else:
+        img = runner.vision.capture(ensure_foreground=False)
+        ref = img
+        for scale in (1.0, 0.75, 0.55):
+            cur = img if scale == 1.0 else _shrink(img, scale)
+            buf = BytesIO()
+            cur.save(buf, format="PNG", optimize=True)
+            raw = buf.getvalue()
+            if len(raw) <= max_bytes or scale == 0.55:
+                out_path.write_bytes(raw)
+                w, h = cur.width, cur.height
+                break
+
+    print(json.dumps({
+        "ok": True,
+        "title": st.get("title") or cfg.get("title") or "",
+        "pid": st.get("pid"),
+        "width": w,
+        "height": h,
+        "bytes": len(raw),
+        "hash": _hash_img(ref),
+    }, ensure_ascii=False))
+finally:
+    runner.close()
+"""
+
+
+def _safe_slug(name: str) -> str:
+    s = re.sub(r"[^A-Za-z0-9._-]+", "_", str(name or "").strip()).strip("._-")
+    return (s or "window")[:32]
+
+
+def screen_entries_from_settings(entries: list[Any]) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for item in entries or []:
+        if isinstance(item, str):
+            t = item.strip()
+            pid = None
+        elif isinstance(item, dict):
+            t = str(item.get("title") or "").strip()
+            pid = int(item["pid"]) if item.get("pid") is not None else None
+        else:
+            continue
+        if not t or t in seen:
+            continue
+        seen.add(t)
+        out.append({"title": t, "pid": pid})
+    return out
+
+
+def resolve_gamerseye(workspace: Optional[Path] = None, cfg: Optional[dict[str, Any]] = None) -> tuple[str, Path]:
+    """GamersEYE の Python 実行ファイルとスキルディレクトリ（gamerseye_core を含む親）を解決する。"""
+    c = cfg if isinstance(cfg, dict) else {}
+    py_cand = [
+        str(c.get("python") or "").strip(),
+        r"D:\work\venvs\gamerseye\Scripts\python.exe",
+        sys.executable,
+    ]
+    py_exe = ""
+    for item in py_cand:
+        if item and Path(item).is_file():
+            py_exe = item
+            break
+    if not py_exe:
+        py_exe = sys.executable
+
+    dir_cand = [
+        str(c.get("dir") or "").strip(),
+        str(Path(workspace) / "gamerseye") if workspace else "",
+        r"D:\.claude\skills\gamerseye",
+        str(Path.home() / ".claude" / "skills" / "gamerseye"),
+    ]
+    skill_dir: Optional[Path] = None
+    for item in dir_cand:
+        if not item:
+            continue
+        d = Path(item)
+        if (d / "gamerseye_core" / "runner.py").is_file():
+            skill_dir = d
+            break
+    if skill_dir is None:
+        raise FileNotFoundError("GamersEYE (gamerseye_core) が見つからないよ")
+    return py_exe, skill_dir
+
+
+def _cleanup_old_watches(watch_dir: Path, max_keep: int = SCREEN_MAX_KEEP) -> None:
+    if max_keep <= 0 or not watch_dir.is_dir():
+        return
+    files = sorted(
+        (p for p in watch_dir.iterdir() if p.is_file() and p.suffix.lower() in (".png", ".webp", ".gif")),
+        key=lambda p: p.stat().st_mtime,
+        reverse=True,
+    )
+    for old in files[max_keep:]:
+        try:
+            old.unlink()
+        except OSError:
+            pass
+
+
+def capture_window(
+    workspace: Path,
+    title: str,
+    *,
+    mode: str = "still",
+    fps: int = 5,
+    duration: float = 1.0,
+    pid: Optional[int] = None,
+    gamerseye_cfg: Optional[dict[str, Any]] = None,
+    max_keep: int = SCREEN_MAX_KEEP,
+    now: Optional[float] = None,
+) -> dict[str, Any]:
+    """API コスト 0 円で GamersEYE を使い、指定ウィンドウをワークスペース内へ保存する。"""
+    t = str(title or "").strip()
+    if not t and pid is None:
+        raise ValueError("ウィンドウ名（title）か pid を指定してね")
+    m = "burst" if str(mode or "").strip().lower() == "burst" else "still"
+    py_exe, skill_dir = resolve_gamerseye(workspace, gamerseye_cfg)
+    ws_root = Path(workspace).resolve()
+    watch_dir = ws_root / SCREEN_SUBDIR
+    watch_dir.mkdir(parents=True, exist_ok=True)
+    ts = now or time.time()
+    stamp = time.strftime("%Y%m%d_%H%M%S", time.localtime(ts))
+    ext = "webp" if m == "burst" else "png"
+    out_file = watch_dir / f"{_safe_slug(t or f'pid{pid}')}_{stamp}_{uuid.uuid4().hex[:4]}.{ext}"
+
+    payload = {
+        "skill_dir": str(skill_dir),
+        "title": t,
+        "pid": pid,
+        "mode": m,
+        "fps": int(fps or 5),
+        "duration": float(duration or 1.0),
+        "out_path": str(out_file),
+        "max_bytes": SCREEN_MAX_BYTES,
+    }
+    env = dict(os.environ)
+    d_tmp = Path(r"D:\work\tmp")
+    if d_tmp.is_dir():
+        env.setdefault("TEMP", str(d_tmp))
+        env.setdefault("TMP", str(d_tmp))
+    kw: dict[str, Any] = {
+        "env": env,
+        "capture_output": True,
+        "text": True,
+        "encoding": "utf-8",
+        "errors": "replace",
+        "timeout": 30,
+    }
+    if os.name == "nt":
+        kw["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    proc = subprocess.run([py_exe, "-c", _GAMERSEYE_CAPTURE_SCRIPT, json.dumps(payload, ensure_ascii=False)], **kw)
+    if proc.returncode != 0:
+        err = (proc.stderr or proc.stdout or "").strip().splitlines()
+        msg = err[-1] if err else f"exit={proc.returncode}"
+        raise RuntimeError(f"GamersEYE 撮影失敗: {msg[:240]}")
+
+    lines = [ln.strip() for ln in (proc.stdout or "").splitlines() if ln.strip()]
+    if not lines:
+        raise RuntimeError("GamersEYE から応答が返らなかった")
+    info = json.loads(lines[-1])
+    if not info.get("ok") or not out_file.is_file():
+        raise RuntimeError("GamersEYE の画像保存に失敗した")
+
+    _cleanup_old_watches(watch_dir, max_keep=max_keep)
+    rel = out_file.relative_to(ws_root).as_posix()
+    return {
+        "ok": True,
+        "path": rel,
+        "abs_path": str(out_file),
+        "title": str(info.get("title") or t),
+        "pid": info.get("pid"),
+        "width": int(info.get("width") or 0),
+        "height": int(info.get("height") or 0),
+        "bytes": int(info.get("bytes") or out_file.stat().st_size),
+        "hash": str(info.get("hash") or ""),
+        "mode": m,
+    }

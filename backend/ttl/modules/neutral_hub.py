@@ -36,6 +36,21 @@ SABBATH_SPECS: list[ToolSpec] = [
             "required": ["query"],
         },
     ),
+    ToolSpec(
+        "sabbath_watch",
+        "使い魔「サバスちゃん」の性能解放モードで指定ウィンドウの画面を撮って右の画面（アーティファクト）へ届け、パスを返す（API 0円）。静止画（still）と5FPS連射アニメWebP（burst）を選べる。",
+        {
+            "type": "object",
+            "properties": {
+                "title": {"type": "string", "description": "対象ウィンドウのタイトル（部分一致/正規表現）。省略時は設定済みウィンドウ"},
+                "mode": {"type": "string", "enum": ["still", "burst"], "description": "still=静止画PNG / burst=5FPS連射アニメWebP（既定 still）"},
+                "duration": {"type": "number", "description": "burst 時の撮影秒数（既定 1.0、最大 5.0）"},
+                "fps": {"type": "integer", "description": "burst 時のFPS（既定 5、最大 15）"},
+                "open_in_ui": {"type": "boolean", "description": "撮った画像を右の画面に自動で開くか（既定 true）"},
+            },
+            "required": [],
+        },
+    ),
 ]
 
 
@@ -61,6 +76,37 @@ async def _t_sabbath_research(tb: Any, query: str, url: str = "", save_seed: boo
     if res.get("url"):
         out += f"\nソース: {res['url']}"
     return _truncate(out, 4000)
+
+
+async def _t_sabbath_watch(
+    tb: Any,
+    title: str = "",
+    mode: str = "still",
+    duration: float = 1.0,
+    fps: int = 5,
+    open_in_ui: bool = True,
+) -> str:
+    if tb.ctx.hub_watch is None:
+        raise ToolError("サバスちゃん（中立ハブ）が OFF になってるよ")
+    try:
+        res = await tb.ctx.hub_watch(
+            title,
+            mode=mode,
+            duration=float(duration or 1.0),
+            fps=int(fps or 5),
+            workspace_name=getattr(tb.ctx, "workspace_name", "default") or "default",
+            open_artifact=bool(open_in_ui),
+            save_seed=False,
+            owner=tb.ctx.character.character_id,
+        )
+    except (ValueError, FileNotFoundError, RuntimeError) as exc:
+        raise ToolError(str(exc))
+    return (
+        f"撮ってきたよ: {res['path']}（ウィンドウ「{res['title']}」"
+        f" {res['width']}x{res['height']}, {res['mode']}, {res['bytes']}B）。"
+        + ("右の画面に開いておいた。" if open_in_ui else "")
+        + " 静止画の中身を自分の目で見るなら view_image にこのパスを渡してね。"
+    )
 
 
 class NeutralHubModule:
@@ -104,6 +150,16 @@ class NeutralHubModule:
         return {
             "hub.status": lambda k, _a: asyncio.to_thread(k.hub_status),
             "hub.crawl": crawl,
+            "hub.watch": lambda k, a: k.hub_watch(
+                str(a.get("title") or ""),
+                mode=str(a.get("mode") or "still"),
+                fps=int(a.get("fps") or 5),
+                duration=float(a.get("duration") or 1.0),
+                workspace_name=str(a.get("workspace") or "default"),
+                open_artifact=bool(a.get("open_artifact", True)),
+                save_seed=bool(a.get("save_seed", False)),
+                owner=str(a.get("owner") or "user"),
+            ),
             "hub.remove": remove_seed,
             "hub.command": lambda k, a: k.hub_command(str(a.get("text") or "")),
             "hub.sticky_add": lambda k, a: k.hub_sticky_add(str(a.get("text") or ""), owner=str(a.get("owner") or "user")),
@@ -112,7 +168,7 @@ class NeutralHubModule:
         }
 
     def tool_specs(self, tb: Any) -> list[ToolSpec]:
-        if tb.ctx.hub_sticky is None and tb.ctx.hub_research is None:
+        if tb.ctx.hub_sticky is None and tb.ctx.hub_research is None and tb.ctx.hub_watch is None:
             return []
         return list(SABBATH_SPECS)
 
@@ -121,6 +177,8 @@ class NeutralHubModule:
             return lambda **kw: _t_sabbath_sticky(tb, **kw)
         if name == "sabbath_research":
             return lambda **kw: _t_sabbath_research(tb, **kw)
+        if name == "sabbath_watch":
+            return lambda **kw: _t_sabbath_watch(tb, **kw)
         return None
 
 

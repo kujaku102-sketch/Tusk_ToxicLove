@@ -325,6 +325,13 @@ async function loadGeneral() {
       setKey("neutral_hub.github_repos", repos, $("g-hub-repos"));
     };
   }
+  if ($("g-hub-screens")) {
+    $("g-hub-screens").value = (hub.screen_windows || []).map((x) => typeof x === "string" ? x : (x && x.title) || "").filter(Boolean).join("\n");
+    $("g-hub-screens").onchange = () => {
+      const wins = $("g-hub-screens").value.split("\n").map((x) => x.trim()).filter(Boolean);
+      setKey("neutral_hub.screen_windows", wins, $("g-hub-screens"));
+    };
+  }
 }
 
 // --- コマンド実行・権限

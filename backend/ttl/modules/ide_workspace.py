@@ -911,7 +911,7 @@ class IdeWorkspaceModule:
             "changes.list": chg_list,
             "changes.show": lambda k, a: asyncio.to_thread(k.changes.show, a["turn_id"], a["path"]),
             "changes.revert": chg_revert,
-            "artifact.open": lambda k, a: (k.emit("artifact.open", {"path": a["path"], "range": a.get("range")}) or {"ok": True}),
+            "artifact.open": lambda k, a: (k.emit("artifact.open", {"path": a["path"], "range": a.get("range"), **({"workspace": a["workspace"]} if a.get("workspace") else {})}) or {"ok": True}),
         }
 
     def tool_specs(self, _tb: Any) -> list[ToolSpec]:

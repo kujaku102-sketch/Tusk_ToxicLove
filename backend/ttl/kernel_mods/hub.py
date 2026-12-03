@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import random
 import time
+from pathlib import Path
 from typing import Any, Optional
 
 from .. import errors
@@ -118,6 +119,7 @@ class HubOps:
             "browser_urls": list(self.settings.get("neutral_hub.browser_urls", []) or []),
             "github_repos": list(self.settings.get("neutral_hub.github_repos", []) or []),
             "effective_github_repos": self._github_repos(),
+            "screen_windows": list(self.settings.get("neutral_hub.screen_windows", []) or []),
             "seeds": list(reversed(seeds[-20:])),
             "stickies": list(reversed(stickies[-20:])),
             "log": list(self._log_list()[-10:]),
@@ -201,6 +203,50 @@ class HubOps:
                 if priv_b:
                     blocks.append(("browser_private", nh.mask(priv_b)))
 
+            seen_scr = dict(st.get("screen_seen") or {})
+            scr_entries = nh.screen_entries_from_settings(self.settings.get("neutral_hub.screen_windows") or [])
+            screen_cards: list[dict[str, Any]] = []
+            screen_opens: list[dict[str, str]] = []
+            if sources.get("screen", True) and scr_entries:
+                ws_root = self.workspace_for(name="default")
+                ge_cfg = dict(self.settings.get("neutral_hub.gamerseye") or {})
+                for entry in scr_entries[:4]:
+                    try:
+                        res = await asyncio.to_thread(
+                            nh.capture_window,
+                            ws_root,
+                            entry["title"],
+                            mode="still",
+                            pid=entry.get("pid"),
+                            gamerseye_cfg=ge_cfg,
+                            now=now,
+                        )
+                    except Exception as exc:
+                        errors.minor("M371", "neutral_hub", "screen", entry["title"][:40], repr(exc)[:140])
+                        continue
+                    h = str(res.get("hash") or "")
+                    if h and seen_scr.get(entry["title"]) == h:
+                        try:
+                            Path(res["abs_path"]).unlink(missing_ok=True)
+                        except OSError:
+                            pass
+                        continue
+                    if h:
+                        seen_scr[entry["title"]] = h
+                    hhmm = time.strftime("%H:%M", time.localtime(now))
+                    wtitle = str(res.get("title") or entry["title"]).strip()
+                    screen_cards.append({
+                        "source": "screen",
+                        "topic": f"画面「{wtitle[:18]}」{hhmm}",
+                        "summary": f"ウィンドウ「{wtitle}」({res['width']}x{res['height']}) の画面を更新保存した。パス: {res['path']}",
+                        "tags": ["画面", "GamersEYE"],
+                        "artifact_path": res["path"],
+                        "workspace": "default",
+                        "window": wtitle,
+                    })
+                    if self.settings.get("neutral_hub.screen_open_artifact", True):
+                        screen_opens.append({"path": res["path"], "workspace": "default"})
+
             def advance() -> None:
                 st.update({
                     "last_crawl": int(now),
@@ -208,6 +254,7 @@ class HubOps:
                     "feeds_seen": seen_feeds,
                     "github_seen": seen_gh,
                     "browser_seen": seen_br,
+                    "screen_seen": seen_scr,
                 })
                 self.hub.save_state(st)
                 done = self.hub.inbox / "done"
@@ -218,10 +265,22 @@ class HubOps:
                     except OSError as exc:
                         errors.minor("M371", "neutral_hub", "inbox", p.name, repr(exc)[:120])
 
-            if not blocks:
+            if not blocks and not screen_cards:
                 advance()
                 self._sabbath("idle")
                 return {"added": [], "skipped": "nothing_new"}
+
+            if not blocks and screen_cards:
+                added = self.hub.add(screen_cards, max_seeds=int(self.settings.get("neutral_hub.max_seeds", 500)), now=now)
+                advance()
+                for op in screen_opens:
+                    self.emit("artifact.open", op)
+                if added:
+                    self._sabbath("sparkle", nh.LINES["screen"], added=len(added))
+                    self.emit("hub.seeds", {"added": [s["id"] for s in added]})
+                else:
+                    self._sabbath("idle")
+                return {"added": added, "report": nh.LINES["screen"] if added else ""}
 
             setting_adapter, candidates = self._hub_candidates()
             if not candidates:
@@ -261,8 +320,10 @@ class HubOps:
             if cards is None:
                 self._sabbath("sleep", nh.LINES["fail"])
                 return {"added": [], "skipped": "model_unavailable"}
-            added = self.hub.add(cards, max_seeds=int(self.settings.get("neutral_hub.max_seeds", 500)), now=now)
+            added = self.hub.add(cards + screen_cards, max_seeds=int(self.settings.get("neutral_hub.max_seeds", 500)), now=now)
             advance()
+            for op in screen_opens:
+                self.emit("artifact.open", op)
             if added:
                 self._sabbath("sparkle", report or nh.LINES["sparkle"], added=len(added))
                 self.emit("hub.seeds", {"added": [s["id"] for s in added]})
@@ -404,6 +465,73 @@ class HubOps:
         self._sabbath("happy", nh.LINES["done"])
         return {"query": q, "url": source_url, "summary": summary, "seed": seed}
 
+    async def hub_watch(
+        self,
+        title: str = "",
+        *,
+        mode: str = "still",
+        fps: int = 5,
+        duration: float = 1.0,
+        pid: Optional[int] = None,
+        workspace_name: str = "default",
+        open_artifact: bool = True,
+        save_seed: bool = False,
+        owner: str = "user",
+    ) -> dict[str, Any]:
+        """API 0円でサバスちゃんがウィンドウを撮影し、アーティファクトへ届ける。"""
+        from .. import neutral_hub as nh
+
+        t = str(title or "").strip()
+        if not t and pid is None:
+            entries = nh.screen_entries_from_settings(self.settings.get("neutral_hub.screen_windows") or [])
+            if entries:
+                t = entries[0]["title"]
+                pid = entries[0].get("pid")
+        if not t and pid is None:
+            raise ValueError("ウィンドウ名を指定するか、設定の『見守りウィンドウ』に登録してね")
+
+        ws_name = str(workspace_name or "default")
+        ws_root = self.workspace_for(name=ws_name)
+        ge_cfg = dict(self.settings.get("neutral_hub.gamerseye") or {})
+        self._sabbath("powerup", nh.LINES["watch"])
+        try:
+            res = await asyncio.to_thread(
+                nh.capture_window,
+                ws_root,
+                t,
+                mode=mode,
+                fps=fps,
+                duration=duration,
+                pid=pid,
+                gamerseye_cfg=ge_cfg,
+            )
+        except Exception:
+            self._sabbath("idle", nh.LINES["fail"])
+            raise
+
+        if open_artifact:
+            self.emit("artifact.open", {"path": res["path"], "workspace": ws_name})
+
+        seed = None
+        if save_seed:
+            wtitle = str(res.get("title") or t)
+            hhmm = time.strftime("%H:%M")
+            added = self.hub.add([{
+                "source": "screen",
+                "topic": f"画面「{wtitle[:18]}」{hhmm}",
+                "summary": f"ウィンドウ「{wtitle}」({res['width']}x{res['height']}) を撮影({res['mode']})。パス: {res['path']}",
+                "tags": ["画面", owner],
+                "artifact_path": res["path"],
+                "workspace": ws_name,
+                "window": wtitle,
+            }])
+            if added:
+                seed = added[0]
+                self.emit("hub.seeds", {"added": [seed["id"]]})
+
+        self._sabbath("happy", nh.LINES["screen"])
+        return {**res, "workspace": ws_name, "seed": seed}
+
     async def hub_command(self, text: str) -> dict[str, Any]:
         """サバスちゃん命令ハブ UI からの直接命令を解釈・実行する。"""
         from .. import memtargets
@@ -488,6 +616,27 @@ class HubOps:
             res = await self.hub_research(str(cmd.get("query") or raw_in), url=str(cmd.get("url") or ""), save_seed=True, owner="user")
             reply = res["summary"]
             extra["research"] = res
+        elif action == "screen_watch":
+            wtitle = str(cmd.get("title") or "").strip()
+            wmode = str(cmd.get("mode") or "still").strip().lower()
+            try:
+                res = await self.hub_watch(wtitle, mode=wmode, open_artifact=True, save_seed=True, owner="user")
+                kind_label = "5FPSアニメWebP" if res["mode"] == "burst" else "静止画PNG"
+                reply = f"「{res['title']}」を{kind_label}で撮って右の画面に送ったよ！（{res['path']}）"
+                extra["watch"] = res
+            except Exception as exc:
+                reply = f"画面を撮れなかったよ: {exc}"
+        elif action == "add_screen":
+            wtitle = str(cmd.get("title") or "").strip()
+            if not wtitle:
+                reply = "監視したいウィンドウ名を指定してね。"
+            else:
+                wins = list(self.settings.get("neutral_hub.screen_windows") or [])
+                if wtitle not in wins:
+                    wins.append(wtitle)
+                    self.settings.set("neutral_hub.screen_windows", wins)
+                self._sabbath("happy", nh.LINES["done"])
+                reply = f"画面見守りリストに「{wtitle}」を追加したよ。"
         else:
             reply = str(cmd.get("reply") or "了解！").strip()
             self._sabbath("happy", str(cmd.get("report") or nh.LINES["done"])[:20])
@@ -517,7 +666,8 @@ class HubOps:
         self.hub.consume(seed["id"], char.character_id)
         self._sabbath("happy", char=char.character_id)
         return {"id": seed["id"], "kind": "seed", "title": seed.get("topic", ""),
-                "excerpt": seed.get("summary", ""), "source": seed.get("source", "")}
+                "excerpt": seed.get("summary", ""), "source": seed.get("source", ""),
+                "artifact_path": seed.get("artifact_path", ""), "workspace": seed.get("workspace", "")}
 
     def hub_seed_for_chat(
         self,
@@ -543,4 +693,5 @@ class HubOps:
         self.hub.consume(seed["id"], char.character_id)
         self._sabbath("happy", char=char.character_id)
         return {"id": seed["id"], "kind": "seed", "title": seed.get("topic", ""),
-                "excerpt": seed.get("summary", ""), "source": seed.get("source", "")}
+                "excerpt": seed.get("summary", ""), "source": seed.get("source", ""),
+                "artifact_path": seed.get("artifact_path", ""), "workspace": seed.get("workspace", "")}
