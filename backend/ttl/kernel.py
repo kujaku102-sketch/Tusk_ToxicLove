@@ -556,6 +556,8 @@ class Kernel(RoomOps, CharOps, AttachOps, SpeakOps, MemorySyncOps, AutoOps, HubO
         effort_key = "effort_work" if kind == "work" else "effort_chat"
         if char.provider.get(effort_key):
             opts["effort"] = char.provider[effort_key]
+        if "include_thoughts" not in opts and corpus_log.is_enabled(char, self.settings):
+            opts["include_thoughts"] = True
         opts.setdefault("context_cache", bool(self.settings.get("adapters.context_cache", True)))
         opts.setdefault("cache_ttl_sec", int(self.settings.get("adapters.cache_ttl_sec", 3600)))
         opts.setdefault("cache_disabled_models", list(self.settings.get("adapters.cache_disabled_models", []) or []))

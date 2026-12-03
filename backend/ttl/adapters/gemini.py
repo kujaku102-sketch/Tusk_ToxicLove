@@ -127,6 +127,25 @@ def _is_network_error(exc: BaseException) -> bool:
             return True
     return isinstance(exc, (ConnectionError, TimeoutError))
 
+_THINKING_LEVELS: dict[str, str] = {
+    "minimal": "MINIMAL",
+    "low": "LOW",
+    "medium": "MEDIUM",
+    "mid": "MEDIUM",
+    "high": "HIGH",
+    "max": "HIGH",
+}
+
+
+def _is_thinking_unsupported_error(exc: BaseException) -> bool:
+    """thinking_config / thinking_level が非対応モデルで 400 を返したか。"""
+    code = getattr(exc, "code", None) or getattr(exc, "status_code", None)
+    if code != 400:
+        return False
+    msg = f"{type(exc).__name__} {exc}".lower()
+    return any(k in msg for k in ("thinking", "thought"))
+
+
 class GeminiSession:
     def __init__(self, client: Any, spec: SessionSpec):
         self.client = client
@@ -134,6 +153,7 @@ class GeminiSession:
         self._tokens = 0
         self._limit = int(spec.options.get("context_limit") or DEFAULT_CONTEXT_LIMIT)
         self._cancelled = False
+        self._thinking_disabled = False
         self._cache_key: Optional[tuple] = None
         self._cache_name: Optional[str] = None
         disabled = {str(m).strip() for m in (spec.options.get("cache_disabled_models") or []) if str(m).strip()}
@@ -259,6 +279,59 @@ class GeminiSession:
         _append_content(contents, "user", cur_parts)
         return contents
 
+    def _thinking_config(self) -> Optional[Any]:
+        """spec.options（effort / thinking_level / thinking_budget / include_thoughts）から ThinkingConfig を組む。"""
+        from google.genai import types
+
+        if self._thinking_disabled:
+            return None
+        opts = self.spec.options or {}
+        raw_budget = opts.get("thinking_budget")
+        raw_level = opts.get("thinking_level")
+        if raw_level is None:
+            raw_level = opts.get("effort")
+        include_thoughts = bool(opts.get("include_thoughts", False))
+
+        kwargs: dict[str, Any] = {}
+        if raw_budget is not None and not isinstance(raw_budget, bool):
+            try:
+                kwargs["thinking_budget"] = int(raw_budget)
+            except (TypeError, ValueError):
+                pass
+        elif raw_level is not None:
+            norm = str(raw_level).strip().lower()
+            if norm in ("off", "none", "0", "false"):
+                kwargs["thinking_budget"] = 0
+            elif norm in _THINKING_LEVELS:
+                kwargs["thinking_level"] = _THINKING_LEVELS[norm]
+
+        if include_thoughts and kwargs.get("thinking_budget") != 0:
+            kwargs["include_thoughts"] = True
+        if not kwargs:
+            return None
+        return types.ThinkingConfig(**kwargs)
+
+    def _generation_kwargs(self) -> dict[str, Any]:
+        """temperature / top_p / top_k / max_output_tokens / thinking_config を GenerateContentConfig へ渡す。"""
+        opts = self.spec.options or {}
+        out: dict[str, Any] = {}
+        for key, cast in (
+            ("temperature", float),
+            ("top_p", float),
+            ("top_k", int),
+            ("max_output_tokens", int),
+        ):
+            val = opts.get(key)
+            if val is not None and not isinstance(val, bool):
+                try:
+                    out[key] = cast(val)
+                except (TypeError, ValueError):
+                    pass
+        tcfg = self._thinking_config()
+        if tcfg is not None:
+            out["thinking_config"] = tcfg
+        return out
+
     async def _build_config(
         self,
         tools: list[ToolSpec],
@@ -270,6 +343,7 @@ class GeminiSession:
         from google.genai import types
 
         afc = types.AutomaticFunctionCallingConfig(disable=True)
+        gen_kwargs = self._generation_kwargs()
         static_text = self._static_prefix(assembled)
         forced = bool(force_tool and any(t.name == force_tool for t in tools))
 
@@ -277,7 +351,11 @@ class GeminiSession:
         cache_name = None if forced else await self._cached_name(tools, static_text)
         self._cache_name = cache_name or None
         if cache_name:
-            return types.GenerateContentConfig(cached_content=cache_name, automatic_function_calling=afc), True
+            return types.GenerateContentConfig(
+                cached_content=cache_name,
+                automatic_function_calling=afc,
+                **gen_kwargs,
+            ), True
 
         if assembled is not None:
             sys_inst = assembled.full_system_instruction()
@@ -288,6 +366,7 @@ class GeminiSession:
             system_instruction=sys_inst,
             tools=_tools_config(tools),
             automatic_function_calling=afc,
+            **gen_kwargs,
         )
         if forced and force_tool:
             cfg = cfg.model_copy(
@@ -353,6 +432,8 @@ class GeminiSession:
                         for part in (content.parts if content and content.parts else []):
                             model_parts.append(part)
                             if getattr(part, "thought", False):
+                                if part.text:
+                                    yield Delta("thought", text=part.text)
                                 continue
                             if part.function_call is not None:
                                 fc = part.function_call
@@ -372,6 +453,10 @@ class GeminiSession:
                 return
             except gerr.APIError as exc:
                 code = getattr(exc, "code", 0) or 0
+                if not produced and not self._thinking_disabled and _is_thinking_unsupported_error(exc):
+                    errors.minor("M202", "adapter.gemini", "thinking", self.spec.model, "unsupported_fallback")
+                    self._thinking_disabled = True
+                    continue
                 if self._cache_key and not produced and code in (400, 403, 404) and "cach" in str(exc).lower():
                     errors.minor("M202", "adapter.gemini", "cache", self.spec.model, f"http_{code}_drop")
                     self._drop_cache(f"http_{code}")
@@ -405,12 +490,14 @@ class GeminiSession:
         """応答1回分のトークン数。cached は明示（cachedContents）でも暗黙キャッシュでも付く。"""
         if usage is None:
             return
+        thoughts = getattr(usage, "thoughts_token_count", None) or 0
         usage_log.record(
             "usage", who=self.spec.cache_key or "-", model=self.spec.model,
             cache=None if forced else self._cache_name,
             forced=True if forced else None,
             prompt=getattr(usage, "prompt_token_count", None) or 0,
             cached=getattr(usage, "cached_content_token_count", None) or 0,
+            thoughts=thoughts or None,
             output=getattr(usage, "candidates_token_count", None) or 0,
             total=getattr(usage, "total_token_count", None) or 0,
         )

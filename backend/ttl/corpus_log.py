@@ -204,6 +204,7 @@ def record_turn(
     final_mode: str,
     final_voice: Optional[dict[str, Any]],
     used_tools: list[str],
+    thoughts: str = "",
     is_heartbeat: bool = False,
     interrupted: bool = False,
     now: Optional[datetime] = None,
@@ -243,6 +244,8 @@ def record_turn(
         "final_voice": dict(final_voice) if isinstance(final_voice, dict) else None,
         "used_tools": list(used_tools),
     }
+    if thoughts:
+        rec["thoughts"] = thoughts
     return append_record(corpus_root, char.character_id, rec, now=dt)
 
 
