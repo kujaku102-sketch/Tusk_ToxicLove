@@ -70,3 +70,23 @@ def test_pick_port_skips_a_port_in_use():
         busy.listen()
         port = busy.getsockname()[1]
         assert pick_port("127.0.0.1", port) != port
+
+
+def test_gui_scripts_do_not_redeclare_top_level_names():
+    """本番 GUI の js は素の <script> で同じ場所に並ぶ。トップレベルの const/let/function/class が
+    ファイルをまたいでかぶると、後から読む方が丸ごと読めなくなる（preview.js と syntax.js の INLINE_RE で
+    Markdown プレビューが止まっていた）。"""
+    import re
+    from pathlib import Path
+
+    src = Path(__file__).resolve().parents[1] / "src"
+    files = re.findall(r'<script src="(js/[\w.]+\.js)"', (src / "index.html").read_text(encoding="utf-8"))
+    seen: dict[str, str] = {}
+    dup = []
+    pat = re.compile(r"^(?:async\s+)?(?:const|let|class|function\*?)\s+([A-Za-z_$][\w$]*)", re.M)
+    for f in files:
+        for name in pat.findall((src / f).read_text(encoding="utf-8")):
+            if name in seen and seen[name] != f:
+                dup.append(f"{name}: {seen[name]} / {f}")
+            seen.setdefault(name, f)
+    assert not dup, dup

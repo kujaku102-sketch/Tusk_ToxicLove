@@ -78,13 +78,32 @@ def cmd_memory(args: argparse.Namespace) -> int:
         return 0
     if args.action == "target":
         if not args.char or not args.value:
+            cli._out("ttl memory target <キャラID | room:<グループID>> <GitHub リポか Drive フォルダの URL> [-y]")
             cli._out("ttl memory target <キャラID | room:<グループID>> github <owner/リポ> [--branch main]")
             cli._out("ttl memory target <キャラID | room:<グループID>> drive <フォルダ>")
             cli._out("ttl memory target <キャラID | room:<グループID>> none")
             return 2
         scope, key = _memory_key(args.char)
         target = None
-        if args.value != "none":
+        if args.value not in ("none", "github", "drive", "gdrive"):  # URL を貼った：確かめてから紐づける
+            chk = cli._core("memory.target_check", {"scope": scope, "id": key, "url": args.value})
+            if chk.get("error"):
+                cli._out(f"{args.char}: ×{chk['error']}")
+                return 1
+            target = chk["target"]
+            n = chk.get("files")
+            cli._out(f"{args.char} → {chk['label']}" + (f"（向こうに {n} 件）" if n else ""))
+            if chk.get("replaces"):
+                cli._out(f"  いま: {chk['replaces']}")
+            if not getattr(args, "yes", False):
+                try:
+                    ok = input("紐づける？ [y/N]: ").strip().lower() in ("y", "yes")
+                except EOFError:
+                    ok = False
+                if not ok:
+                    cli._out("キャンセル")
+                    return 1
+        elif args.value != "none":
             if not args.where:
                 cli._out(errors.minor_line("M040", "cli", "memory_target", args.char, "no_repo_or_path"))
                 return 2

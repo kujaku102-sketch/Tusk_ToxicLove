@@ -29,6 +29,7 @@ from typing import Any, Optional
 from . import errors, memmerge
 
 GDOC_MIME = "application/vnd.google-apps.document"
+FOLDER_MIME = "application/vnd.google-apps.folder"
 DRIVE_API_BASE = "https://www.googleapis.com/drive/v3"
 DRIVE_UPLOAD_BASE = "https://www.googleapis.com/upload/drive/v3"
 DEFAULT_TOKEN_URI = "https://oauth2.googleapis.com/token"
@@ -38,6 +39,16 @@ HTTP_TIMEOUT_SEC = 25
 def resolve_token_path(target: dict[str, Any]) -> Optional[Path]:
     raw = str(target.get("token_path") or os.environ.get("TTL_GDRIVE_TOKEN") or "").strip()
     return Path(raw).expanduser() if raw else None
+
+
+def folder_token_path(target: dict[str, Any]) -> Path:
+    """フォルダ指定の Drive で使う token.json：送り先の token_path → TTL_GDRIVE_TOKEN →
+    TTL_GDRIVE_CREDENTIALS_DIR/token.json → ~/.ttl_gateway/google/token.json（tools/gateways と同じ置き場）。"""
+    p = resolve_token_path(target)
+    if p is not None:
+        return p
+    d = str(os.environ.get("TTL_GDRIVE_CREDENTIALS_DIR") or "").strip()
+    return (Path(d).expanduser() if d else Path.home() / ".ttl_gateway" / "google") / "token.json"
 
 
 def can_sync_native(target: dict[str, Any]) -> bool:
@@ -151,7 +162,7 @@ class GDriveRestClient:
 
     def get_meta(self, file_id: str) -> dict[str, Any]:
         fid = urllib.parse.quote(file_id, safe="")
-        url = f"{DRIVE_API_BASE}/files/{fid}?fields=id,name,mimeType,modifiedTime"
+        url = f"{DRIVE_API_BASE}/files/{fid}?fields=id,name,mimeType,modifiedTime&supportsAllDrives=true"
         raw = self._authed(url)
         return json.loads(raw.decode("utf-8"))
 
@@ -172,6 +183,43 @@ class GDriveRestClient:
         upload_mime = "text/markdown" if mime_type == GDOC_MIME else (mime_type or "text/plain")
         url = f"{DRIVE_UPLOAD_BASE}/files/{fid}?uploadType=media"
         self._authed(url, method="PATCH", data=text.encode("utf-8"), content_type=f"{upload_mime}; charset=utf-8")
+
+
+    # ---- フォルダ（URL で指定した Drive フォルダへ、GitHub と同じ形でファイルを並べる時に使う）
+
+    def list_children(self, folder_id: str) -> list[dict[str, Any]]:
+        q = urllib.parse.quote(f"'{folder_id}' in parents and trashed=false", safe="")
+        out: list[dict[str, Any]] = []
+        token = ""
+        while True:
+            url = (f"{DRIVE_API_BASE}/files?q={q}&pageSize=1000&supportsAllDrives=true&includeItemsFromAllDrives=true"
+                   f"&fields=nextPageToken,files(id,name,mimeType,md5Checksum)")
+            if token:
+                url += "&pageToken=" + urllib.parse.quote(token, safe="")
+            data = json.loads(self._authed(url).decode("utf-8"))
+            out += [f for f in data.get("files") or [] if isinstance(f, dict)]
+            token = str(data.get("nextPageToken") or "")
+            if not token:
+                return out
+
+    def read_bytes(self, file_id: str) -> bytes:
+        fid = urllib.parse.quote(file_id, safe="")
+        return self._authed(f"{DRIVE_API_BASE}/files/{fid}?alt=media&supportsAllDrives=true")
+
+    def create(self, name: str, parent: str, *, folder: bool = False, text: Optional[str] = None) -> str:
+        meta: dict[str, Any] = {"name": name, "parents": [parent]}
+        if folder:
+            meta["mimeType"] = FOLDER_MIME
+            raw = self._authed(f"{DRIVE_API_BASE}/files?supportsAllDrives=true&fields=id", method="POST",
+                               data=json.dumps(meta).encode("utf-8"), content_type="application/json; charset=utf-8")
+            return str(json.loads(raw.decode("utf-8"))["id"])
+        boundary = "ttl" + os.urandom(8).hex()
+        body = (f"--{boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{json.dumps(meta)}\r\n"
+                f"--{boundary}\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n").encode("utf-8") + \
+            (text or "").encode("utf-8") + f"\r\n--{boundary}--\r\n".encode("utf-8")
+        raw = self._authed(f"{DRIVE_UPLOAD_BASE}/files?uploadType=multipart&supportsAllDrives=true&fields=id",
+                           method="POST", data=body, content_type=f"multipart/related; boundary={boundary}")
+        return str(json.loads(raw.decode("utf-8"))["id"])
 
 
 def _safe_local(char_root: Path, rel: str) -> Optional[Path]:

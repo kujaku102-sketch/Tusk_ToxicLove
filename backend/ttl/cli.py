@@ -190,9 +190,11 @@ def build_parser() -> argparse.ArgumentParser:
     mem = sub.add_parser("memory", help="記憶の同期先（キャラ・グループごと）と裏の git")
     mem.add_argument("action", choices=["status", "target", "sync", "git", "conflicts", "resolve"])
     mem.add_argument("char", nargs="?", help="キャラID、グループは room:<ID>")
-    mem.add_argument("value", nargs="?", help="target：github / drive / none、git：on / off、resolve：ファイルのパス")
+    mem.add_argument("value", nargs="?",
+                     help="target：GitHub・Drive の URL か github / drive / none、git：on / off、resolve：ファイルのパス")
     mem.add_argument("where", nargs="?", help="target：github なら owner/リポ、drive ならフォルダ")
     mem.add_argument("--branch", help="target github：ブランチ（既定 main）")
+    mem.add_argument("-y", "--yes", action="store_true", help="target URL：確かめずに紐づける")
     mem.add_argument("--pick", choices=["ours", "theirs", "merged", "base"], help="resolve の時：どれを残すか")
 
     hn = sub.add_parser("hints", help="しおりの引き当てを試す（辞書・全文検索・意味検索）")

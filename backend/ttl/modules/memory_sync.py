@@ -32,9 +32,7 @@ async def _memory_git(kernel: Any, cid: str, on: bool) -> dict[str, Any]:
     return {"memory_git": on, "ready": ready or memgit.is_repo(root)}
 
 
-async def _memory_target(kernel: Any, args: dict[str, Any]) -> dict[str, Any]:
-    from .. import memtargets
-
+def _scope_key(kernel: Any, args: dict[str, Any]) -> tuple[str, str]:
     scope, key = str(args.get("scope") or ""), str(args.get("id") or "")
     if scope == "character":
         _char_root(kernel, key)
@@ -44,6 +42,26 @@ async def _memory_target(kernel: Any, args: dict[str, Any]) -> dict[str, Any]:
             raise ValueError(f"room_not_found:{key}")
     else:
         raise ValueError(f"scope は character / group: {scope}")
+    return scope, key
+
+
+async def _memory_target_check(kernel: Any, args: dict[str, Any]) -> dict[str, Any]:
+    """URL を貼った時：紐づける前の確認（届くか・向こうに何件あるか）。保存しない。"""
+    from .. import memtargets
+
+    scope, key = _scope_key(kernel, args)
+    target = args.get("target") or {"url": str(args.get("url") or "")}
+    try:
+        return await asyncio.to_thread(memtargets.preview, kernel.paths.user_data, scope, key, dict(target))
+    except errors.TTLError as exc:
+        exc.record()
+        return {"error": exc.reason}
+
+
+async def _memory_target(kernel: Any, args: dict[str, Any]) -> dict[str, Any]:
+    from .. import memtargets
+
+    scope, key = _scope_key(kernel, args)
     target = args.get("target")
     if not target:
         await asyncio.to_thread(memtargets.set_target, kernel.paths.user_data, scope, key, None)
@@ -52,10 +70,8 @@ async def _memory_target(kernel: Any, args: dict[str, Any]) -> dict[str, Any]:
         kernel.emit("memory.targets", {"scope": scope, "id": key})
         return {"target": None, "result": "local"}
     t = memtargets.normalize(dict(target), kernel.paths.user_data)
-    if t["provider"] in memtargets.PROVIDERS:
-        default_dir = "" if (t["provider"] == "github" and scope == "character") else \
-            (key if scope == "character" else f"{memtargets.GROUP_DIR}/{key}")
-        await asyncio.to_thread(memtargets.make_store(t, default_dir, who=key).check)
+    if t["provider"] in ("github", "drive") or memtargets.is_folder_gdrive(t):
+        await asyncio.to_thread(memtargets.make_store(t, memtargets.default_dir(t, scope, key), who=key).check)
     t = await asyncio.to_thread(memtargets.set_target, kernel.paths.user_data, scope, key, t)
     kernel.emit("memory.targets", {"scope": scope, "id": key})
     out: dict[str, Any] = {"target": t, "label": memtargets.label(t)}
@@ -153,6 +169,7 @@ class MemorySyncModule:
         return {
             "memory.status": lambda k, _a: asyncio.to_thread(k.memory_sync_status),
             "memory.target": _memory_target,
+            "memory.target_check": _memory_target_check,
             "memory.sync": mem_sync,
             "memory.conflicts": lambda k, _a: asyncio.to_thread(k.memory_conflicts),
             "memory.conflict": mem_conflict,

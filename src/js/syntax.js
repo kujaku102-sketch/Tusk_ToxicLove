@@ -246,11 +246,11 @@ function synLink(url, label) {
 }
 
 // インライン要素（`code`・**強調**・URL・plain）
-const INLINE_RE = /`([^`\n]+)`|\*\*([^*\n][^\n]*?)\*\*|(https?:\/\/[^\s　「」『』（）()<>\]]+[^\s　「」『』（）()<>\].,、。!?！？:;'"])/g;
+const CHAT_INLINE_RE = /`([^`\n]+)`|\*\*([^*\n][^\n]*?)\*\*|(https?:\/\/[^\s　「」『』（）()<>\]]+[^\s　「」『』（）()<>\].,、。!?！？:;'"])/g;
 
 function richInline(parent, text, plain) {
   const s = String(text || "");
-  const re = new RegExp(INLINE_RE.source, "g");
+  const re = new RegExp(CHAT_INLINE_RE.source, "g");
   let last = 0, m;
   while ((m = re.exec(s))) {
     if (m.index > last) plain(parent, s.slice(last, m.index));

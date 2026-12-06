@@ -83,7 +83,8 @@ TTL 全体で1つの送り先は持たない。**キャラごと・グループ�
 | :--- | :--- | :--- |
 | `github` | 非公開リポ（`owner/リポ`、ブランチ既定 `main`） | キャラはリポの直下（キャラの家のリポ。例：たすこ → Nanakiba-Tasko）。グループは `ttl_rooms/<room_id>/`。`gh` のログインで API を叩く。clone しない・リポの他のファイルは触らない。1回の同期は1コミット |
 | `drive` | フォルダ（Google ドライブのパソコン版の同期フォルダなど） | キャラは `<フォルダ>/<キャラID>/`、グループは `<フォルダ>/ttl_rooms/<room_id>/` |
-| `gdrive` | Google の API で Docs と対応づける形 | 外部ツール（`tools/memory_sync`）の担当。本体は送らない（`M632`） |
+| `gdrive`（`folder_id`） | URL で指定した Google ドライブのフォルダ。Drive の API で直に読み書き（パソコン版は要らない）。`token.json` は 送り先の `token_path` → `TTL_GDRIVE_TOKEN` → `TTL_GDRIVE_CREDENTIALS_DIR/token.json` → `~/.ttl_gateway/google/token.json` | `drive` と同じ並び（キャラは `<キャラID>/`、グループは `ttl_rooms/<room_id>/`）。下のフォルダは書く時に作る |
+| `gdrive`（`mappings`） | Google の API で Docs と対応づける形 | token.json がある時は本体（`gdrive_native`）、無ければ外部ツール（`tools/memory_sync`、`M632`） |
 
 * 送る物：キャラは `long_term_memory/` と `focus_cache` の決まったファイル（`include_prefixes` / `include_files` で変えられる）。手元メモは送らない。グループは部屋の設定（`room.json`）と会話（`history.jsonl`）。
 * 消さない。片方にしか無いファイルは向こうへ足す。
@@ -92,7 +93,9 @@ TTL 全体で1つの送り先は持たない。**キャラごと・グループ�
 * いつ合わせるか：送り先を決めた時、蒸留のあと（そのキャラと、グループならそのグループ）、手動（左バーの同期ボタン・設定・`ttl memory sync`）。
 * 取り込み：起動時（同期先のあるキャラとグループ全部）、キャラの文脈を組む前、時計の見回り（話し中でない時）。キャラごとに `memory.pull_interval_sec`（既定 600 秒、0 で止める）に1回まで。文脈を組む前は `memory.pull_wait_sec`（既定 5 秒）だけ待ち、間に合わなければ会話を先に進めて裏で続ける（`M633`）。取り込んだら、そのキャラの動いていない部屋の文脈を組み直す。
 * 公開リポと配布物のリポ（`Tusk_ToxicLove`）には繋がない（`F623`）。送れなかったら `F622`（手元の記憶はそのまま）。
-* 画面：設定の同期タブにキャラとグループが並び、札を押すと 種類＋場所 を打てる。キャラの設定・グループの設定にも同じ札。CUI は `ttl memory target <キャラ | room:<ID>> github <owner/リポ> | drive <フォルダ> | none`。
+* 指定は URL を貼る：`https://github.com/<owner>/<リポ>[/tree/<ブランチ>]`、`https://drive.google.com/drive/folders/<ID>`（Drive パソコン版のフォルダのパスも可）。読めない URL は `F623 bad_url`。
+* 紐づける前に確認：`memory.target_check`（届くか・公開リポでないか・向こうに今ある記憶の件数・付け替えなら今の先、保存しない）→ 確認ダイアログ（誰の → どこへ、キャンセル／紐づける）→ `memory.target` で保存して1回合わせる。外す時も同じダイアログ。
+* 画面：設定の同期タブにキャラとグループが並び、札を押すと URL 欄。キャラの設定・グループの設定にも同じ札。CUI は `ttl memory target <キャラ | room:<ID>> <URL> [-y]`（確認は y/N）、または `github <owner/リポ> | drive <フォルダ> | none`。
 * 前の版の TTL 全体の送り先（`memory.remote`）は使わない。候補に出るだけ。
 
 ### 4.3 ぶつかった時の合流
