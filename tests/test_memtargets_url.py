@@ -177,3 +177,25 @@ async def test_target_check_command(kernel, tmp_path):
     assert bad["error"] == "bad_url"
     res = await dispatch(kernel, "memory.target", {"scope": "character", "id": "nanakiba_iroha", "target": chk["target"]})
     assert res["result"]["result"] == "pushed"
+
+
+def test_switch_from_docs_mappings_to_folder_url(tmp_path):
+    (tmp_path / "memory_sync.json").write_text(
+        '{"characters": {"nanakiba_tasko": {"provider": "gdrive", "token_path": "~/t.json",'
+        ' "mappings": [{"file_id": "abc", "local_path": "long_term_memory/diary_log.md"}]}}}', encoding="utf-8")
+    t = memtargets.set_target(tmp_path, "character", "nanakiba_tasko",
+                              {"url": "https://drive.google.com/drive/folders/1AbCdEfGhIjKlMn"})
+    assert "mappings" not in t and memtargets.is_folder_gdrive(t) and t["token_path"] == "~/t.json"
+
+
+def test_renamed_drive_folder_keeps_base(tmp_path):
+    a = {"provider": "gdrive", "folder_id": "ROOTFOLDER01", "name": "古い名前"}
+    b = {**a, "name": "新しい名前"}
+    memtargets.save_base(tmp_path, "character", "x", a, {"f.md": "h"})
+    assert memtargets.load_base(tmp_path, "character", "x", b) == {"f.md": "h"}
+
+
+def test_persona_sync_follows_drive_folder_memory_target(tmp_path):
+    memtargets.set_target(tmp_path, "character", "nanakiba_tasko", dict(GD))
+    t, is_dist = memtargets._persona_effective_target(tmp_path, "nanakiba_tasko", {"mode": "pull"})
+    assert t is not None and t["folder_id"] == "ROOTFOLDER01" and not is_dist

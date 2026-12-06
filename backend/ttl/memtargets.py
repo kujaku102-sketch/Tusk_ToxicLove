@@ -247,9 +247,14 @@ def set_target(user_data: Path, scope: str, key: str, target: Optional[dict[str,
             sec.pop(key, None)
         save_config(user_data, data)
         return None
-    t = normalize(target, user_data)
+    t = new = normalize(target, user_data)
     if old.get("provider") == t["provider"]:
         t = {**{k: v for k, v in old.items() if k not in ("enabled",)}, **t}
+        if t["provider"] == "gdrive" and "folder_id" in new and not new.get("mappings"):
+            t.pop("mappings", None)  # Docs 対応づけの古い形から URL のフォルダへ付け替えた
+        if t["provider"] == "gdrive" and new.get("mappings") and "folder_id" not in new:
+            t.pop("folder_id", None)
+            t.pop("name", None)
     if ps and "persona_sync" not in t:
         t["persona_sync"] = ps
     sec[key] = t
@@ -871,7 +876,9 @@ def save_base(runtime: Path, scope: str, key: str, t: Optional[dict[str, Any]], 
 
 
 def _target_id(t: dict[str, Any]) -> str:
-    return f"{t.get('provider')}|{label(t)}|{t.get('dir') or ''}"
+    # Drive フォルダは名前（向こうで変えられる）でなく ID で見る。名前を変えただけで前回の印を捨てないように
+    where = str(t.get("folder_id")) if is_folder_gdrive(t) else label(t)
+    return f"{t.get('provider')}|{where}|{t.get('dir') or ''}"
 
 
 # ---------------------------------------------------------------- 1件ずつ
@@ -1086,7 +1093,7 @@ def _persona_effective_target(user_data: Path, cid: str, cfg: dict[str, Any]) ->
         t = dict(cfg)
     else:
         mem_t = _target_raw(user_data, "character", cid)  # ペルソナは配布リポからの pull だけ許す（下で is_dist）
-        if not mem_t or mem_t.get("provider") not in ("github", "drive"):
+        if not mem_t or (mem_t.get("provider") not in ("github", "drive") and not is_folder_gdrive(mem_t)):
             return None, False
         t = dict(mem_t)
     is_dist = False
