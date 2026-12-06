@@ -32,7 +32,7 @@ GDOC_MIME = "application/vnd.google-apps.document"
 DRIVE_API_BASE = "https://www.googleapis.com/drive/v3"
 DRIVE_UPLOAD_BASE = "https://www.googleapis.com/upload/drive/v3"
 DEFAULT_TOKEN_URI = "https://oauth2.googleapis.com/token"
-HTTP_TIMEOUT_SEC = 25
+HTTP_TIMEOUT_SEC = 90  # Docs の markdown 書き出しは 30 秒を超えることがある（memory_sync.json の timeout_sec で変えられる）
 
 
 def resolve_token_path(target: dict[str, Any]) -> Optional[Path]:
@@ -212,7 +212,7 @@ def sync_gdrive_target(
         if tok is None or not tok.is_file():
             raise errors.TTLError("F622", "memtargets", "gdrive", "token_not_found")
         try:
-            client = GDriveRestClient(tok)
+            client = GDriveRestClient(tok, timeout=float(target.get("timeout_sec") or HTTP_TIMEOUT_SEC))
         except Exception as exc:
             raise errors.TTLError("F622", "memtargets", "gdrive", f"auth:{exc}") from exc
 
