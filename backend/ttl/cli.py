@@ -235,6 +235,14 @@ def build_parser() -> argparse.ArgumentParser:
     ps.add_argument("--no-meta", action="store_true", help="character.json を同期対象から外す")
     ps.add_argument("--config-only", action="store_true", help="設定保存だけして今すぐ同期しない")
 
+    au = sub.add_parser("auth", help="外部サービスの鍵（Drive）。OS の資格情報ストアにしまう")
+    au.add_argument("service", choices=["drive"])
+    au.add_argument("action", choices=["status", "login", "import", "logout"])
+    au.add_argument("file", nargs="?", help="import：平文の token.json")
+    au.add_argument("--client", help="login：OAuth クライアントの credentials.json（初回だけ要る）")
+    au.add_argument("--name", help="鍵の名前（既定 default。memory_sync.json の token_store と同じ名前）")
+    au.add_argument("--no-browser", action="store_true", help="login：ブラウザを開かず URL だけ出す")
+
     r = sub.add_parser("room", help="グループルームの一覧・作成")
     r.add_argument("action", choices=["list", "new", "set", "rm"])
     r.add_argument("id", nargs="?")
@@ -321,7 +329,7 @@ def _main(argv: Optional[list[str]] = None) -> int:
         except (AttributeError, ValueError):
             pass
     args = build_parser().parse_args(argv)
-    from .cli_cmds import auto_hub, char_room, chat, ide_ops, memory_ops, persona_cmd, system
+    from .cli_cmds import auth_cmd, auto_hub, char_room, chat, ide_ops, memory_ops, persona_cmd, system
 
     try:
         if args.command == "gui":
@@ -373,6 +381,7 @@ def _main(argv: Optional[list[str]] = None) -> int:
             "reminder": auto_hub.cmd_reminder,
             "module": auto_hub.cmd_module,
             "persona": persona_cmd.cmd_persona,
+            "auth": auth_cmd.cmd_auth,
             "config": system.cmd_config,
             "setup": system.cmd_setup,
             "cache": system.cmd_cache,

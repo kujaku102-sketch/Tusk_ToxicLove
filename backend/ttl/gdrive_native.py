@@ -4,13 +4,16 @@
 から直接動くよう、urllib + OAuth2 token.json（refresh_token 自動更新）で Drive API v3 REST を叩く。
 
 memory_sync.json の既存 `provider: "gdrive"` 形式（tools/memory_sync/gdrive_sync.py と共通）をそのまま使う：
-  - token_path: OAuth2 authorized_user JSON（省略時は環境変数 TTL_GDRIVE_TOKEN）
+  - 鍵：既定は OS の資格情報ストア（secret_store、名前 TTL/gdrive/<token_store または default>）。
+    入れ方は `ttl auth drive login`（ブラウザで許可）か `ttl auth drive import <token.json>`。
+  - token_path: 平文の OAuth2 authorized_user JSON を使う古い形（省略時は環境変数 TTL_GDRIVE_TOKEN）。あればこちらが優先
   - mappings: [{file_id, local_path, extra_local_sources?, kind?}]
     kind: "diary_union" | "doc_sync" | "pull_only" | "state_json"
 
 原則：
   - 削除は絶対にしない（非破壊マージ＋更新前に .sync_backups/<日時>/ へ退避）。
-  - token_path が存在しない環境ではネイティブ同期を試みず、呼び出し元で外部委譲へフォールバックする。
+  - 鍵がどこにも無い環境ではネイティブ同期を試みず、呼び出し元で外部委譲へフォールバックする。
+  - ストアには access token を入れない（使い捨て。refresh_token から毎回作り直す）。
 """
 
 from __future__ import annotations
@@ -26,12 +29,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
-from . import errors, memmerge
+from . import errors, memmerge, secret_store
 
 GDOC_MIME = "application/vnd.google-apps.document"
 DRIVE_API_BASE = "https://www.googleapis.com/drive/v3"
 DRIVE_UPLOAD_BASE = "https://www.googleapis.com/upload/drive/v3"
 DEFAULT_TOKEN_URI = "https://oauth2.googleapis.com/token"
+STORE_PREFIX = "gdrive/"
+STORED_KEYS = ("refresh_token", "client_id", "client_secret", "token_uri", "scopes", "account")
 HTTP_TIMEOUT_SEC = 90  # Docs の markdown 書き出しは 30 秒を超えることがある（memory_sync.json の timeout_sec で変えられる）
 
 
@@ -40,15 +45,60 @@ def resolve_token_path(target: dict[str, Any]) -> Optional[Path]:
     return Path(raw).expanduser() if raw else None
 
 
+def store_name(target: Optional[dict[str, Any]] = None) -> str:
+    return STORE_PREFIX + (str((target or {}).get("token_store") or "").strip() or "default")
+
+
+def load_stored(name: str) -> Optional[dict[str, Any]]:
+    """資格情報ストアの鍵（無い・壊れている時は None）。"""
+    try:
+        raw = secret_store.read(name)
+    except OSError:
+        return None
+    if not raw:
+        return None
+    try:
+        cred = json.loads(raw)
+    except ValueError:
+        return None
+    return cred if isinstance(cred, dict) and cred.get("refresh_token") else None
+
+
+def save_stored(name: str, cred: dict[str, Any]) -> None:
+    """refresh_token と client の情報だけをストアへ（access token は入れない）。"""
+    keep = {k: cred[k] for k in STORED_KEYS if cred.get(k)}
+    if not keep.get("refresh_token"):
+        raise ValueError("gdrive_no_refresh_token")
+    secret_store.write(name, json.dumps(keep, ensure_ascii=False, separators=(",", ":")))
+
+
+def has_credential(target: dict[str, Any]) -> bool:
+    tok = resolve_token_path(target)
+    if tok is not None and tok.is_file():
+        return True
+    return load_stored(store_name(target)) is not None
+
+
 def can_sync_native(target: dict[str, Any]) -> bool:
-    """ネイティブ Drive 同期が実行可能か（mappings があり、token.json がローカルに存在する）。"""
+    """ネイティブ Drive 同期が実行可能か（mappings があり、鍵がファイルかストアにある）。"""
     if not isinstance(target, dict) or target.get("provider") != "gdrive":
         return False
     mappings = target.get("mappings")
     if not isinstance(mappings, list) or not mappings:
         return False
+    return has_credential(target)
+
+
+def client_for_target(target: dict[str, Any], *, timeout: float = HTTP_TIMEOUT_SEC) -> "GDriveRestClient":
+    """設定の鍵で Drive クライアントを作る。token_path のファイルが先、無ければ資格情報ストア。"""
     tok = resolve_token_path(target)
-    return tok is not None and tok.is_file()
+    if tok is not None and tok.is_file():
+        return GDriveRestClient(tok, timeout=timeout)
+    name = store_name(target)
+    cred = load_stored(name)
+    if cred is None:
+        raise FileNotFoundError(f"gdrive_credential_not_found:{name}")
+    return GDriveRestClient(cred=cred, save=lambda c: save_stored(name, c), timeout=timeout)
 
 
 def _parse_expiry(val: Any) -> float:
@@ -71,13 +121,23 @@ def _parse_expiry(val: Any) -> float:
 class GDriveRestClient:
     """Google Drive API v3 の標準ライブラリ専用クライアント（テスト時は偽クライアントに差替可）。"""
 
-    def __init__(self, token_path: Path, *, opener: Optional[Any] = None, timeout: float = HTTP_TIMEOUT_SEC):
-        self.token_path = Path(token_path)
+    def __init__(self, token_path: Optional[Path] = None, *, cred: Optional[dict[str, Any]] = None,
+                 save: Optional[Any] = None, opener: Optional[Any] = None, timeout: float = HTTP_TIMEOUT_SEC):
+        """token_path（平文ファイル）か cred（ストアから読んだ鍵）のどちらかで作る。
+        save は refresh_token が新しくなった時にストアへ書き戻す関数（cred の時だけ）。"""
         self._opener = opener
         self.timeout = float(timeout)
-        if not self.token_path.is_file():
-            raise FileNotFoundError(f"gdrive_token_not_found:{self.token_path}")
-        self._cred: dict[str, Any] = json.loads(self.token_path.read_text(encoding="utf-8"))
+        self._save = save
+        self.token_path: Optional[Path] = None
+        if token_path is not None:
+            self.token_path = Path(token_path)
+            if not self.token_path.is_file():
+                raise FileNotFoundError(f"gdrive_token_not_found:{self.token_path}")
+            self._cred: dict[str, Any] = json.loads(self.token_path.read_text(encoding="utf-8"))
+        elif cred is not None:
+            self._cred = dict(cred)
+        else:
+            raise ValueError("gdrive_no_credential")
 
     def _http(self, req: urllib.request.Request) -> bytes:
         if self._opener is not None:
@@ -113,12 +173,21 @@ class GDriveRestClient:
         exp_iso = datetime.fromtimestamp(time.time() + max(60, expires_in - 30), tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         self._cred["token"] = access
         self._cred["expiry"] = exp_iso
-        try:
-            tmp = self.token_path.with_suffix(".tmp")
-            tmp.write_text(json.dumps(self._cred, ensure_ascii=False, indent=2), encoding="utf-8")
-            os.replace(tmp, self.token_path)
-        except OSError:
-            pass  # 読み取り専用環境でもメモリ内の新トークンで続行する
+        rotated = str(data.get("refresh_token") or "").strip()
+        if rotated and rotated != refresh:
+            self._cred["refresh_token"] = rotated
+        if self.token_path is not None:
+            try:
+                tmp = self.token_path.with_suffix(".tmp")
+                tmp.write_text(json.dumps(self._cred, ensure_ascii=False, indent=2), encoding="utf-8")
+                os.replace(tmp, self.token_path)
+            except OSError:
+                pass  # 読み取り専用環境でもメモリ内の新トークンで続行する
+        elif rotated and rotated != refresh and self._save is not None:
+            try:
+                self._save(self._cred)
+            except (OSError, ValueError):
+                pass  # 書き戻せなくても今回はメモリ内の新トークンで続行する
         return access
 
     def _access_token(self, *, force_refresh: bool = False) -> str:
@@ -207,12 +276,11 @@ def sync_gdrive_target(
     who: str = "",
 ) -> dict[str, Any]:
     """memtargets.sync_character と同じ結果形式で Google Drive マッピングを非破壊同期する。"""
-    tok = resolve_token_path(target)
     if client is None:
-        if tok is None or not tok.is_file():
+        if not has_credential(target):
             raise errors.TTLError("F622", "memtargets", "gdrive", "token_not_found")
         try:
-            client = GDriveRestClient(tok, timeout=float(target.get("timeout_sec") or HTTP_TIMEOUT_SEC))
+            client = client_for_target(target, timeout=float(target.get("timeout_sec") or HTTP_TIMEOUT_SEC))
         except Exception as exc:
             raise errors.TTLError("F622", "memtargets", "gdrive", f"auth:{exc}") from exc
 
