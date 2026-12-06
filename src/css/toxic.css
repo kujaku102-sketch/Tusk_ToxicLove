@@ -106,7 +106,7 @@ html[data-skin="toxic"] .emo .bar { border-radius: 0; }
 /* ダイアログ：立体の窓＋影 */
 html[data-skin="toxic"] dialog { border-radius: 0; border: 2px solid; border-color: var(--bevel-out); box-shadow: 8px 8px 0 rgba(0, 0, 0, .55); }
 html[data-skin="toxic"] dialog::backdrop { background: rgba(10, 4, 18, .65); backdrop-filter: none; }
-html[data-skin="toxic"] #dlg-approval > h3, html[data-skin="toxic"] #dlg-unsaved > h3, html[data-skin="toxic"] #form-room > h3 {
+html[data-skin="toxic"] #dlg-approval > h3, html[data-skin="toxic"] #dlg-unsaved > h3, html[data-skin="toxic"] #dlg-sync > h3, html[data-skin="toxic"] #form-room > h3 {
   background: var(--fx-title); color: #f6ecff; padding: 6px 12px; font-size: 13px;
 }
 html[data-skin="toxic"] dialog input:not([type=radio]):not([type=color]), html[data-skin="toxic"] dialog select, html[data-skin="toxic"] dialog textarea {

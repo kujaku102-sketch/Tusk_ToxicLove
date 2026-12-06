@@ -91,6 +91,7 @@ flowchart LR
 | `character.list` / `character.enable` / `character.disable` / `character.create` | … | キャラの一覧・有効化・新規作成 `[F3]`（create は `aliases[]`, `model_chat?`, `model_work?`, `first_person?`, `call_user?`, `enable?` も取る） |
 | `character.import` | `path`, `character_id?`, `enable?` | 育成キットなどで作ったキャラフォルダを取り込む |
 | `memory.status` / `memory.target` / `memory.sync` | `scope`（character / group）, `id`, `target`（`{provider: github, repo}` / `{provider: drive, path}` / null） | 記憶の同期先（キャラ・グループごと、04 §4.2） |
+| `memory.target_check` | `scope`, `id`, `url` | 紐づける前の確認（`{target, label, url, files, replaces}` か `{error}`、保存しない、04 §4.2） |
 | `memory.conflicts` / `memory.conflict` / `memory.resolve` | `character_id`, `path`, `pick?`（`ours` / `theirs` / `merged` / `base` / `current`）/ `text?` | 記憶のぶつかりを見て直す（04 §4.4） |
 | `reminder.list` / `reminder.cancel` | `character_id?` / `reminder_id` | `set_reminder` で入ったリマインダー |
 | `distill.run` | `character_id`, `room_id?` | 手動蒸留 |

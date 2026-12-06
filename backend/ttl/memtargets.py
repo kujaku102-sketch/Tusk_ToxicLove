@@ -148,8 +148,54 @@ def parse_repo(text: str) -> Optional[tuple[str, str]]:
     return (m.group(1), m.group(2)) if m else None
 
 
+_GH_URL = re.compile(r"^https?://(?:www\.)?github\.com/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?"
+                     r"(?:/tree/([^?#]+?))?/?(?:[?#].*)?$")
+_DRIVE_URL = re.compile(r"^https?://drive\.google\.com/(?:drive/(?:u/\d+/)?(?:mobile/)?folders/([A-Za-z0-9_-]{10,})"
+                        r"|open\?(?:.*&)?id=([A-Za-z0-9_-]{10,}))")
+
+
+def parse_url(text: str) -> dict[str, Any]:
+    """貼られた URL（かフォルダのパス）から送り先を作る。保存の前に normalize を通す。
+
+      https://github.com/o/r[.git][/tree/<branch>]   → github
+      https://drive.google.com/drive/folders/<id>     → gdrive（フォルダ。Drive の API で直に読み書き）
+      G:\\マイドライブ\\TTL ・ /path ・ ~/path        → drive（Drive パソコン版の同期フォルダ）
+    """
+    s = (text or "").strip().strip('"').strip("<>")
+    if not s:
+        raise _fail("target", "no_url")
+    m = _GH_URL.match(s)
+    if m:
+        out: dict[str, Any] = {"provider": "github", "repo": f"{m.group(1)}/{m.group(2)}"}
+        if m.group(3):
+            out["branch"] = m.group(3).strip("/")
+        return out
+    m = _DRIVE_URL.match(s)
+    if m:
+        return {"provider": "gdrive", "folder_id": m.group(1) or m.group(2)}
+    if re.match(r"^(?:[A-Za-z]:[\\/]|\\\\|/|~[\\/])", s):
+        return {"provider": "drive", "path": s}
+    if not re.match(r"^[a-z]+://", s, re.I) and parse_repo(s):
+        return {"provider": "github", "repo": "/".join(parse_repo(s))}  # type: ignore[arg-type]
+    raise _fail("target", "bad_url")
+
+
+def is_folder_gdrive(t: Optional[dict[str, Any]]) -> bool:
+    """URL で指定した Drive フォルダ（mappings で Docs と対応づける古い形ではない）。"""
+    return bool(t) and t.get("provider") == "gdrive" and bool(t.get("folder_id")) and not t.get("mappings")  # type: ignore[union-attr]
+
+
+def default_dir(t: dict[str, Any], scope: str, key: str) -> str:
+    """送り先の中の置き場。キャラの GitHub はリポ直下（キャラの家）、ほかは <キャラID>/、グループは ttl_rooms/<部屋>/。"""
+    if scope == "group":
+        return f"{GROUP_DIR}/{key}"
+    return "" if t.get("provider") == "github" else key
+
+
 def normalize(target: dict[str, Any], user_data: Optional[Path] = None) -> dict[str, Any]:
     """画面・CUI から来た送り先を、保存する形にそろえる。おかしければ F623。"""
+    if not (target.get("provider") or target.get("kind")) and target.get("url"):
+        target = {**parse_url(str(target["url"])), **{k: v for k, v in target.items() if k != "url"}}
     kind = str(target.get("provider") or target.get("kind") or "").lower()
     keep = {k: target[k] for k in ("include_prefixes", "include_files", "exclude_files", "dir") if k in target}
     if kind == "github":
@@ -174,6 +220,15 @@ def normalize(target: dict[str, Any], user_data: Optional[Path] = None) -> dict[
             except ValueError:
                 pass
         return {"provider": "drive", "path": raw, **keep}
+    if kind == "gdrive" and target.get("folder_id") and not target.get("mappings"):
+        fid = str(target["folder_id"]).strip()
+        if not re.match(r"^[A-Za-z0-9_-]{10,}$", fid):
+            raise _fail("target", "bad_url")
+        out = {"provider": "gdrive", "folder_id": fid}
+        for k in ("name", "token_path"):
+            if target.get(k):
+                out[k] = str(target[k])
+        return {**out, **keep}
     if kind in EXTERNAL:
         return dict(target)
     raise _fail("target", f"unknown_provider:{kind or '-'}")
@@ -210,7 +265,21 @@ def label(t: Optional[dict[str, Any]]) -> str:
         return str(t.get("repo")) + ("" if b == "main" else f"@{b}")
     if t.get("provider") == "drive":
         return str(t.get("path"))
+    if is_folder_gdrive(t):
+        return str(t.get("name") or t.get("folder_id"))
     return str(t.get("folder_id") or t.get("provider"))
+
+
+def url_of(t: Optional[dict[str, Any]]) -> str:
+    """送り先を開く URL（画面の確認・チップ用）。フォルダのパスはそのまま。"""
+    if not t:
+        return ""
+    if t.get("provider") == "github":
+        b = t.get("branch") or "main"
+        return f"https://github.com/{t.get('repo')}" + ("" if b == "main" else f"/tree/{b}")
+    if is_folder_gdrive(t):
+        return f"https://drive.google.com/drive/folders/{t.get('folder_id')}"
+    return str(t.get("path") or "")
 
 
 def known(user_data: Path, legacy_remote: Optional[str] = None) -> list[dict[str, Any]]:
@@ -226,13 +295,15 @@ def known(user_data: Path, legacy_remote: Optional[str] = None) -> list[dict[str
         cand += [t for t in data[sec].values() if isinstance(t, dict)]
     for t in cand:
         p = t.get("provider")
-        if p not in ("github", "drive"):
+        if p not in ("github", "drive") and not is_folder_gdrive(t):
             continue
-        k = (p, str(t.get("repo") if p == "github" else t.get("path")))
+        k = (str(p), url_of(t))
         if k in seen:
             continue
         seen.add(k)
-        out.append({"provider": p, ("repo" if p == "github" else "path"): k[1]})
+        row = {"provider": p, "url": k[1], "label": label(t)}
+        row.update({x: t[x] for x in ("repo", "path", "folder_id") if t.get(x)})
+        out.append(row)
     return out
 
 
@@ -429,7 +500,133 @@ class FolderStore:
         return None
 
 
-def make_store(t: dict[str, Any], dir: str, *, api: GhRunner = gh_api, who: str = "-") -> Any:
+class GDriveFolderStore:
+    """URL で指定した Google ドライブのフォルダ。Drive の API で直に読み書きする（パソコン版は要らない）。
+    中の並びは GitHub・フォルダと同じ（rel パス）。下のフォルダは書く時に作る。消さない。"""
+
+    def __init__(self, t: dict[str, Any], dir: str = "", *, client: Optional[Any] = None):
+        self.t, self.folder_id = t, str(t["folder_id"])
+        self.parts = [p for p in dir.replace("\\", "/").split("/") if p]
+        self._client = client
+        self.files: dict[str, str] = {}  # rel → file id
+        self.folders: dict[str, str] = {}  # 下のフォルダ（"" は dir の所）→ folder id
+        self.pending: dict[str, str] = {}
+        self.name = ""
+
+    @property
+    def client(self) -> Any:
+        if self._client is None:
+            from . import gdrive_native
+
+            tok = gdrive_native.folder_token_path(self.t)
+            if not tok.is_file():
+                raise _fail("check", "gdrive_token_not_found")
+            try:
+                self._client = gdrive_native.GDriveRestClient(tok)
+            except Exception as exc:
+                raise _fail("check", f"gdrive_auth:{exc}") from exc
+        return self._client
+
+    def _err(self, step: str, exc: Exception) -> errors.TTLError:
+        msg = str(exc)
+        if "gdrive_http_404" in msg:
+            return _fail(step, f"drive_folder_not_found:{self.folder_id}")
+        if "gdrive_http_401" in msg or "gdrive_http_403" in msg or "gdrive_oauth" in msg:
+            return _sync_fail(step, f"gdrive_auth:{msg[:120]}")
+        return _sync_fail(step, f"gdrive:{msg[:160]}")
+
+    def check(self) -> None:
+        try:
+            meta = self.client.get_meta(self.folder_id)
+        except errors.TTLError:
+            raise
+        except Exception as exc:
+            raise self._err("check", exc) from exc
+        from . import gdrive_native
+
+        if meta.get("mimeType") != gdrive_native.FOLDER_MIME:
+            raise _fail("check", "not_a_folder")
+        self.name = str(meta.get("name") or "")
+
+    def _child(self, parent: str, name: str) -> Optional[dict[str, Any]]:
+        from . import gdrive_native
+
+        for f in self.client.list_children(parent):
+            if f.get("name") == name and f.get("mimeType") == gdrive_native.FOLDER_MIME:
+                return f
+        return None
+
+    def list(self) -> dict[str, str]:
+        from . import gdrive_native
+
+        self.files, self.folders = {}, {}
+        try:
+            cur = self.folder_id
+            for part in self.parts:
+                f = self._child(cur, part)
+                if f is None:
+                    return {}
+                cur = str(f["id"])
+            self.folders[""] = cur
+            out: dict[str, str] = {}
+            todo = [("", cur)]
+            while todo:
+                rel_dir, fid = todo.pop()
+                for f in self.client.list_children(fid):
+                    name = str(f.get("name") or "")
+                    rel = f"{rel_dir}{name}"
+                    if f.get("mimeType") == gdrive_native.FOLDER_MIME:
+                        self.folders[rel] = str(f["id"])
+                        todo.append((rel + "/", str(f["id"])))
+                    elif f.get("md5Checksum") and not name.endswith(".tmp") and rel not in self.files:
+                        self.files[rel] = str(f["id"])
+                        out[rel] = "md5:" + str(f["md5Checksum"])
+            return out
+        except errors.TTLError:
+            raise
+        except Exception as exc:
+            raise self._err("list", exc) from exc
+
+    def read(self, rel: str) -> bytes:
+        try:
+            return self.client.read_bytes(self.files[rel])
+        except Exception as exc:
+            raise self._err("read", exc) from exc
+
+    def write(self, rel: str, text: str) -> None:
+        self.pending[rel] = text
+
+    def _folder(self, rel_dir: str) -> str:
+        if rel_dir in self.folders:
+            return self.folders[rel_dir]
+        if rel_dir == "":
+            cur = self.folder_id
+            for part in self.parts:
+                f = self._child(cur, part)
+                cur = str(f["id"]) if f else self.client.create(part, cur, folder=True)
+        else:
+            parent, _, name = rel_dir.rpartition("/")
+            cur = self.client.create(name, self._folder(parent), folder=True)
+        self.folders[rel_dir] = cur
+        return cur
+
+    def flush(self, message: str) -> None:
+        try:
+            for rel, text in sorted(self.pending.items()):
+                if rel in self.files:
+                    self.client.write_text(self.files[rel], "text/plain", text)
+                else:
+                    parent, _, name = rel.rpartition("/")
+                    self.files[rel] = self.client.create(name, self._folder(parent), text=text)
+        except errors.TTLError:
+            raise
+        except Exception as exc:
+            raise self._err("push", exc) from exc
+        self.pending = {}
+
+
+def make_store(t: dict[str, Any], dir: str, *, api: GhRunner = gh_api, who: str = "-",
+               gdrive_client: Optional[Any] = None) -> Any:
     p = t.get("provider")
     d = str(t.get("dir") if t.get("dir") is not None else dir)
     if p == "github":
@@ -437,7 +634,33 @@ def make_store(t: dict[str, Any], dir: str, *, api: GhRunner = gh_api, who: str 
                            allow_public=bool(t.get("allow_public")), api=api, who=who)
     if p == "drive":
         return FolderStore(Path(str(t["path"])), d)
+    if is_folder_gdrive(t):
+        return GDriveFolderStore(t, d, client=gdrive_client)
     raise _fail("target", f"unknown_provider:{p}")
+
+
+def preview(user_data: Path, scope: str, key: str, target: dict[str, Any], *, api: GhRunner = gh_api,
+            gdrive_client: Optional[Any] = None) -> dict[str, Any]:
+    """紐づける前の確認用。URL を読み、届くか確かめ、向こうに今ある記憶の数を返す。保存はしない。"""
+    _section(scope)
+    t = normalize(dict(target), user_data)
+    if t["provider"] not in ("github", "drive") and not is_folder_gdrive(t):
+        return {"target": t, "label": label(t), "url": url_of(t), "files": None}
+    store = make_store(t, default_dir(t, scope, key), api=api, who=key, gdrive_client=gdrive_client)
+    store.check()
+    if is_folder_gdrive(t) and getattr(store, "name", ""):
+        t["name"] = store.name
+    if scope == "character":
+        ok = char_scope(t)
+    else:
+        ok = lambda rel: rel in ("room.json", "history.jsonl")  # noqa: E731
+    try:
+        n = len([k for k in store.list() if ok(k)])
+    except errors.TTLError:
+        n = None
+    old = _target_raw(user_data, scope, key)
+    return {"target": t, "label": label(t), "url": url_of(t), "files": n,
+            "replaces": label(old) if old and _target_id(old) != _target_id(t) else ""}
 
 
 # ---------------------------------------------------------------- 手元のファイル
@@ -509,6 +732,13 @@ def merge_file(rel: str, local: str, remote: str) -> tuple[str, bool]:
     return memmerge.merge_text(local, remote), True
 
 
+def _same(data: bytes, sig: str) -> bool:
+    """送り先の印（GitHub は blob の sha、Drive は md5:…）と手元の中身が同じか。"""
+    if sig.startswith("md5:"):
+        return hashlib.md5(data).hexdigest() == sig[4:]
+    return blob_sha(data) == sig
+
+
 def text_hash(text: str) -> str:
     """前回そろえた版の印。改行の違い・前後の空白では変わらない。"""
     return hashlib.sha1(_norm(text).encode("utf-8")).hexdigest()
@@ -540,7 +770,7 @@ def sync_files(local: dict[str, Path], store: Any, *, ok: Callable[[str], bool],
             rsha = remote.get(rel)
             if lb is None and rsha is None:
                 continue
-            if lb is not None and rsha is not None and blob_sha(lb) == rsha:
+            if lb is not None and rsha is not None and _same(lb, rsha):
                 new_base[rel] = text_hash(_text(lb))
                 continue
             rb = store.read(rel) if rsha is not None else None
@@ -661,18 +891,17 @@ def sync_character(user_data: Path, char_root: Path, *, api: GhRunner = gh_api,
     if not t:
         return {"result": "local"}
     _reject_distribution(t)  # F623：配布リポへは記憶を送らない（手書きの設定・直接渡された target も）
-    if t.get("provider") == "gdrive":
+    if t.get("provider") == "gdrive" and not is_folder_gdrive(t):
         from . import gdrive_native
 
         if gdrive_client is not None or gdrive_native.can_sync_native(t):
             return gdrive_native.sync_gdrive_target(char_root, t, client=gdrive_client, who=cid)
         _note_external_once(cid, "gdrive")
         return {"result": "external"}
-    if t.get("provider") in EXTERNAL:
+    if t.get("provider") in EXTERNAL and not is_folder_gdrive(t):
         _note_external_once(cid, str(t.get("provider")))
         return {"result": "external"}
-    default_dir = "" if t.get("provider") == "github" else cid
-    store = make_store(t, default_dir, api=api, who=cid)
+    store = make_store(t, default_dir(t, "character", cid), api=api, who=cid, gdrive_client=gdrive_client)
     store.check()
     ok = char_scope(t)
     rt = runtime if runtime is not None else Path(user_data) / "runtime"
@@ -699,15 +928,15 @@ def _keep_conflicts(char_root: Path, res: dict[str, Any]) -> None:
 
 def sync_group(user_data: Path, rooms_dir: Path, room_id: str, *, api: GhRunner = gh_api,
                target: Optional[dict[str, Any]] = None, message: Optional[str] = None,
-               runtime: Optional[Path] = None) -> dict[str, Any]:
+               runtime: Optional[Path] = None, gdrive_client: Optional[Any] = None) -> dict[str, Any]:
     t = target or _target_raw(user_data, "group", room_id)
     if not t:
         return {"result": "local"}
     _reject_distribution(t)
-    if t.get("provider") in EXTERNAL:
+    if t.get("provider") in EXTERNAL and not is_folder_gdrive(t):
         _note_external_once(room_id, str(t.get("provider")))
         return {"result": "external"}
-    store = make_store(t, f"{GROUP_DIR}/{room_id}", api=api, who=room_id)
+    store = make_store(t, default_dir(t, "group", room_id), api=api, who=room_id, gdrive_client=gdrive_client)
     store.check()
     files = group_files(rooms_dir, room_id)
     rt = runtime if runtime is not None else Path(user_data) / "runtime"

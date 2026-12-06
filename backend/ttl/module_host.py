@@ -85,7 +85,7 @@ COMMAND_OWNER: dict[str, str] = {
     **{
         c: "memory_sync"
         for c in (
-            "memory.status", "memory.target", "memory.sync",
+            "memory.status", "memory.target", "memory.target_check", "memory.sync",
             "memory.conflicts", "memory.conflict", "memory.resolve",
             "character.memory_git", "persona.sync_config", "persona.sync",
         )

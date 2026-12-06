@@ -420,14 +420,60 @@ async function addWs(ev) {
 
 // --- 記憶の同期先
 
-const SYNC_KINDS = [["", "ban", "—"], ["github", "github", "GitHub"], ["drive", "drive", "Drive"]];
-const SYNC_PH = { github: "owner/リポ", drive: "G:\\マイドライブ\\TTL" };
+// 同期先は URL を貼る（GitHub のリポ・Drive のフォルダ。Drive パソコン版のフォルダのパスも可）→ 確かめて → 紐づける
+const SYNC_ICON = { github: "github", drive: "drive", gdrive: "drive" };
 
 function syncShort(t) {
   if (!t) return "";
   if (t.provider === "github") return String(t.repo || "").split("/").pop() + (t.branch && t.branch !== "main" ? `@${t.branch}` : "");
   if (t.provider === "drive") return String(t.path || "").split(/[\\/]/).filter(Boolean).pop() || t.path;
+  if (t.provider === "gdrive" && t.folder_id) return t.name || t.folder_id.slice(0, 8);
   return t.provider;
+}
+
+function syncUrl(t) {
+  if (!t) return "";
+  if (t.provider === "github") return `https://github.com/${t.repo}` + (t.branch && t.branch !== "main" ? `/tree/${t.branch}` : "");
+  if (t.provider === "gdrive" && t.folder_id) return `https://drive.google.com/drive/folders/${t.folder_id}`;
+  return t.path || "";
+}
+
+function syncWho(scope, id, row) {
+  if (scope === "character") return [avatar(id, charName(id), "xs"), el("b", null, charName(id))];
+  const r = roomOf(id);
+  const name = (r && r.display_name) || (row && row.display_name) || id;
+  return [r ? roomAvatar(r, "xs") : avatar(id, name, "group xs"), el("b", null, name)];
+}
+
+// 紐づける前の確認：誰の → どこへ。向こうに記憶があれば件数、付け替えなら今の先。OK で true
+function askSync(scope, id, chk, row) {
+  const dlg = $("dlg-sync");
+  const t = chk && chk.target;
+  $("sy-title").textContent = t ? "紐づける？" : "外す？";
+  $("sy-yes").textContent = t ? "紐づける" : "外す";
+  dlg.classList.toggle("off", !t);
+  const where = el("span", "sy-where");
+  if (t) where.append(icon(SYNC_ICON[t.provider] || "cloud"), el("b", null, syncShort(t)));
+  else where.append(icon("folder"), el("b", null, "手元だけ"));
+  $("sy-who").replaceChildren(...syncWho(scope, id, row), el("span", "sy-arrow", "→"), where);
+  $("sy-url").textContent = t ? chk.url || syncUrl(t) : chk.from || "";
+  const note = [];
+  if (t && chk.files) note.push(`向こうに${chk.files}件 → 合わせる`);
+  if (t && chk.replaces) note.push(`いま: ${chk.replaces}`);
+  $("sy-note").textContent = note.join("　");
+  $("sy-note").hidden = !note.length;
+  return new Promise((resolve) => {
+    const done = (v) => {
+      $("sy-yes").onclick = $("sy-no").onclick = dlg.oncancel = null;
+      if (dlg.open) dlg.close();
+      resolve(v);
+    };
+    $("sy-yes").onclick = () => done(true);
+    $("sy-no").onclick = () => done(false);
+    dlg.oncancel = (e) => { e.preventDefault(); done(false); };
+    dlg.showModal();
+    $("sy-yes").focus();
+  });
 }
 
 function syncPicker(scope, id, row, known, onDone) {
@@ -436,73 +482,90 @@ function syncPicker(scope, id, row, known, onDone) {
   const last = (row && row.last) || {};
   const chip = el("button", "sync-chip" + (t ? " on" : "") + (last.error ? " err" : ""));
   chip.type = "button";
-  chip.append(icon(t ? (t.provider === "github" ? "github" : t.provider === "drive" ? "drive" : "cloud") : "ban"));
+  chip.append(icon(t ? SYNC_ICON[t.provider] || "cloud" : "ban"));
   chip.append(el("span", "mono", t ? syncShort(t) : "—"));
-  chip.title = last.error ? memErr(last.error) : (row && row.label) || "手元だけ";
+  chip.title = last.error ? memErr(last.error) : (t ? syncUrl(t) || row.label : "手元だけ");
   box.append(chip);
   chip.onclick = () => {
     const ed = el("div", "sync-edit");
-    const seg = el("div", "seg");
-    const name = `sk-${scope}-${id}`;
-    for (const [k, ic, title] of SYNC_KINDS) {
-      const l = el("label");
-      l.title = title;
-      const r = el("input");
-      r.type = "radio";
-      r.name = name;
-      r.value = k;
-      r.checked = (t ? t.provider : "") === k;
-      const sp = el("span");
-      sp.append(icon(ic));
-      l.append(r, sp);
-      seg.append(l);
-    }
     const inp = el("input", "mono");
     inp.autocomplete = "off";
     inp.spellcheck = false;
+    inp.placeholder = "URL";
+    inp.value = syncUrl(t);
     const dl = el("datalist");
-    dl.id = `dl-${name}`;
+    dl.id = `dl-sk-${scope}-${id}`;
     inp.setAttribute("list", dl.id);
+    dl.replaceChildren(...(known || []).map((x) => new Option(x.url || syncUrl(x), x.label || "")));
+    const kindIc = el("span", "sync-kind");
+    const guess = () => {
+      const v = inp.value.trim();
+      const k = /github\.com|^[\w.-]+\/[\w.-]+$/.test(v) ? "github" : /drive\.google\.com/.test(v) ? "gdrive"
+        : /^([A-Za-z]:[\\/]|\\\\|\/|~)/.test(v) ? "drive" : "";
+      kindIc.replaceChildren(icon(k ? SYNC_ICON[k] : "link"));
+      kindIc.classList.toggle("on", !!k);
+    };
+    const msgEl = el("span", "sync-msg");
+    msgEl.hidden = true;
+    inp.oninput = () => { guess(); ed.classList.remove("bad"); ed.title = ""; msgEl.hidden = true; };
     const ok = el("button", "icon");
     ok.type = "button";
     ok.title = "決める";
     ok.append(icon("check"));
-    const kind = () => (seg.querySelector("input:checked") || {}).value || "";
-    const fill = () => {
-      const k = kind();
-      inp.hidden = !k;
-      inp.placeholder = SYNC_PH[k] || "";
-      inp.value = t && t.provider === k ? (k === "github" ? t.repo : t.path) : "";
-      dl.replaceChildren(...(known || []).filter((x) => x.provider === k).map((x) => new Option(k === "github" ? x.repo : x.path)));
-      if (k) inp.focus();
-    };
-    for (const r of seg.querySelectorAll("input")) r.onchange = fill;
+    const off = el("button", "icon");
+    off.type = "button";
+    off.title = "外す";
+    off.append(icon("ban"));
+    off.hidden = !t;
     const close = () => ed.replaceWith(chip);
-    const go = async () => {
-      const k = kind();
-      const v = inp.value.trim();
-      if (k && !v) { inp.focus(); return; }
+    const fail = (msg) => {
+      ok.classList.remove("spin");
+      flash(ed, "bad");
+      ed.classList.add("bad");
+      ed.title = memErr(msg);
+      inp.title = ed.title;
+      msgEl.textContent = ed.title;
+      msgEl.hidden = false;
+    };
+    const commit = async (target) => {
       ok.classList.add("spin");
       try {
-        const res = await Core.call("memory.target", { scope, id, target: k ? { provider: k, repo: v, path: v } : null });
+        const res = await Core.call("memory.target", { scope, id, target });
         if (res.error) throw new Error(res.error);
         if (onDone) await onDone();
         else close();
       } catch (e) {
-        ok.classList.remove("spin");
-        flash(ed, "bad");
-        ed.title = memErr(e.message);
+        fail(e.message);
         if (onDone) await onDone(memErr(e.message));
       }
     };
+    const go = async () => {
+      const v = inp.value.trim();
+      if (!v) { inp.focus(); return; }
+      if (t && v === syncUrl(t)) { close(); return; }
+      ok.classList.add("spin");
+      let chk;
+      try {
+        chk = await Core.call("memory.target_check", { scope, id, url: v });
+      } catch (e) { fail(e.message); return; }
+      if (chk.error) { fail(chk.error); return; }
+      ok.classList.remove("spin");
+      if (await askSync(scope, id, chk, row)) await commit(chk.target);
+      else inp.focus();
+    };
     ok.onclick = go;
+    off.onclick = async () => {
+      if (await askSync(scope, id, { target: null, from: syncUrl(t) }, row)) await commit(null);
+    };
     inp.onkeydown = (e) => {
       if (e.key === "Enter") { e.preventDefault(); go(); }
       if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); }
     };
-    ed.append(seg, inp, dl, ok);
+    ed.append(kindIc, inp, dl, ok, off, msgEl);
     chip.replaceWith(ed);
-    fill();
+    guess();
+    inp.focus();
+    inp.select();
   };
   if (t) {
     const sync = el("button", "icon xs");
@@ -593,6 +656,12 @@ const MEM_ERR = [
   ["remote_is_public", "公開リポはだめ"],
   ["distribution_repo", "TTL 本体のリポはだめ"],
   ["bad_repo", "owner/リポ の形で"],
+  ["bad_url", "GitHub か Drive の URL を"],
+  ["no_url", "URL を"],
+  ["gdrive_token_not_found", "Google にログインしてない（token.json が無い）"],
+  ["gdrive_auth", "Google にログインできてない"],
+  ["drive_folder_not_found", "フォルダが見つからない"],
+  ["not_a_folder", "フォルダの URL を"],
   ["repo_not_found", "リポが見つからない"],
   ["folder_missing", "フォルダが無い"],
   ["inside_user_data", "TTL の中はだめ"],

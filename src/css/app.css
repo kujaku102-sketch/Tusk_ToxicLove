@@ -790,10 +790,22 @@ dialog.merge-dlg[open] { display: flex; flex-direction: column; }
 .sync-chip.err { border-color: var(--ui-danger); }
 .sync-chip.err .ic { color: var(--ui-danger); }
 .sync-edit { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; }
-.sync-edit .seg { margin: 0 !important; flex: none; width: 108px; }
-.sync-edit .seg span { padding: 4px 0; }
-.sync-edit .seg .ic { width: 14px; height: 14px; }
 .sync-edit input.mono { flex: 1; min-width: 240px; margin: 0 !important; height: 28px; font-size: 12px; }
+.sync-kind { display: inline-flex; flex: none; color: var(--ui-dim); }
+.sync-kind .ic { width: 16px; height: 16px; }
+.sync-kind.on { color: var(--ui-ok); }
+.sync-edit.bad input.mono { border-color: var(--ui-danger); }
+.sync-edit { position: relative; }
+.sync-msg { position: absolute; top: calc(100% + 2px); right: 34px; font-size: 12px; color: var(--ui-danger); white-space: nowrap; }
+.mem-char:has(.sync-msg:not([hidden])), #ce-sync:has(.sync-msg:not([hidden])), #rs-sync:has(.sync-msg:not([hidden])) { padding-bottom: 18px; }
+.sy-who { flex-wrap: wrap; font-size: 14px; color: var(--ui-text); }
+.sy-who b { font-weight: 700; }
+.sy-arrow { color: var(--ui-dim); }
+.sy-where { display: inline-flex; align-items: center; gap: 6px; }
+.sy-where .ic { width: 16px; height: 16px; color: var(--ui-ok); }
+#dlg-sync.off .sy-where .ic { color: var(--ui-dim); }
+.sy-note { margin-top: 10px; font-size: 12px; color: var(--ui-warn); }
+#dlg-sync.off .primary { background: var(--ui-danger); }
 .mem-char .sync-pick { flex: 0 1 auto; }
 .mem-char:has(.sync-edit) .sync-pick, .mem-char:has(.sync-edit) .sync-edit { flex: 1; }
 #ce-sync, #rs-sync { display: flex; min-width: 0; }

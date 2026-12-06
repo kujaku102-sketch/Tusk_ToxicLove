@@ -180,7 +180,8 @@ def test_targets_are_per_character_and_group(tmp_path):
     assert cfg["groups"]["lab"]["provider"] == "drive"
     assert memtargets.get_target(tmp_path, "character", "iroha") is None
     known = memtargets.known(tmp_path, legacy_remote="https://github.com/me/old-memory.git")
-    assert known[0] == {"provider": "github", "repo": "me/old-memory"} and len(known) == 3
+    assert known[0] == {"provider": "github", "repo": "me/old-memory", "url": "https://github.com/me/old-memory",
+                        "label": "me/old-memory"} and len(known) == 3
     memtargets.set_target(tmp_path, "character", "hiro", None)
     assert memtargets.get_target(tmp_path, "character", "hiro") is None
 
