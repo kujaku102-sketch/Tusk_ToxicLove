@@ -81,7 +81,10 @@ def cmd_models(args: argparse.Namespace) -> int:
     st = Settings(paths.settings_file)
     enabled = [a for a in st.get("adapters.enabled", []) if a in models.FETCHERS]
     for a, res in models.list_models(
-        enabled, refresh=args.refresh, openai_options=st.get("adapters.openai_compat")
+        enabled,
+        refresh=args.refresh,
+        openai_options=st.get("adapters.openai_compat"),
+        deepseek_options=st.get("adapters.deepseek"),
     ).items():
         cli._out(f"[{a}]" + (f"  取れなかった: {res['error']}" if res["error"] else ""))
         for m in res["models"]:
@@ -151,15 +154,20 @@ def cmd_char(args: argparse.Namespace) -> int:
                 cli._out(f"{k:<5} {v['adapter']:<10} {v['model']}")
             return 0
         if args.value not in ("chat", "work") or not args.value2:
-            cli._out("ttl char model <キャラ> chat|work <モデル> [--adapter gemini|anthropic|openai_compat]")
+            cli._out("ttl char model <キャラ> chat|work <モデル> [--adapter gemini|anthropic|deepseek|openai_compat]")
             return 2
         work = cur["work"] if char.provider.get("model_work") else None
         if args.value == "work" and args.value2 == "same":
             work = None
         else:
+            inferred = (
+                "anthropic" if args.value2.startswith("claude")
+                else "deepseek" if args.value2.startswith("deepseek")
+                else "gemini"
+            )
             slot = {
                 "model": args.value2,
-                "adapter": args.adapter or ("anthropic" if args.value2.startswith("claude") else "gemini"),
+                "adapter": args.adapter or inferred,
             }
             if args.value == "chat":
                 cur["chat"] = slot

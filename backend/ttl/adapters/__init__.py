@@ -91,6 +91,7 @@ class ProviderAdapter(Protocol):
 _MODULES = {
     "gemini": "ttl.adapters.gemini",
     "anthropic": "ttl.adapters.anthropic",
+    "deepseek": "ttl.adapters.deepseek",
     "openai_compat": "ttl.adapters.openai_compat",
     "mock": "ttl.adapters.mock",
     "webhook": "ttl.adapters.webhook",

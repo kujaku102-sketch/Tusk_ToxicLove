@@ -166,6 +166,9 @@ _PRICING_PER_M: list[tuple[str, tuple[float, float, float]]] = [
     ("gemini-2.5-pro", (1.25, 0.31, 10.0)),
     ("gpt-4o-mini", (0.15, 0.075, 0.60)),
     ("gpt-4o", (2.50, 1.25, 10.0)),
+    ("deepseek-reasoner", (0.55, 0.14, 2.19)),
+    ("deepseek-chat", (0.27, 0.07, 1.10)),
+    ("deepseek", (0.27, 0.07, 1.10)),
     ("mock", (0.0, 0.0, 0.0)),
 ]
 

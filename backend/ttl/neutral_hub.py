@@ -46,7 +46,7 @@ SCOPE_OF = {
     "browser_private": "PRIVATE_CORE",
     "github": "PRIVATE_CORE",
 }
-DEFAULT_MODELS = {"anthropic": "claude-haiku-5-5", "gemini": "gemini-3.5-flash-lite", "openai_compat": "gpt-4o-mini"}
+DEFAULT_MODELS = {"anthropic": "claude-haiku-5-5", "gemini": "gemini-3.5-flash-lite", "deepseek": "deepseek-chat", "openai_compat": "gpt-4o-mini"}
 INBOX_SUFFIXES = (".txt", ".md", ".json", ".eml")
 SABBATH_WHO = {"name": "サバスちゃん", "color": "#ff4da6"}
 
@@ -502,6 +502,8 @@ def pick_adapters(setting: str, environ: Optional[dict[str, str]] = None) -> lis
         out.append("anthropic")
     if env.get("GEMINI_API_KEY") or env.get("GOOGLE_API_KEY"):
         out.append("gemini")
+    if env.get("DEEPSEEK_API_KEY"):
+        out.append("deepseek")
     if env.get("OPENAI_API_KEY"):
         out.append("openai_compat")
     return out

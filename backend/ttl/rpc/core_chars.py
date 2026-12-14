@@ -79,6 +79,7 @@ def commands() -> dict[str, Callable[..., Any]]:
             adapters,
             refresh=bool(a.get("refresh")),
             openai_options=k.settings.get("adapters.openai_compat"),
+            deepseek_options=k.settings.get("adapters.deepseek"),
         )
 
     async def bond_snap(k, a):

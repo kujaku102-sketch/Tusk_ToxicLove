@@ -371,6 +371,13 @@ class Kernel(RoomOps, CharOps, AttachOps, SpeakOps, MemorySyncOps, AutoOps, HubO
         user_msg = self.rooms.append(room_id, speaker="user", name=name or self._user_name(room), text=shown, kind=kind,
                                      extra={**({"images": len(images)} if images else {}),
                                             **({"audio": len(audio)} if audio else {})} or None)
+        if kind == "user":
+            self.emit("user.message", {
+                "room_id": room_id,
+                "room_kind": room.kind,
+                "workspace": room.workspace,
+                "message": user_msg,
+            })
         kind_model = self._model_kind(room, text, attachments)
         responders = [target] if target else self.responders(room, body, mentions)
         turn = Turn(room=room, start_index=start, images=images, audio=audio, user_msg_id=user_msg["id"],
@@ -414,6 +421,34 @@ class Kernel(RoomOps, CharOps, AttachOps, SpeakOps, MemorySyncOps, AutoOps, HubO
             # 宣言（extension.json の sends_events と capabilities: post_ext_event）が無い入力は受け取らない
             errors.minor("M660", "ext", "event", ext, f"not_declared:{etype}")
             return None
+        if etype == "agent_message":
+            room_id = str(payload.get("room_id") or "")
+            room_obj = self.rooms.get(room_id)
+            text = str(payload.get("text") or "").strip()
+            if room_obj is None or not text:
+                return None
+            agent_id = str(payload.get("agent") or ext).strip() or ext
+            display_name = str(payload.get("name") or agent_id).strip() or agent_id
+            if payload.get("trigger_reply"):
+                return await self.post(room_id, text, kind="user", name=display_name)
+            extra: dict[str, Any] = {"extension_id": ext, "agent": agent_id}
+            if payload.get("conversation_id"):
+                extra["conversation_id"] = str(payload["conversation_id"])
+            if payload.get("status"):
+                extra["status"] = str(payload["status"])
+            msg = self.rooms.append(
+                room_id,
+                speaker=f"ext:{agent_id}",
+                name=display_name,
+                text=text,
+                kind="agent",
+                extra=extra,
+            )
+            self.emit("ext.message", {"room_id": room_id, "message": msg})
+            self.notice(f"[{display_name}] {text}", room_id=room_id)
+            done: asyncio.Future = asyncio.get_running_loop().create_future()
+            done.set_result(msg)
+            return done  # type: ignore[return-value]
         char = self.registry.resolve(str(payload.get("character_id", "")))
         if char is None:
             return None
@@ -595,7 +630,11 @@ class Kernel(RoomOps, CharOps, AttachOps, SpeakOps, MemorySyncOps, AutoOps, HubO
         adapter_id = char.adapter_for(kind)
         adapter = self.adapters.get(adapter_id)
         model = char.model_for(kind)
-        opts = dict(self.settings.get("adapters.openai_compat") or {}) if adapter_id == "openai_compat" else {}
+        opts = (
+            dict(self.settings.get("adapters.openai_compat") or {}) if adapter_id == "openai_compat"
+            else dict(self.settings.get("adapters.deepseek") or {}) if adapter_id == "deepseek"
+            else {}
+        )
         opts.update(char.provider.get("options", {}))
         if "context_cache" in char.provider and char.provider["context_cache"] is not None:
             opts["context_cache"] = bool(char.provider["context_cache"])

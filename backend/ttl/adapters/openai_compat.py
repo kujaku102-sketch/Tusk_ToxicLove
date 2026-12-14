@@ -22,6 +22,7 @@ from . import Delta, SessionSpec, ToolCall, ToolResult, ToolSpec
 
 PRESETS: dict[str, dict[str, str]] = {
     "openai": {"base_url": "https://api.openai.com/v1", "api_key_env": "OPENAI_API_KEY", "label": "OpenAI"},
+    "deepseek": {"base_url": "https://api.deepseek.com/v1", "api_key_env": "DEEPSEEK_API_KEY", "label": "DeepSeek"},
     "openrouter": {"base_url": "https://openrouter.ai/api/v1", "api_key_env": "OPENROUTER_API_KEY", "label": "OpenRouter"},
     "ollama": {"base_url": "http://127.0.0.1:11434/v1", "api_key_env": "", "label": "Ollama (ローカル)"},
     "lmstudio": {"base_url": "http://127.0.0.1:1234/v1", "api_key_env": "", "label": "LM Studio (ローカル)"},
@@ -104,9 +105,19 @@ def _build_messages(
 ) -> list[dict[str, Any]]:
     msgs: list[dict[str, Any]] = []
     if assembled is not None:
-        sys_parts = [p for p in (getattr(assembled, "layer_a_static", ""), getattr(assembled, "layer_b_snapshot", "")) if p]
-        if sys_parts:
-            msgs.append({"role": "system", "content": "\n\n".join(sys_parts)})
+        base_url, _, _ = resolve_config(spec.options)
+        local_mode = _is_local_url(base_url)
+        layer_a = str(getattr(assembled, "layer_a_static", "") or "").strip()
+        layer_b = str(getattr(assembled, "layer_b_snapshot", "") or "").strip()
+        if local_mode:
+            # ローカル LLM（Ollama / LM Studio 等）はキャッシュより system ロールのルール拘束力を優先
+            sys_parts = [p for p in (layer_a, layer_b) if p]
+            if sys_parts:
+                msgs.append({"role": "system", "content": "\n\n".join(sys_parts)})
+        else:
+            # リモート API（DeepSeek / OpenAI / OpenRouter 等）は system を Layer A 固定にしてプレフィックスキャッシュを効かせる
+            if layer_a:
+                msgs.append({"role": "system", "content": layer_a})
         for nm in getattr(assembled, "layer_c_history", []) or []:
             if nm.role == "user":
                 msgs.append({"role": "user", "content": nm.text or ""})
@@ -132,7 +143,9 @@ def _build_messages(
                         "tool_call_id": str(tr.get("call_id") or ""),
                         "content": str(tr.get("content") or ""),
                     })
-        cur = getattr(assembled, "layer_d_current", "") or text
+        cur = str(getattr(assembled, "layer_d_current", "") or text)
+        if not local_mode and layer_b:
+            cur = f"【いまの最新状態・スナップショット】\n{layer_b}\n\n---\n\n{cur}" if cur else layer_b
         msgs.append({"role": "user", "content": _user_content(cur, images)})
         return msgs
 
@@ -153,6 +166,22 @@ def _parse_args(raw: str) -> dict[str, Any]:
         return {"raw": raw}
 
 
+def _extract_usage(u: Any) -> dict[str, int]:
+    if not isinstance(u, dict):
+        return {}
+    cached = int(
+        ((u.get("prompt_tokens_details") or {}).get("cached_tokens"))
+        or u.get("prompt_cache_hit_tokens")
+        or 0
+    )
+    return {
+        "prompt": int(u.get("prompt_tokens") or 0),
+        "output": int(u.get("completion_tokens") or 0),
+        "total": int(u.get("total_tokens") or 0),
+        "cached": cached,
+    }
+
+
 def _stream_chat_sync(
     url: str,
     api_key: str,
@@ -160,19 +189,27 @@ def _stream_chat_sync(
     timeout: float,
     cancel_flag: list[bool],
     on_text: Optional[Callable[[str], None]] = None,
-) -> tuple[list[str], list[ToolCall], dict[str, int], str]:
+    on_thought: Optional[Callable[[str], None]] = None,
+    adapter_id: str = "openai_compat",
+) -> tuple[list[str], list[str], list[ToolCall], dict[str, int], str]:
     """同期 HTTP 呼び出し（SSE ストリーム / JSON 非ストリーム両対応）。
 
-    on_text は文字が届くたびに（別スレッドから）呼ばれる。画面へ逐次流すのに使う。
+    on_text / on_thought は文字が届くたびに（別スレッドから）呼ばれる。
     """
     def emit(chunk: str) -> None:
         texts.append(chunk)
         if on_text is not None:
             on_text(chunk)
 
+    def emit_thought(chunk: str) -> None:
+        thoughts.append(chunk)
+        if on_thought is not None:
+            on_thought(chunk)
+
     raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     req = urllib.request.Request(url, data=raw, headers=_headers(api_key), method="POST")
     texts: list[str] = []
+    thoughts: list[str] = []
     tc_acc: dict[int, dict[str, str]] = {}
     usage: dict[str, int] = {}
     finish = "end"
@@ -183,6 +220,8 @@ def _stream_chat_sync(
                 body = json.loads(resp.read().decode("utf-8", errors="replace"))
                 choice = (body.get("choices") or [{}])[0]
                 msg = choice.get("message") or {}
+                if msg.get("reasoning_content"):
+                    emit_thought(str(msg["reasoning_content"]))
                 if msg.get("content"):
                     emit(str(msg["content"]))
                 for i, tc in enumerate(msg.get("tool_calls") or []):
@@ -192,14 +231,9 @@ def _stream_chat_sync(
                         "name": str(fn.get("name") or ""),
                         "arguments": str(fn.get("arguments") or "{}"),
                     }
-                u = body.get("usage") or {}
+                u = _extract_usage(body.get("usage"))
                 if u:
-                    usage = {
-                        "prompt": int(u.get("prompt_tokens") or 0),
-                        "output": int(u.get("completion_tokens") or 0),
-                        "total": int(u.get("total_tokens") or 0),
-                        "cached": int(((u.get("prompt_tokens_details") or {}).get("cached_tokens")) or 0),
-                    }
+                    usage = u
                 finish = str(choice.get("finish_reason") or "end")
             else:
                 for raw_line in resp:
@@ -216,14 +250,9 @@ def _stream_chat_sync(
                         ev = json.loads(data_str)
                     except ValueError:
                         continue
-                    u = ev.get("usage")
-                    if isinstance(u, dict):
-                        usage = {
-                            "prompt": int(u.get("prompt_tokens") or 0),
-                            "output": int(u.get("completion_tokens") or 0),
-                            "total": int(u.get("total_tokens") or 0),
-                            "cached": int(((u.get("prompt_tokens_details") or {}).get("cached_tokens")) or 0),
-                        }
+                    u = _extract_usage(ev.get("usage"))
+                    if u:
+                        usage = u
                     choices = ev.get("choices") or []
                     if not choices:
                         continue
@@ -231,6 +260,8 @@ def _stream_chat_sync(
                     if ch.get("finish_reason"):
                         finish = str(ch["finish_reason"])
                     delta = ch.get("delta") or {}
+                    if delta.get("reasoning_content"):
+                        emit_thought(str(delta["reasoning_content"]))
                     if delta.get("content"):
                         emit(str(delta["content"]))
                     for tc in delta.get("tool_calls") or []:
@@ -251,16 +282,16 @@ def _stream_chat_sync(
             pass
         # 認証は F600、モデルが無い（404）だけ F602。混雑（429）・サーバー側（5xx）・その他は F603（anthropic / gemini と同じ）
         code = "F600" if exc.code in (401, 403) else "F602" if exc.code == 404 else "F603"
-        raise errors.TTLError(code, "adapter.openai_compat", f"http_{exc.code}", body_err[:180] or str(exc)) from exc
+        raise errors.TTLError(code, f"adapter.{adapter_id}", f"http_{exc.code}", body_err[:180] or str(exc)) from exc
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
-        raise errors.TTLError("F603", "adapter.openai_compat", "network", str(exc)[:180]) from exc
+        raise errors.TTLError("F603", f"adapter.{adapter_id}", "network", str(exc)[:180]) from exc
 
     calls = [
         ToolCall(call_id=v["id"], name=v["name"], args=_parse_args(v["arguments"]))
         for _, v in sorted(tc_acc.items())
         if v.get("name")
     ]
-    return texts, calls, usage, finish
+    return texts, thoughts, calls, usage, finish
 
 
 def fetch_models(options: Optional[dict[str, Any]] = None, *, timeout: float = 10.0) -> list[str]:
@@ -278,8 +309,10 @@ def fetch_models(options: Optional[dict[str, Any]] = None, *, timeout: float = 1
 
 
 class OpenAICompatSession:
-    def __init__(self, spec: SessionSpec):
+    def __init__(self, spec: SessionSpec, *, adapter_id: str = "openai_compat", default_model: str = "gpt-4o-mini"):
         self.spec = spec
+        self._adapter_id = adapter_id
+        self._default_model = default_model
         self._messages: list[dict[str, Any]] = []
         self._tokens = 0
         self._cancel = [False]
@@ -288,8 +321,8 @@ class OpenAICompatSession:
         self._cancel[0] = False
         base_url, api_key, key_env = resolve_config(self.spec.options)
         if key_env and not api_key and not _is_local_url(base_url):
-            raise errors.TTLError("F600", "adapter.openai_compat", "auth", f"{key_env}_not_set")
-        model = self.spec.model or "gpt-4o-mini"
+            raise errors.TTLError("F600", f"adapter.{self._adapter_id}", "auth", f"{key_env}_not_set")
+        model = self.spec.model or self._default_model
         payload: dict[str, Any] = {
             "model": model,
             "messages": self._messages,
@@ -305,10 +338,21 @@ class OpenAICompatSession:
         queue: asyncio.Queue = asyncio.Queue()
 
         def on_text(chunk: str) -> None:
-            loop.call_soon_threadsafe(queue.put_nowait, chunk)
+            loop.call_soon_threadsafe(queue.put_nowait, ("text", chunk))
+
+        def on_thought(chunk: str) -> None:
+            loop.call_soon_threadsafe(queue.put_nowait, ("thought", chunk))
 
         job = asyncio.ensure_future(asyncio.to_thread(
-            _stream_chat_sync, f"{base_url}/chat/completions", api_key, payload, timeout, self._cancel, on_text
+            _stream_chat_sync,
+            f"{base_url}/chat/completions",
+            api_key,
+            payload,
+            timeout,
+            self._cancel,
+            on_text,
+            on_thought,
+            self._adapter_id,
         ))
         try:
             # 届いた分から流す（全部受け取ってから一気に出すと、ローカル LLM では長く黙ったままになる）
@@ -317,23 +361,28 @@ class OpenAICompatSession:
                 done, _ = await asyncio.wait({getter, job}, return_when=asyncio.FIRST_COMPLETED)
                 if getter in done:
                     if not self._cancel[0]:
-                        yield Delta("text", text=getter.result())
+                        kind, chunk = getter.result()
+                        yield Delta(kind, text=chunk)
                     continue
                 getter.cancel()
                 break
             while not queue.empty():  # 終わる直前に届いた分
-                chunk = queue.get_nowait()
+                kind, chunk = queue.get_nowait()
                 if not self._cancel[0]:
-                    yield Delta("text", text=chunk)
-            texts, calls, usage, finish = job.result()
+                    yield Delta(kind, text=chunk)
+            texts, thoughts, calls, usage, finish = job.result()
         finally:
             if not job.done():  # 途中で読むのをやめられた
                 self._cancel[0] = True
         full_text = "".join(texts)
+        full_thought = "".join(thoughts)
         for c in calls:
             yield Delta("tool_call", tool_call=c)
 
         asst_msg: dict[str, Any] = {"role": "assistant", "content": full_text}
+        if full_thought and calls:
+            # DeepSeek Reasoner 等の同一ターン内ツール往復では reasoning_content の保持が必要
+            asst_msg["reasoning_content"] = full_thought
         if calls:
             asst_msg["tool_calls"] = [
                 {
@@ -355,7 +404,7 @@ class OpenAICompatSession:
             self._tokens = usage.get("total") or (usage.get("prompt", 0) + usage.get("output", 0))
             usage_log.record(
                 "usage",
-                who=self.spec.options.get("_character_id") or self.spec.cache_key or "openai_compat",
+                who=self.spec.options.get("_character_id") or self.spec.cache_key or self._adapter_id,
                 model=model,
                 prompt=usage.get("prompt", 0),
                 cached=usage.get("cached", 0),

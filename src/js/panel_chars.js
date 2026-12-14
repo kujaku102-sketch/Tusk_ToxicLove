@@ -60,10 +60,11 @@ async function renderChars() {
 }
 
 function brand(adapter) {
-  const ad = { gemini: ["g", "G"], anthropic: ["c", "C"], openai_compat: ["o", "O"] }[adapter]
+  const ad = { gemini: ["g", "G"], anthropic: ["c", "C"], deepseek: ["d", "D"], openai_compat: ["o", "O"] }[adapter]
     || ["x", String(adapter || "?").slice(0, 1).toUpperCase()];
   const b = el("span", "brand-" + ad[0], ad[1]);
   b.title = adapter === "anthropic" ? "Claude" : adapter === "gemini" ? "Gemini"
+    : adapter === "deepseek" ? "DeepSeek"
     : adapter === "openai_compat" ? "OpenAI互換" : String(adapter || "");
   return b;
 }
@@ -71,7 +72,7 @@ function brand(adapter) {
 const ce = { id: null, models: null };
 const HB_PRESETS = ["clingy", "normal", "shy", "quiet"];
 const HB_WORDS = { clingy: "甘えん坊", normal: "普通", shy: "控えめ", quiet: "静か" };
-const ADAPTER_NAMES = { gemini: "Gemini", anthropic: "Claude", openai_compat: "OpenAI互換 / ローカル" };
+const ADAPTER_NAMES = { gemini: "Gemini", anthropic: "Claude", deepseek: "DeepSeek", openai_compat: "OpenAI互換 / ローカル" };
 
 async function openCharEdit(cid) {
   ce.id = cid;

@@ -53,9 +53,16 @@ def _openai_compat(options: Optional[dict[str, Any]] = None) -> list[str]:
     return openai_compat.fetch_models(options)
 
 
+def _deepseek(options: Optional[dict[str, Any]] = None) -> list[str]:
+    from .adapters import deepseek
+
+    return deepseek.fetch_models(options)
+
+
 FETCHERS: dict[str, Callable[[], list[str]]] = {
     "gemini": _gemini,
     "anthropic": _anthropic,
+    "deepseek": _deepseek,
     "openai_compat": _openai_compat,
 }
 
@@ -67,12 +74,15 @@ def _order(ids: list[str]) -> list[str]:
 
 def list_models(adapters: list[str], *, refresh: bool = False,
                 fetchers: Optional[dict[str, Callable[[], list[str]]]] = None,
-                openai_options: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+                openai_options: Optional[dict[str, Any]] = None,
+                deepseek_options: Optional[dict[str, Any]] = None) -> dict[str, Any]:
     """{adapter: {"models": [...], "error": 理由 or None}}。知らないアダプタ（mock など）は出さない。"""
     if fetchers is None:
         fetchers = dict(FETCHERS)
         if openai_options is not None:
             fetchers["openai_compat"] = lambda opts=openai_options: _openai_compat(opts)
+        if deepseek_options is not None:
+            fetchers["deepseek"] = lambda opts=deepseek_options: _deepseek(opts)
     now = time.time()
     out: dict[str, Any] = {}
     for a in adapters:

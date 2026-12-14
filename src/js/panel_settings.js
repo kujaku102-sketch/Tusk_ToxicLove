@@ -77,7 +77,7 @@ function renderRoomKeyBanner() {
   if (setNames.size === 0 && !isLocalOpenaiCompat()) {
     box.replaceChildren(
       icon("key"),
-      el("span", "grow", "APIキーが未設定だよ。Gemini / Claude / OpenAI のキーを入れるか、Ollama 等のローカル LLM を設定してね。"),
+      el("span", "grow", "APIキーが未設定だよ。Gemini / Claude / DeepSeek / OpenAI のキーを入れるか、Ollama 等のローカル LLM を設定してね。"),
       mkBtn("キー・LLM設定", () => openSettings("keys"))
     );
     box.hidden = false;
@@ -90,6 +90,7 @@ function renderRoomKeyBanner() {
     const oaiEnv = String((state.openaiCompat || {}).api_key_env || "OPENAI_API_KEY");
     const needKey = ad === "gemini" ? "GEMINI_API_KEY"
       : ad === "anthropic" ? "ANTHROPIC_API_KEY"
+      : ad === "deepseek" ? "DEEPSEEK_API_KEY"
       : (ad === "openai_compat" && !isLocalOpenaiCompat() ? oaiEnv : "");
     if (needKey && !setNames.has(needKey)) {
       const label = ADAPTER_NAMES[ad] || ad;
@@ -154,6 +155,7 @@ async function loadKeys() {
 
 const OAI_PRESETS = [
   ["openai", "OpenAI", "https://api.openai.com/v1", "OPENAI_API_KEY"],
+  ["deepseek", "DeepSeek", "https://api.deepseek.com/v1", "DEEPSEEK_API_KEY"],
   ["openrouter", "OpenRouter", "https://openrouter.ai/api/v1", "OPENROUTER_API_KEY"],
   ["ollama", "Ollama", "http://127.0.0.1:11434/v1", ""],
   ["lmstudio", "LM Studio", "http://127.0.0.1:1234/v1", ""],

@@ -14,8 +14,11 @@ DEFAULTS: dict[str, Any] = {
     "schema_version": 2,
     "characters": {"enabled": ["nanakiba_iroha", "claude"]},
     "adapters": {
-        "enabled": ["gemini", "anthropic", "openai_compat"],
+        "enabled": ["gemini", "anthropic", "deepseek", "openai_compat"],
         "cache_disabled_models": [],
+        "deepseek": {
+            "base_url": "https://api.deepseek.com/v1",
+        },
         "openai_compat": {
             "preset": "openai",
             "base_url": "https://api.openai.com/v1",

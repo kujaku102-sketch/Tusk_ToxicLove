@@ -19,6 +19,7 @@ from typing import Optional
 KEYS: list[tuple[str, str]] = [
     ("GEMINI_API_KEY", "Gemini"),
     ("ANTHROPIC_API_KEY", "Claude"),
+    ("DEEPSEEK_API_KEY", "DeepSeek"),
     ("OPENAI_API_KEY", "OpenAI / 互換"),
     ("OPENROUTER_API_KEY", "OpenRouter"),
 ]
