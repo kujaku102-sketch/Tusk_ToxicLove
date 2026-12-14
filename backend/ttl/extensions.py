@@ -20,7 +20,7 @@ from typing import Any, Optional
 from . import errors
 
 KINDS = ("log_reader", "module")
-EVENT_TYPES = ("touch", "voice_text")
+EVENT_TYPES = ("touch", "voice_text", "agent_message")
 SURFACE_SCHEMA = 1
 
 

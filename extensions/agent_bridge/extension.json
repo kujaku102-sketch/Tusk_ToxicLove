@@ -1,0 +1,18 @@
+{
+  "extension_id": "agent_bridge",
+  "name": "Agent Bridge (CLI Worker)",
+  "version": "0.1.0",
+  "kind": "log_reader",
+  "core_compatibility": {
+    "ttl_surface_schema": 1
+  },
+  "subscribes": ["user.message"],
+  "sends_events": ["agent_message"],
+  "capabilities": ["post_ext_event"],
+  "config": {
+    "default_mode": "plan",
+    "sandbox": true,
+    "timeout_sec": 180,
+    "max_reply_chars": 2000
+  }
+}

@@ -99,11 +99,14 @@ async def test_gemini_stateless_assembled_layers_and_fresh_snapshot():
     )
     _ = [d async for d in s.send("いまの気分は？", [], assembled=asm2)]
 
-    assert "affection: 0.30" in sent_configs[0].system_instruction
-    assert "affection: 0.75" in sent_configs[1].system_instruction
-    assert "affection: 0.30" not in sent_configs[1].system_instruction
+    assert sent_configs[0].system_instruction == "PERSONA_V4"
+    assert sent_configs[1].system_instruction == "PERSONA_V4"
+    assert "affection: 0.30" in sent_contents[0][-1].parts[0].text
     assert [c.role for c in sent_contents[1]] == ["user", "model", "user"]
-    assert sent_contents[1][-1].parts[0].text == "いまの気分は？"
+    assert sent_contents[1][0].parts[0].text == "おはよう"
+    assert "affection: 0.30" not in sent_contents[1][-1].parts[0].text
+    assert "affection: 0.75" in sent_contents[1][-1].parts[0].text
+    assert sent_contents[1][-1].parts[0].text.endswith("いまの気分は？")
 
 
 async def test_anthropic_stateless_splits_cached_layer_a_and_fresh_layer_b():

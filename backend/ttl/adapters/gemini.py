@@ -366,7 +366,10 @@ class GeminiSession:
             ), True
 
         if assembled is not None:
-            sys_inst = assembled.full_system_instruction()
+            # Explicit Cache 非使用時（Flash-lite 等の非対応モデル・閾値未満・context_cache=False・force_tool 時）も、
+            # system_instruction は静的な Layer A のみに固定して Gemini の自動 Implicit Cache を効かせる。
+            # 動的な Layer B は常に _build_assembled_contents 側（最新 user 直前）へ注入する。
+            sys_inst = str(getattr(assembled, "layer_a_static", "") or "") or None
         else:
             sys_inst = self.spec.system_context
 
@@ -409,7 +412,7 @@ class GeminiSession:
             if rebuild_from_assembled is not None:
                 asm, imgs = rebuild_from_assembled
                 self._turn_contents = self._build_assembled_contents(
-                    asm, include_layer_b_in_contents=using_cache, images=imgs
+                    asm, include_layer_b_in_contents=True, images=imgs
                 )
             elif using_cache and assembled is None and not self._preamble_sent and self._turn_contents:
                 rest = self._rest()

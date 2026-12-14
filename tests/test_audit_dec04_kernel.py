@@ -34,9 +34,20 @@ def test_openai_compat_sends_layer_a_persona():
 
     asm = AssembledContext(layer_a_static="PERSONA_A", layer_b_snapshot="SNAP_B", layer_c_history=[],
                            layer_d_current="hi")
+    # リモート API（既定 OpenAI / DeepSeek 等）：system は Layer A 固定、Layer B は最新 user 直前へ分離（キャッシュ保護）
     msgs = _build_messages(SessionSpec(model="m", system_context="SYS"), "hi", None, asm)
     assert msgs[0]["role"] == "system"
-    assert "PERSONA_A" in msgs[0]["content"] and "SNAP_B" in msgs[0]["content"]
+    assert msgs[0]["content"] == "PERSONA_A"
+    assert "SNAP_B" not in msgs[0]["content"]
+    assert msgs[-1]["role"] == "user"
+    assert "SNAP_B" in msgs[-1]["content"] and "hi" in msgs[-1]["content"]
+
+    # ローカル LLM（Ollama / LM Studio）：ルール拘束力優先で system に Layer A + Layer B を結合
+    local_msgs = _build_messages(
+        SessionSpec(model="m", system_context="SYS", options={"preset": "ollama"}), "hi", None, asm
+    )
+    assert local_msgs[0]["role"] == "system"
+    assert "PERSONA_A" in local_msgs[0]["content"] and "SNAP_B" in local_msgs[0]["content"]
 
 
 @pytest.mark.parametrize("status,code", [(404, "F602"), (401, "F600"), (403, "F600"), (429, "F603"),
@@ -257,7 +268,11 @@ class _SlowAfterExt:
     def on_speech_chunk(self, ctx, rec):
         return rec
 
+    def __init__(self):
+        self.entered = False
+
     def on_after_turn(self, ctx):
+        self.entered = True
         time.sleep(0.3)
         return {"mode": "default"}
 
@@ -269,11 +284,16 @@ class _SlowAfterExt:
 
 
 async def test_cancel_during_after_turn_still_writes_turn_end(kernel, paths):
-    kernel.ext = _SlowAfterExt()
+    ext = _SlowAfterExt()
+    kernel.ext = ext
     room = "dm:nanakiba_iroha"
     mock.SCRIPT.append("やっほー、元気？")
     await kernel.post(room, "hi")
-    await asyncio.sleep(0.15)  # 生成は終わって on_after_turn の中
+    for _ in range(200):
+        if ext.entered:
+            break
+        await asyncio.sleep(0.01)
+    assert ext.entered
     await kernel.cancel(room)
     recs = [json.loads(l) for l in paths.surface_log.read_text(encoding="utf-8").splitlines() if l.strip()]
     ends = [r for r in recs if r["type"] == "turn_end"]
