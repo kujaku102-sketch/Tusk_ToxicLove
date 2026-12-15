@@ -453,6 +453,17 @@
         <div class="row">
           <label class="switch" title="サバスちゃん（話のタネ集め・サブエージェント）"><input type="checkbox" id="g-hub"><span><img class="sb-ic" alt="" src="img/sabbath/idle.png"></span></label>
           <label class="num" title="見回る間隔（分）"><svg class="ic"><use href="#i-clock"/></svg><input type="number" id="g-hub-min" min="5" max="1440"><small>分</small></label>
+          <select id="g-hub-adapter" title="サバスちゃんの駆動API">
+            <option value="auto">API: 自動</option>
+            <option value="gemini">API: Gemini</option>
+            <option value="deepseek">API: DeepSeek</option>
+            <option value="anthropic">API: Claude</option>
+            <option value="openai_compat">API: OpenAI互換 / ローカル</option>
+            <option value="off">API: OFF</option>
+          </select>
+          <input type="text" id="g-hub-model" class="grow" placeholder="モデル名（空欄なら各APIの軽量既定）" title="サバスちゃんのモデル名（空欄で自動既定）">
+        </div>
+        <div class="row">
           <textarea id="g-hub-feeds" class="feeds grow" rows="2" placeholder="RSS" title="見回るフィード（1行に1つ）"></textarea>
         </div>
         <div class="row">

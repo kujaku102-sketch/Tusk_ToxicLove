@@ -22,7 +22,12 @@ def commands() -> dict[str, Callable[..., Any]]:
         return k.settings.get(a["key"]) if a.get("key") else k.settings.data
 
     def settings_set(k, a):
-        k.settings.set(a["key"], a["value"])
+        key = str(a["key"])
+        k.settings.set(key, a["value"])
+        if key.startswith(("neutral_hub", "adapters")) and hasattr(k, "reset_hub_dead"):
+            k.reset_hub_dead()
+        if key == "adapters.enabled":
+            k.adapters = type(k.adapters)(k.settings.get("adapters.enabled", []))
         return {"ok": True}
 
     def kernel_reload(k, _a):
@@ -45,6 +50,8 @@ def commands() -> dict[str, Callable[..., Any]]:
 
         await asyncio.to_thread(keys.save, a["name"], a.get("value"), k.paths.user_data)
         k.adapters = type(k.adapters)(k.settings.get("adapters.enabled", []))
+        if hasattr(k, "reset_hub_dead"):
+            k.reset_hub_dead()
         return {"ok": True, "set": bool(os.environ.get(a["name"]))}
 
     async def usage_summary(k, a):

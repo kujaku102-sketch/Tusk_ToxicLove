@@ -300,6 +300,28 @@ async function loadGeneral() {
   };
   $("g-hub-min").value = hub.interval_min || 60;
   $("g-hub-min").onchange = () => setKey("neutral_hub.interval_min", Math.max(5, Number($("g-hub-min").value) || 60), $("g-hub-min").parentNode);
+  if ($("g-hub-adapter")) {
+    $("g-hub-adapter").value = hub.adapter || "auto";
+    $("g-hub-adapter").onchange = async () => {
+      const ad = $("g-hub-adapter").value || "auto";
+      if (["gemini", "anthropic", "deepseek", "openai_compat"].includes(ad)) {
+        const curEn = (await Core.call("settings.get", { key: "adapters.enabled" }).catch(() => null)) || [];
+        if (Array.isArray(curEn) && !curEn.includes(ad)) {
+          await setKey("adapters.enabled", [...curEn, ad], $("g-hub-adapter"));
+        }
+      }
+      await setKey("neutral_hub.adapter", ad, $("g-hub-adapter"));
+      refreshSabbath(true);
+    };
+  }
+  if ($("g-hub-model")) {
+    $("g-hub-model").value = hub.model || "";
+    $("g-hub-model").onchange = async () => {
+      const v = $("g-hub-model").value.trim();
+      await setKey("neutral_hub.model", v || null, $("g-hub-model"));
+      refreshSabbath(true);
+    };
+  }
   $("g-hub-feeds").value = (hub.feeds || []).join("\n");
   $("g-hub-feeds").onchange = () => {
     const feeds = $("g-hub-feeds").value.split(/\s+/).map((u) => u.trim()).filter((u) => /^https?:\/\//.test(u));

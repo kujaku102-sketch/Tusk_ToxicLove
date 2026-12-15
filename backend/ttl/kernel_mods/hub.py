@@ -83,12 +83,38 @@ class HubOps:
 
         setting = str(self.settings.get("neutral_hub.adapter", "auto") or "auto")
         dead: set[str] = getattr(self, "_hub_dead_adapters", set())
-        raw = [a for a in pick_adapters(setting) if a in self.adapters]
+        raw = [
+            a for a in pick_adapters(setting, openai_options=self.settings.get("adapters.openai_compat"))
+            if a in self.adapters
+        ]
         if setting == "auto" and dead:
             alive = [a for a in raw if a not in dead]
             if alive:
                 raw = alive
         return setting, raw
+
+    def _hub_adapter_options(self, adapter_id: str) -> dict[str, Any]:
+        if adapter_id == "openai_compat":
+            return dict(self.settings.get("adapters.openai_compat") or {})
+        if adapter_id == "deepseek":
+            return dict(self.settings.get("adapters.deepseek") or {})
+        return {}
+
+    def _hub_spec(self, adapter_id: str, *, system_context: str, cache_key: str) -> Any:
+        from ..adapters import SessionSpec
+
+        return SessionSpec(
+            model=self._hub_model(adapter_id) or "",
+            model_kind="work",
+            system_context=system_context,
+            cache_key=cache_key,
+            options=self._hub_adapter_options(adapter_id),
+        )
+
+    def reset_hub_dead(self) -> None:
+        dead: Optional[set[str]] = getattr(self, "_hub_dead_adapters", None)
+        if dead is not None:
+            dead.clear()
 
     def _mark_hub_dead(self, adapter_id: str) -> None:
         dead: set[str] = getattr(self, "_hub_dead_adapters", None)
@@ -101,7 +127,7 @@ class HubOps:
         seeds = self.hub.seeds()
         stickies = self.hub.stickies()
         st = self.hub.state()
-        _, cands = self._hub_candidates()
+        setting, cands = self._hub_candidates()
         adapter = cands[0] if cands else None
         last = dict(self._hub_last) or {"state": "sleep" if not self.hub_enabled() else "idle", "text": ""}
         if not self.hub_enabled():
@@ -110,6 +136,8 @@ class HubOps:
             "enabled": self.hub_enabled(),
             "adapter": adapter,
             "model": self._hub_model(adapter),
+            "setting_adapter": setting,
+            "setting_model": self.settings.get("neutral_hub.model"),
             "count": len(seeds),
             "last_crawl": st.get("last_crawl"),
             "sabbath": last,
@@ -234,9 +262,11 @@ class HubOps:
             for idx, adapter_id in enumerate(candidates):
                 try:
                     adapter = self.adapters.get(adapter_id)
-                    spec = SessionSpec(model=self._hub_model(adapter_id) or "", model_kind="work",
-                                       system_context=nh.CRAWL_SYSTEM.format(max_seeds=limit),
-                                       cache_key="neutral_hub")
+                    spec = self._hub_spec(
+                        adapter_id,
+                        system_context=nh.CRAWL_SYSTEM.format(max_seeds=limit),
+                        cache_key="neutral_hub",
+                    )
                     raw = await one_shot(adapter, spec, nh.build_prompt(blocks))
                     cards, report = nh.parse_cards(raw, {s for s, _ in blocks}, limit)
                     if chat_origin:
@@ -367,9 +397,8 @@ class HubOps:
         for idx, adapter_id in enumerate(candidates):
             try:
                 adapter = self.adapters.get(adapter_id)
-                spec = SessionSpec(
-                    model=self._hub_model(adapter_id) or "",
-                    model_kind="work",
+                spec = self._hub_spec(
+                    adapter_id,
                     system_context=nh.RESEARCH_SYSTEM,
                     cache_key="neutral_hub_research",
                 )
@@ -424,8 +453,11 @@ class HubOps:
                 for idx, adapter_id in enumerate(candidates):
                     try:
                         adapter = self.adapters.get(adapter_id)
-                        spec = SessionSpec(model=self._hub_model(adapter_id) or "", model_kind="work",
-                                           system_context=nh.COMMAND_SYSTEM, cache_key="neutral_hub_cmd")
+                        spec = self._hub_spec(
+                            adapter_id,
+                            system_context=nh.COMMAND_SYSTEM,
+                            cache_key="neutral_hub_cmd",
+                        )
                         out = await one_shot(adapter, spec, raw_in)
                         cmd = nh.parse_command_json(out)
                         break

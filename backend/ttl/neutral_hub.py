@@ -493,7 +493,12 @@ def parse_cards(text: str, allowed: set[str], limit: int) -> tuple[list[dict[str
     return cards, report
 
 
-def pick_adapters(setting: str, environ: Optional[dict[str, str]] = None) -> list[str]:
+def pick_adapters(
+    setting: str,
+    environ: Optional[dict[str, str]] = None,
+    *,
+    openai_options: Optional[dict[str, Any]] = None,
+) -> list[str]:
     env = os.environ if environ is None else environ
     if setting and setting != "auto":
         return [] if setting == "off" else [setting]
@@ -504,13 +509,22 @@ def pick_adapters(setting: str, environ: Optional[dict[str, str]] = None) -> lis
         out.append("gemini")
     if env.get("DEEPSEEK_API_KEY"):
         out.append("deepseek")
-    if env.get("OPENAI_API_KEY"):
+    oai = dict(openai_options or {})
+    oai_url = str(oai.get("base_url") or env.get("TTL_OPENAI_BASE_URL") or "").strip().lower()
+    oai_local = oai_url.startswith(("http://127.0.0.1", "http://localhost", "http://[::1]"))
+    oai_env = str(oai.get("api_key_env") if "api_key_env" in oai else "OPENAI_API_KEY").strip()
+    if oai_local or (oai_env and env.get(oai_env)):
         out.append("openai_compat")
     return out
 
 
-def pick_adapter(setting: str, environ: Optional[dict[str, str]] = None) -> Optional[str]:
-    cands = pick_adapters(setting, environ)
+def pick_adapter(
+    setting: str,
+    environ: Optional[dict[str, str]] = None,
+    *,
+    openai_options: Optional[dict[str, Any]] = None,
+) -> Optional[str]:
+    cands = pick_adapters(setting, environ, openai_options=openai_options)
     return cands[0] if cands else None
 
 

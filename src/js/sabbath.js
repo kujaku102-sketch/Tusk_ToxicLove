@@ -3,7 +3,7 @@
 // 20字の半角カナ吹き出しで実況する。押すと「命令ハブ（直接命令＋付箋＋シード一覧）」が開く。
 "use strict";
 
-const sabbath = { on: false, state: "idle", timer: 0, seeds: [], stickies: [], log: [] };
+const sabbath = { on: false, state: "idle", timer: 0, seeds: [], stickies: [], log: [], adapter: null, model: null };
 const SABBATH_SRC = { chat: "chat", inbox: "import", trend: "sparkle", browser: "globe", github: "github" };
 
 function sabbathPose(st, text) {
@@ -61,6 +61,8 @@ async function refreshSabbath(initial) {
   sabbath.seeds = st.seeds || [];
   sabbath.stickies = st.stickies || [];
   sabbath.log = st.log || [];
+  sabbath.adapter = st.adapter || null;
+  sabbath.model = st.model || null;
   $("sabbath").hidden = !sabbath.on;
   renderStickiesOverlay();
   if (!sabbath.on) { $("sabbath-pop").hidden = true; return; }
@@ -88,7 +90,13 @@ function renderSabbathPop() {
     crawl.disabled = false;
     refreshSabbath();
   };
-  head.append(el("b", null, `サバスちゃんハブ · ${sabbath.seeds.length}`), el("span", "grow"), crawl);
+  const adBadge = sabbath.adapter ? `${sabbath.adapter}${sabbath.model ? " · " + sabbath.model : ""}` : "API未設定";
+  head.append(
+    el("b", null, `サバスちゃんハブ · ${sabbath.seeds.length}`),
+    el("small", "sb-meta", adBadge),
+    el("span", "grow"),
+    crawl
+  );
   pop.append(head);
 
   // 2) 直接命令バー（付箋 / 下調べ / 巡回 / URL・リポ追加 / 自由文）
